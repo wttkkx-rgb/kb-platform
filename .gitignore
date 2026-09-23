@@ -1,0 +1,85 @@
+# ============================================================
+# kb-platform 根级 .gitignore
+# 各子模块自己的 .gitignore（如 kb-java/.gitignore）会额外生效，
+# git 会自动读取目录树上每一层的 .gitignore，不需要在这里重复。
+# ============================================================
+
+# ---------- 通用：构建产物 ----------
+build/
+dist/
+target/
+out/
+bin/
+*.class
+
+# ---------- Java / Maven ----------
+*.jar
+*.war
+*.ear
+!.mvn/wrapper/maven-wrapper.jar
+dependency-reduced-pom.xml
+
+# ---------- Python（为将来的 kb-ai 预留） ----------
+__pycache__/
+*.py[cod]
+*$py.class
+*.so
+.venv/
+venv/
+env/
+ENV/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+*.egg-info/
+.eggs/
+uv.lock.bak
+# 向量库/模型缓存不要进仓库（体积大且可重建）
+chroma/
+.chroma/
+*.faiss
+models/
+.cache/
+
+# ---------- IDE ----------
+.idea/
+*.iml
+*.ipr
+*.iws
+.vscode/
+*.code-workspace
+*.swp
+*.swo
+
+# ---------- 日志 / 临时 ----------
+logs/
+*.log
+*.tmp
+*.bak
+*.orig
+*.rej
+
+# ---------- 系统 ----------
+.DS_Store
+Thumbs.db
+desktop.ini
+
+# ============================================================
+# 密钥 / 凭据 —— 务必不要提交
+# ============================================================
+.env
+.env.*
+*.env
+!.env.example
+application-local.yml
+application-local.yaml
+application-secret.yml
+application-secret.yaml
+*-secret.yml
+*-secret.yaml
+*.pem
+*.key
+*.p12
+*.jks
+*.keystore
+secrets/

@@ -1,0 +1,40 @@
+# 开发环境覆盖。application.yml 里 spring.profiles.active=dev,local，所以启动时依次加载：
+#   application.yml（公共） → application-dev.yml（本文件，团队共享） → application-local.yml（本机私有，不提交）
+# 生产环境将来用 application-prod.yml，不要在代码里写 if (env == ...) 去分支。
+
+spring:
+  # 【重要】数据库连接不在这里，而在 application-local.yml。
+  # 那个文件被 .gitignore 排除，因为它含本机账号密码。
+  # 第一次拉下代码请先复制模板：
+  #     cp src/main/resources/application-local.yml.example src/main/resources/application-local.yml
+  # 然后按本机情况改里面的 url / username / password。
+  datasource:
+    hikari:
+      # 连接池的调参不含机密，放这里团队共享
+      pool-name: kb-hikari
+      minimum-idle: 2
+      maximum-pool-size: 10
+      connection-timeout: 30000
+
+mybatis-plus:
+  configuration:
+    # 数据库下划线字段 ↔ Java 驼峰属性，默认就是 true，这里显式写出来便于新人看懂
+    map-underscore-to-camel-case: true
+    # 开发期打开 SQL 日志，能看到 MyBatis-Plus 实际生成并执行的语句
+    log-impl: org.apache.ibatis.logging.stdout.StdOutImpl
+  global-config:
+    banner: false
+    db-config:
+      # 主键默认策略：数据库自增
+      id-type: auto
+      # 逻辑删除字段（表里加了 deleted 列后即可生效，现在留好配置）
+      logic-delete-field: deleted
+      logic-delete-value: 1
+      logic-not-delete-value: 0
+  mapper-locations: classpath*:mapper/**/*.xml
+
+logging:
+  level:
+    com.itwangkai.kb: debug
+    # 只看自己写的 SQL 时打开；MyBatis-Plus 的 SQL 已由上面的 log-impl 输出
+    # org.mybatis: debug

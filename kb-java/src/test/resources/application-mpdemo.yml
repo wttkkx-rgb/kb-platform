@@ -1,0 +1,25 @@
+# 冒烟测试专用 profile：用 H2 内存库，不依赖本机 MySQL 是否在跑、也不碰任何真实数据。
+spring:
+  datasource:
+    driver-class-name: org.h2.Driver
+    url: jdbc:h2:mem:mpdemo;MODE=MySQL;DATABASE_TO_LOWER=TRUE;DB_CLOSE_DELAY=-1
+    username: sa
+    password: ""
+  sql:
+    init:
+      mode: always
+      schema-locations: classpath:schema-mpdemo.sql
+
+mybatis-plus:
+  configuration:
+    # 打开 SQL 日志，测试输出里能直接看到 MyBatis-Plus 生成的 SQL
+    log-impl: org.apache.ibatis.logging.stdout.StdOutImpl
+    map-underscore-to-camel-case: true
+  global-config:
+    banner: false
+    db-config:
+      id-type: auto
+
+logging:
+  level:
+    com.itwangkai.kb: DEBUG

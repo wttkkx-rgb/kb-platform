@@ -1,0 +1,31 @@
+server:
+  # 端口被外部因子改写的说明：
+  # Spring 的宽松绑定会把环境变量 SERVER__PORT（双下划线 = 点）当作 server.port，
+  # 而 OS 环境变量的优先级高于本文件 —— 光写这里可能不生效。
+  # 某些沙箱/容器会话会临时注入该变量（本机实测：只在会话进程里，用户级与系统级环境变量都是空的）。
+  # KbApplication#workaroundHostInjectedServerPort 用系统属性把它压回去，仅在被注入时生效。
+  # 临时换端口：--server.port=9000（命令行参数优先级最高）
+  port: 8081
+
+spring:
+  application:
+    name: kb-java
+  profiles:
+    # dev   = 团队共享的开发配置（application-dev.yml）
+    # local = 本机私有配置（application-local.yml，含数据库账号密码，不进仓库）
+    # 首次拉代码请先复制模板生成 application-local.yml，否则会因为缺少数据库配置而启动失败。
+    active: dev,local
+
+# 业务能力刚起步，先把 actuator 收窄到只暴露 health / info，避免误暴露内部信息
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health,info
+  endpoint:
+    health:
+      show-details: always
+
+logging:
+  level:
+    root: info

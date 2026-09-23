@@ -1,0 +1,29 @@
+# ============================================================
+# 本机私有配置 模板
+#
+# 用法：复制成 application-local.yml 再改内容
+#     cp src/main/resources/application-local.yml.example \
+#        src/main/resources/application-local.yml
+#
+# application-local.yml 已被 .gitignore 排除，不会进仓库 —— 所以可以放心写本机密码。
+# 本文件是模板，不含任何真实凭据，会被提交。
+# ============================================================
+
+spring:
+  datasource:
+    driver-class-name: com.mysql.cj.jdbc.Driver
+
+    # 【坑】characterEncoding 要写 Java 字符集名 UTF-8，不是 MySQL 的字符集名 utf8mb4。
+    # 写成 utf8mb4 会抛 UnsupportedEncodingException: utf8mb4，Hikari 拿不到连接，
+    # 而 Tomcat 已经起来了 —— 表现为「应用启动成功但 /actuator/health 返回 503」，
+    # 排查时极易误判成数据库没启动。Connector/J 8.0.13+ 会把 UTF-8 自动映射到服务端 utf8mb4。
+    #
+    # allowPublicKeyRetrieval + useSSL=false：MySQL 8 默认 caching_sha2_password，
+    # 本地明文连接必须开前者，否则报 "Public Key Retrieval is not allowed"。
+    #
+    # 服务器不在本机时，把 127.0.0.1 换成实际地址（并确认防火墙放行 3306）。
+    url: jdbc:mysql://127.0.0.1:3306/kb_platform?characterEncoding=UTF-8&serverTimezone=Asia/Shanghai&useSSL=false&allowPublicKeyRetrieval=true
+
+    # ↓↓↓ 改成你自己的账号密码 ↓↓↓
+    username: your_username
+    password: your_password
