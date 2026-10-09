@@ -37,16 +37,19 @@ kb-platform/
 │   └── src/
 │       ├── main/java/com/itwangkai/kb/
 │       │   ├── KbApplication.java
-│       │   ├── common/          通用：统一响应、异常、枚举
+│       │   ├── common/          通用设施（与具体业务无关）
 │       │   │   ├── result/      Result / PageResult / ResultCode
 │       │   │   ├── exception/   BizException / GlobalExceptionHandler
-│       │   │   └── enums/       DocStatus 等
+│       │   │   ├── enums/       DocStatus 等
+│       │   │   ├── trace/       TraceId / TraceIdFilter（请求链路标识）
+│       │   │   └── config/      MybatisPlusConfig 等 @Configuration
 │       │   └── modules/         按业务域纵向切分
-│       │       └── health/      健康自检接口
+│       │       └── health/      健康自检接口（业务模块建起来后可删）
 │       ├── main/resources/
-│       │   ├── application.yml          公共配置
-│       │   └── application-dev.yml      开发环境配置（含本地数据库连接）
-│       └── test/                        测试（含持久层冒烟测试）
+│       │   ├── application.yml                 公共配置（profile 列表、端口、日志模式）
+│       │   ├── application-dev.yml             开发共享配置（连接池 / MyBatis-Plus / 日志级别，无凭据）
+│       │   └── application-local.yml.example   本机私有配置的模板（真实文件不进仓库）
+│       └── test/                        测试（持久层冒烟 + 分页 + 异常链路）
 └── kb-ai/                        AI 服务（规划中）
 ```
 

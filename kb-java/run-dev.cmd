@@ -8,8 +8,9 @@ REM
 REM  为什么要有这个脚本：
 REM  1) 本机 Git Bash 里直接调 mvn 会报 ClassNotFoundException（路径被吃掉），
 REM     必须走 Windows 的 mvn.cmd 入口。
-REM  2) 本机注入了 SERVER__PORT=5114，会覆盖 application.yml 的 8081。
-REM     KbApplication 里已做系统属性兜底，所以这里不用额外传 --server.port。
+REM  2) 某些沙箱/容器会话会临时注入环境变量 SERVER__PORT，而它的优先级高于
+REM     application.yml，会把 8081 盖掉。KbApplication 里已做系统属性兜底，
+REM     所以这里不用额外传 --server.port。
 REM     如需临时换端口，把参数加在最后，例如： %* --server.port=9000
 REM ============================================================
 
