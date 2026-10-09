@@ -1,7 +1,7 @@
 package com.itwangkai.kb.common.result;
 
+import com.itwangkai.kb.common.trace.TraceId;
 import lombok.Data;
-import org.slf4j.MDC;
 
 import java.io.Serializable;
 
@@ -17,8 +17,11 @@ import java.io.Serializable;
  * }
  * </pre>
  *
- * <p>{@code traceId} 从 SLF4J 的 MDC 取，由 TraceId 过滤器在请求入口写入，
- * 后续会一路透传到 Python 侧，跨服务排查问题时靠它串联日志。
+ * <p>{@code traceId} 由 {@link com.itwangkai.kb.common.trace.TraceIdFilter} 在请求入口写入 MDC，
+ * 构造返回体时取一次快照。同一个请求里，日志中的 traceId 与本字段是同一个值，
+ * 后续还会通过 {@code X-Trace-Id} 头透传到 Python 侧，跨服务排查问题时靠它串联日志。
+ *
+ * <p>注意它是<b>快照</b>：如果返回体在异步线程里构造，取不到请求线程的 MDC，会是 {@code null}。
  *
  * @param <T> 业务数据类型
  */
@@ -34,7 +37,7 @@ public class Result<T> implements Serializable {
         this.code = code;
         this.message = message;
         this.data = data;
-        this.traceId = MDC.get("traceId");
+        this.traceId = TraceId.current();
     }
 
     /** 成功，无数据 */

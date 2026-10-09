@@ -29,3 +29,8 @@ management:
 logging:
   level:
     root: info
+  pattern:
+    # 把 traceId 打进每行日志。它与接口返回体里的 traceId 是同一个值 ——
+    # 用户报一个数，就能在日志里把这一整条链路捞出来。
+    # 取不到时（非请求线程，如启动阶段）显示占位符，避免出现空的 [] 看不懂。
+    console: "%clr(%d{HH:mm:ss.SSS}){faint} %clr(%-5level) %clr([%-16X{traceId:-no-request}]){magenta} %clr(%logger{40}){cyan} - %msg%n"
