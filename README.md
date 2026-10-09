@@ -86,6 +86,23 @@ kb-java/
 
 ## 快速开始
 
+### 一键启动（推荐）
+
+双击根目录的 **`start-all.cmd`**，或者：
+
+```cmd
+start-all.cmd          ::  后端 8081 + nginx 80     ->  http://localhost/
+start-all.cmd dev      ::  后端 8081 + Vite 5173    ->  http://localhost:5173/
+```
+
+它会依次：装前端依赖（缺才装）→ 开一个窗口跑后端 → 检查/构建 `dist` → 起 nginx。
+首次运行后端要编译，**等 20~40 秒**再刷新页面。
+
+- **默认（nginx）模式**：托管 `kb-web/dist`，看成品走这条。
+- **dev 模式**：Vite 开发服务器，改前端代码即时热更新。
+
+下面是手动分步，一键脚本出问题时按这个排查。
+
 ### 1. 后端（kb-java）
 
 ```bash
@@ -186,3 +203,10 @@ curl --noproxy '*' http://127.0.0.1/api/health
 - 本服务默认端口 `8081`；前端开发服务器 `5173`；nginx `80`。
 - 本机可能注入临时环境变量 `SERVER__PORT`，它的优先级高于 `application.yml`；
   `KbApplication` 里已做系统属性兜底，不必手动传 `--server.port`。
+- **本仓库的 `.cmd` 脚本一律纯 ASCII（英文提示），这没有偷懒，是必须的**：
+  实测过一次「`chcp 65001` + 中文」的批处理，cmd.exe 读文件时丢了字节偏移，
+  把注释的尾巴当命令执行，脚本自己根本没跑到（几百行 `is not recognized` +
+  `Maximum setlocal recursion level reached`）。
+  另外批处理还有两个坑：**块内的 `echo` 不能出现裸 `(` `)`**（那个 `)` 会提前闭合 if/else 块），
+  **不能出现 `!`**（会被 `setlocal EnableDelayedExpansion` 吃掉）。
+  中文说明都放在 `.md` 里（UTF-8，各编辑器/网页都正常）。
