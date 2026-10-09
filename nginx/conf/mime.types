@@ -1,0 +1,72 @@
+# ============================================================================
+#  mime.types —— 精简版
+#
+#  为什么这里自带一份而不是用 nginx 安装目录里的 conf/mime.types：
+#  nginx 的 include 相对路径是以「主配置文件所在目录」为基准解析的，
+#  我们的主配置在 nginx/conf/nginx.conf，所以 `include mime.types;` 只会找
+#  nginx/conf/mime.types。自带一份，配置就与 nginx 装在哪里无关。
+#
+#  想要完整版：把 nginx 安装目录下的 conf/mime.types 覆盖过来即可，
+#  下面这份已覆盖 Web 前端（含字体、图片、媒体）会用到的全部类型。
+# ============================================================================
+
+types {
+    text/html                             html htm shtml;
+    text/css                              css;
+    text/xml                              xml;
+    text/plain                            txt text conf def list log in;
+    text/markdown                         md markdown;
+
+    text/javascript                       js mjs;
+    application/json                      json map topojson;
+    application/manifest+json             webmanifest;
+    application/wasm                      wasm;
+
+    application/xml                       xsl;
+    application/xml-dtd                   dtd;
+    application/rss+xml                   rss;
+    application/atom+xml                  atom;
+    application/xhtml+xml                 xhtml xht;
+
+    application/pdf                       pdf;
+    application/zip                       zip;
+    application/gzip                      gz;
+    application/vnd.rar                   rar;
+    application/x-7z-compressed           7z;
+    application/x-tar                     tar;
+
+    application/msword                                                         doc;
+    application/vnd.openxmlformats-officedocument.wordprocessingml.document    docx;
+    application/vnd.ms-excel                                                   xls;
+    application/vnd.openxmlformats-officedocument.spreadsheetml.sheet          xlsx;
+    application/vnd.ms-powerpoint                                              ppt;
+    application/vnd.openxmlformats-officedocument.presentationml.presentation  pptx;
+
+    image/png                             png;
+    image/jpeg                            jpeg jpg jpe;
+    image/gif                             gif;
+    image/webp                            webp;
+    image/avif                            avif;
+    image/bmp                             bmp;
+    image/tiff                            tif tiff;
+    image/vnd.microsoft.icon              ico;
+    image/svg+xml                         svg svgz;
+
+    audio/mpeg                            mp3;
+    audio/ogg                             ogg oga;
+    audio/wav                             wav;
+    audio/aac                             aac;
+    audio/flac                            flac;
+
+    video/mp4                             mp4 m4v;
+    video/webm                            webm;
+    video/ogg                             ogv;
+    video/quicktime                       mov;
+    video/x-msvideo                       avi;
+
+    font/woff                             woff;
+    font/woff2                            woff2;
+    font/ttf                              ttf;
+    font/otf                              otf;
+    application/vnd.ms-fontobject         eot;
+}

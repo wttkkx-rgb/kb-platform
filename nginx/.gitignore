@@ -1,0 +1,21 @@
+# nginx 运行时产物 —— 不进仓库
+#
+# logs/ 已被根 .gitignore 覆盖（根级有 `logs/`），这里再写一遍是为了
+# 「只看本目录的 .gitignore 也知道什么会被忽略」，不依赖上一层。
+logs/
+temp/
+cache/
+
+client_body_temp/
+proxy_temp/
+fastcgi_temp/
+uwsgi_temp/
+scgi_temp/
+
+*.pid
+*.log
+
+# 万一有人把 nginx 发行版解压进了本目录（不推荐，会和 conf/ 撞车），
+# 这些二进制也别提交
+nginx.exe
+*.dll

@@ -2,105 +2,148 @@
 
 面向企业的智能知识库系统：支持文档上传、切分、向量化、语义检索，以及基于检索结果的问答与内容生成。
 
-## 架构
-
-采用**双服务**设计，把「业务」与「AI 计算」彻底分开：
-
-| 服务 | 目录 | 技术栈 | 职责 |
-|---|---|---|---|
-| 业务服务 | `kb-java/` | Spring Boot 4.0.x + MyBatis-Plus + MySQL | 用户、部门、知识库、文档元数据、授权关系、接口鉴权 |
-| AI 服务 | `kb-ai/`（规划中） | FastAPI + LangGraph | 文档切分、向量化、向量检索、大模型调用与生成 |
-
-**为什么拆开**：AI 侧的依赖（LangChain/LangGraph、向量库 SDK、模型客户端）迭代快、体积大、内存占用高，
-塞进 Spring 进程会让发布节奏互相牵制。Java 侧只持有文档**元数据**，不持有 Embedding 模型。
-
-```
-浏览器 / 前端
-     │
-     ▼
- kb-java（业务 & 权限）─── 只存元数据、只做鉴权与编排
-     │  HTTP（内部调用，带服务间凭据）
-     ▼
- kb-ai（AI 计算）────── 切分 / 向量化 / 检索 / 生成
-     │
-     ▼
- 向量库 + 大模型服务
-```
-
-## 目录结构
+## 仓库结构（三个文件夹）
 
 ```
 kb-platform/
-├── kb-java/                     Java 业务服务
-│   ├── pom.xml
-│   ├── run-dev.cmd              本机开发启动脚本
-│   └── src/
-│       ├── main/java/com/itwangkai/kb/
-│       │   ├── KbApplication.java
-│       │   ├── common/          通用设施（与具体业务无关）
-│       │   │   ├── result/      Result / PageResult / ResultCode
-│       │   │   ├── exception/   BizException / GlobalExceptionHandler
-│       │   │   ├── enums/       DocStatus 等
-│       │   │   ├── trace/       TraceId / TraceIdFilter（请求链路标识）
-│       │   │   └── config/      MybatisPlusConfig 等 @Configuration
-│       │   └── modules/         按业务域纵向切分
-│       │       └── health/      健康自检接口（业务模块建起来后可删）
-│       ├── main/resources/
-│       │   ├── application.yml                 公共配置（profile 列表、端口、日志模式）
-│       │   ├── application-dev.yml             开发共享配置（连接池 / MyBatis-Plus / 日志级别，无凭据）
-│       │   └── application-local.yml.example   本机私有配置的模板（真实文件不进仓库）
-│       └── test/                        测试（持久层冒烟 + 分页 + 异常链路）
-└── kb-ai/                        AI 服务（规划中）
+├── kb-java/     后端：Spring Boot 4 + MyBatis-Plus + MySQL，监听 127.0.0.1:8081
+├── kb-web/      前端：Vue 3 + Vite + Element Plus，源码 + 构建产物 dist/
+└── nginx/       部署：静态托管 kb-web/dist，并把 /api 反代到 8081
+```
+
+开发时前端跑 Vite 开发服务器（5173），生产/联调时由 nginx 托管 `dist/`。
+两条路前端代码都只写相对路径 `/api/**`，所以**前后端联调不涉及任何 CORS 配置**。
+
+## 架构
+
+| 部分 | 目录 | 技术栈 | 职责 |
+|---|---|---|---|
+| 业务服务 | `kb-java/` | Spring Boot 4.0.x + MyBatis-Plus + MySQL | 用户、部门、知识库、文档元数据、授权关系、接口鉴权 |
+| 前端 | `kb-web/` | Vue 3 + Vite + Element Plus | 知识库管理、文档上传、问答界面 |
+| 网关 | `nginx/` | nginx | 静态托管、`/api` 反代、traceId 兜底、actuator 隔离 |
+| AI 服务 | `kb-ai/`（规划中） | FastAPI + LangGraph | 文档切分、向量化、向量检索、大模型调用与生成 |
+
+**为什么 Java 与 AI 拆开**：AI 侧的依赖（LangChain/LangGraph、向量库 SDK、模型客户端）迭代快、体积大、内存占用高，
+塞进 Spring 进程会让发布节奏互相牵制。Java 侧只持有文档**元数据**，不持有 Embedding 模型。
+
+```
+浏览器
+  │  http://localhost/            （生产）
+  │  http://localhost:5173/       （开发，Vite 代理）
+  ▼
+nginx ── 静态：kb-web/dist
+  │  /api/**  反代，透传 X-Trace-Id
+  ▼
+kb-java（业务 & 权限）─── 只存元数据、只做鉴权与编排
+  │  HTTP（内部调用，带服务间凭据）
+  ▼
+kb-ai（AI 计算）────── 切分 / 向量化 / 检索 / 生成
+  │
+  ▼
+向量库 + 大模型服务
+```
+
+## 目录结构（kb-java）
+
+```
+kb-java/
+├── pom.xml
+├── run-dev.cmd                  本机开发启动脚本
+└── src/
+    ├── main/java/com/itwangkai/kb/
+    │   ├── KbApplication.java
+    │   ├── common/              通用设施（与具体业务无关）
+    │   │   ├── result/          Result / PageResult / ResultCode
+    │   │   ├── exception/       BizException / GlobalExceptionHandler
+    │   │   ├── enums/           DocStatus 等
+    │   │   ├── trace/           TraceId / TraceIdFilter（请求链路标识）
+    │   │   └── config/          MybatisPlusConfig 等 @Configuration
+    │   └── modules/             按业务域纵向切分
+    │       └── health/          健康自检接口（业务模块建起来后可删）
+    ├── main/resources/
+    │   ├── application.yml                 公共配置（profile 列表、端口、日志模式）
+    │   ├── application-dev.yml             开发共享配置（连接池 / MyBatis-Plus / 日志级别，无凭据）
+    │   └── application-local.yml.example   本机私有配置的模板（真实文件不进仓库）
+    └── test/                    测试（持久层冒烟 + 分页 + 异常链路）
 ```
 
 **分层约定**：`modules/<业务域>/` 内部再按 `controller → service → mapper → entity/dto` 分层，
 不跨域直接访问别人的 mapper。
 
+前端与 nginx 的目录说明见各自的 README：`kb-web/README.md`、`nginx/README.md`。
+
 ## 环境要求
 
-| 组件 | 版本 |
-|---|---|
-| JDK | 25（编译目标 21，LTS） |
-| Maven | 3.9+ |
-| MySQL | 8.0+ |
+| 组件 | 版本 | 本机实测 |
+|---|---|---|
+| JDK | 25（编译目标 21，LTS） | 25.0.2 |
+| Maven | 3.9+ | 3.9.16 |
+| MySQL | 8.0+ | 8.4.9 |
+| Node.js | 20+ | 22.22.2 / npm 11.16.0 |
+| nginx | 1.20+ | 1.30.4（`D:\develop\nginx-1.30.4\nginx-1.30.4`） |
 
 数据库：`kb_platform`（字符集 `utf8mb4`，排序规则 `utf8mb4_0900_ai_ci`）
 
-## 快速开始（kb-java）
+## 快速开始
+
+### 1. 后端（kb-java）
 
 ```bash
 cd kb-java
 
-# 1. 建库（首次）
+# 建库（首次）
 mysql -uroot -p --default-character-set=utf8mb4 \
   -e "CREATE DATABASE IF NOT EXISTS kb_platform DEFAULT CHARACTER SET utf8mb4 COLLATE utf8mb4_0900_ai_ci;"
 
-# 2. 生成本机私有配置（含数据库账号密码，不会进仓库）
+# 生成本机私有配置（含数据库账号密码，不会进仓库）
 cp src/main/resources/application-local.yml.example src/main/resources/application-local.yml
 # 然后编辑 application-local.yml，把 username / password 改成你自己的
 
-# 3. 构建并运行
+# 启动（Windows 双击 run-dev.cmd 也行）
 mvn clean package
 java -jar target/kb-java-0.0.1-SNAPSHOT.jar
 ```
 
 Windows 上如果 `mvn` 在 Git Bash 里报 `plexus-classworlds` 找不到，请改用 `mvn.cmd`。
 
+### 2. 前端（kb-web）
+
+```bash
+cd kb-web
+npm install
+npm run dev          # http://localhost:5173
+```
+
+> 本机实测：`npm install` 会在 esbuild 的 postinstall 上卡住
+> （`EBUSY`，子进程被沙箱拦住）。加 `--ignore-scripts` 即可，
+> 依赖包本身是完整的，`npm run build` 与 `npm run dev` 都正常：
+> `npm install --ignore-scripts`
+
+### 3. nginx（kb-web 构建产物 + 反代）
+
+```bash
+cd kb-web && npm run build          # 先产出 dist/
+cd ../nginx && nginx.cmd            # 启动（自动找 nginx.exe，并把 prefix 指到 nginx/）
+```
+
+打开 <http://localhost/> 即可。`nginx/README.md` 里有完整的启停、改端口、排错说明。
+
 ### 配置文件的划分
 
 | 文件 | 是否提交 | 放什么 |
 |---|---|---|
-| `application.yml` | 是 | 公共设置、激活的 profile 列表、端口 |
-| `application-dev.yml` | 是 | 开发环境共享配置（连接池调参、MyBatis-Plus、日志级别） |
-| `application-local.yml` | **否** | **本机私有**：数据库账号密码 |
-| `application-local.yml.example` | 是 | 上面那个的模板，占位符，无真实凭据 |
-| `application-prod.yml` | 是 | 生产环境（将来加） |
+| `kb-java/.../application.yml` | 是 | 公共设置、激活的 profile 列表、端口 |
+| `kb-java/.../application-dev.yml` | 是 | 开发环境共享配置（连接池调参、MyBatis-Plus、日志级别） |
+| `kb-java/.../application-local.yml` | **否** | **本机私有**：数据库账号密码 |
+| `kb-java/.../application-local.yml.example` | 是 | 上面那个的模板，占位符，无真实凭据 |
+| `kb-web/.env` | **否**（根 .gitignore 拦了 `*.env`） | 本机前端开关 |
+| `kb-web/.env.example` | 是 | 上面那个的模板 |
 
 `spring.profiles.active` 为 `dev,local`，加载顺序：公共 → dev → local（后者覆盖前者）。
 缺少 `application-local.yml` 时会因找不到数据源而启动失败 —— 这是有意为之，
-比"悄悄连上错误的库"安全。
+比「悄悄连上错误的库」安全。
 
-### 验证启动成功
+## 验证启动成功
 
 ```bash
 # 业务自检接口
@@ -108,10 +151,31 @@ curl --noproxy '*' http://127.0.0.1:8081/api/health
 
 # 容器与数据库健康状态
 curl --noproxy '*' http://127.0.0.1:8081/actuator/health
+
+# 经 nginx（生产路径）
+curl --noproxy '*' http://127.0.0.1/api/health
 ```
 
 `/actuator/health` 必须返回 **200** 且 `status` 为 `UP`、`components.db.status` 为 `UP`。
 **只看到「启动成功 + 端口能连」不算通过** —— 连接池是懒加载的，数据库配错也不会阻止应用启动。
+（验证本地服务时记得 `unset HTTP_PROXY`，或加 `--noproxy '*'`。）
+
+前端是否接通，看浏览器打开 <http://localhost/> 后概览页的两张探测卡片：
+`/api/health` 与 `/actuator/health` 的 traceId 一致就说明链路没断。
+
+## 当前实现进度
+
+| 能力 | 状态 |
+|---|---|
+| traceId（响应头 + 响应体 + 日志 MDC，nginx 侧透传与兜底） | ✅ |
+| MyBatis-Plus 分页拦截器 | ✅ |
+| 统一返回体 + 全局异常处理 | ✅ |
+| 前端骨架（路由 / 布局 / API 封装 / SSE 解析） | ✅ |
+| nginx 部署配置 | ✅ |
+| 业务表 / 数据库迁移（Flyway） | ❌ `kb_platform` 库里零张表 |
+| 鉴权（Spring Security + JWT） | ❌ |
+| 业务接口（知识库 / 文档 / 问答） | ❌ 目前只有 `/api/health` |
+| `kb-ai`（Python AI 服务） | ❌ 目录还没建 |
 
 ## 已知环境注意事项
 
@@ -119,4 +183,6 @@ curl --noproxy '*' http://127.0.0.1:8081/actuator/health
 - MyBatis-Plus 在 Boot 4 下必须使用专用 starter：`mybatis-plus-spring-boot4-starter`。
 - JDBC URL 的 `characterEncoding` 参数要写 Java 字符集名 `UTF-8`，**不能**写 `utf8mb4`（会抛
   `UnsupportedEncodingException`，且因为连接池懒加载，启动日志看不出异常）。
-- 本服务默认端口 `8081`。
+- 本服务默认端口 `8081`；前端开发服务器 `5173`；nginx `80`。
+- 本机可能注入临时环境变量 `SERVER__PORT`，它的优先级高于 `application.yml`；
+  `KbApplication` 里已做系统属性兜底，不必手动传 `--server.port`。
