@@ -1,0 +1,107 @@
+import axios from 'axios'
+import { ElMessage } from 'element-plus'
+import { newTraceId } from '@/utils/trace'
+
+/**
+ * HTTP 客户端。两条本项目的硬约定都收在这里：
+ *
+ * 1. **统一返回体**：kb-java 的 `common/result/Result.java` 规定所有 `/api/**` 响应都是
+ *    `{ code, message, data, traceId }`，且 `code === 0` 才是成功。
+ *    注意**不能看 HTTP 状态判断业务成败** —— 纯业务规则冲突（如"知识库名称已存在"）
+ *    后端刻意返回 HTTP 200 + 业务码，协议层/安全层才用真实的 400/401/403/404/500。
+ *    所以拦截器里先看 code，再看 HTTP 状态。
+ *
+ * 2. **traceId**：每个请求带一个 `X-Trace-Id`（16 位十六进制）。
+ *    后端 TraceIdFilter 会把它写进 MDC，于是日志、响应体、nginx 日志里是同一个值。
+ *    出错时把它显示给用户 —— 用户报一个 16 位串，就能在日志里捞到整条链路。
+ */
+
+const TOKEN_KEY = 'kb_token'
+
+export function getToken() {
+  return sessionStorage.getItem(TOKEN_KEY) || ''
+}
+
+export function setToken(token) {
+  if (token) sessionStorage.setItem(TOKEN_KEY, token)
+  else sessionStorage.removeItem(TOKEN_KEY)
+}
+
+const http = axios.create({
+  baseURL: '/',
+  timeout: 20000,
+})
+
+http.interceptors.request.use((config) => {
+  config.headers['X-Trace-Id'] = config.headers['X-Trace-Id'] || newTraceId()
+  const token = getToken()
+  // 文档全局约定：/api/** 需要 Authorization: Bearer <jwt>
+  if (token && !config.headers.Authorization) {
+    config.headers.Authorization = `Bearer ${token}`
+  }
+  return config
+})
+
+http.interceptors.response.use(
+  (response) => {
+    const body = response.data
+
+    // 不是统一返回体（静态资源、第三方接口）就原样透传
+    if (!body || typeof body !== 'object' || !('code' in body)) {
+      return body
+    }
+
+    if (body.code === 0) {
+      return body.data
+    }
+
+    notifyError(body.message, body.traceId, body.code)
+    return Promise.reject(Object.assign(new Error(body.message || '请求失败'), body))
+  },
+
+  (error) => {
+    const status = error.response?.status
+    const body = error.response?.data
+    const traceId = body?.traceId || error.config?.headers?.['X-Trace-Id']
+
+    let message
+    if (body?.message) {
+      message = body.message
+    } else if (status === 401) {
+      message = '登录已过期，请重新登录'
+      setToken('')
+    } else if (status === 403) {
+      message = '无权访问该资源'
+    } else if (status === 404) {
+      message = '接口不存在'
+    } else if (status >= 500) {
+      message = '服务异常，请稍后重试'
+    } else if (error.code === 'ECONNABORTED') {
+      message = '请求超时'
+    } else {
+      message = '网络异常：后端没起来？先确认 127.0.0.1:8081 的 /actuator/health 是 UP'
+    }
+
+    notifyError(message, traceId, status)
+    return Promise.reject(Object.assign(error, { displayMessage: message, traceId }))
+  },
+)
+
+/**
+ * 同一个错误短时间内只弹一次。
+ * 列表和详情同时失败时，用户不需要看两遍一模一样的红条。
+ */
+let recentlyShown = ''
+function notifyError(message, traceId, code) {
+  const key = `${code}|${message}`
+  if (key === recentlyShown) return
+  recentlyShown = key
+  setTimeout(() => {
+    recentlyShown = ''
+  }, 2000)
+
+  const suffix = traceId ? `（traceId ${traceId}）` : ''
+  ElMessage.error(`${message}${suffix}`)
+}
+
+export default http
