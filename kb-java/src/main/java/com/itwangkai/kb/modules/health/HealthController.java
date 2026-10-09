@@ -1,8 +1,6 @@
 package com.itwangkai.kb.modules.health;
 
-import com.itwangkai.kb.common.exception.BizException;
 import com.itwangkai.kb.common.result.Result;
-import com.itwangkai.kb.common.result.ResultCode;
 import lombok.RequiredArgsConstructor;
 import org.springframework.core.env.Environment;
 import org.springframework.web.bind.annotation.GetMapping;
@@ -25,6 +23,10 @@ import java.util.Map;
  * </ol>
  *
  * <p>业务模块建起来之后，这个类可以直接删掉。
+ *
+ * <p>（2026-10-09）原先这里还挂着一个 {@code /api/health/boom}，作用是手动验证全局异常
+ * 处理链路。那等于把测试桩暴露在真实端口上，已删除；该链路改由
+ * {@code GlobalExceptionHandlerTest} 在测试里覆盖。
  */
 @RestController
 @RequestMapping("/api/health")
@@ -43,16 +45,5 @@ public class HealthController {
         data.put("activeProfiles", String.join(",", environment.getActiveProfiles()));
         data.put("serverTime", OffsetDateTime.now().toString());
         return Result.ok(data);
-    }
-
-    /**
-     * 故意抛一个业务异常，用来验证全局异常处理链路。
-     *
-     * <p>期望结果：HTTP 404 + {@code {"code":10004,"message":"...","data":null}}。
-     * 如果返回的是 HTTP 500 + code 99999，说明 GlobalExceptionHandler 没生效。
-     */
-    @GetMapping("/boom")
-    public Result<Void> boom() {
-        throw new BizException(ResultCode.NOT_FOUND, "这是用于验证全局异常处理的示例异常");
     }
 }
