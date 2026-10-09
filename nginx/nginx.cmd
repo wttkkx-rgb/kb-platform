@@ -1,52 +1,57 @@
 @echo off
-chcp 65001 >nul
 setlocal EnableDelayedExpansion
 
 REM ============================================================
-REM  kb-platform ｜ nginx 控制脚本
+REM  kb-platform / nginx control
 REM
-REM  用法：
-REM      nginx.cmd            启动（双击本文件等于这个）
-REM      nginx.cmd start      启动
-REM      nginx.cmd stop       停止
-REM      nginx.cmd restart    重启
-REM      nginx.cmd reload     重载配置（改完 conf/ 下的 .conf 后用）
-REM      nginx.cmd test       只检查配置语法，不启动
-REM      nginx.cmd status     看有没有在跑
+REM  Usage:
+REM      nginx.cmd              same as "start"  (double-click works)
+REM      nginx.cmd start
+REM      nginx.cmd stop
+REM      nginx.cmd restart
+REM      nginx.cmd reload       after editing conf\*.conf
+REM      nginx.cmd test         syntax check only, does not start
+REM      nginx.cmd status
 REM
-REM  ★ nginx 的 prefix 被强制指到本目录（%~dp0），原因：
-REM      1) logs/ 和 temp/ 会写在本目录，不污染 nginx 安装目录
-REM      2) conf/nginx.conf、conf/conf.d/*.conf、mime.types 这些相对路径才对得上
-REM      3) kb.conf 里的 `root ../kb-web/dist` 也是相对 prefix 解析的
-REM    所以命令行里的 -p 不能省；这就是本脚本存在的理由。
+REM  WHY THIS FILE IS PURE ASCII  --  do not add non-ASCII text here.
+REM  A .cmd that combines "chcp 65001" with non-ASCII text makes cmd.exe
+REM  lose its read offset inside the file (the codepage changes while the
+REM  file is still being read) and it starts executing mid-line garbage.
+REM  Measured on this machine: hundreds of "is not recognized as an
+REM  internal or external command" plus "Maximum setlocal recursion level
+REM  reached", and the script never reached its own code.
+REM  Chinese documentation lives in README.md next to this file.
+REM
+REM  -p (prefix) is mandatory and points at THIS folder:
+REM      1) logs\ and temp\ are written here, not into the nginx install
+REM      2) the default -c resolves to <prefix>\conf\nginx.conf, i.e. ours
+REM      3) include / root relative paths are resolved against it
+REM    kb.conf uses "root ../kb-web/dist", which only works with this -p.
 REM ============================================================
 
 set "ACTION=%~1"
 if "%ACTION%"=="" set "ACTION=start"
 
-REM ---- 本目录，转成正斜杠并去掉结尾的斜杠（nginx 在 Windows 上认正斜杠） ----
 set "PREFIX=%~dp0"
 set "PREFIX=%PREFIX:\=/%"
 if "%PREFIX:~-1%"=="/" set "PREFIX=%PREFIX:~0,-1%"
 
-REM ---- 找 nginx.exe ----
 set "NGINX_EXE="
 
-REM ① 想写死路径就取消下面这行的注释并改成自己的
+REM (1) Hardcode if you want to:
 REM set "NGINX_EXE=D:\develop\nginx\nginx.exe"
 
-REM ② 否则按顺序自动找
+REM (2) Otherwise auto-detect, in order.
 if not defined NGINX_EXE if defined NGINX_HOME if exist "%NGINX_HOME%\nginx.exe" set "NGINX_EXE=%NGINX_HOME%\nginx.exe"
-REM    本机实测位置（2026-10-09）：nginx 1.30.4，解压时多套了一层同名目录
 if not defined NGINX_EXE if exist "D:\develop\nginx-1.30.4\nginx-1.30.4\nginx.exe" set "NGINX_EXE=D:\develop\nginx-1.30.4\nginx-1.30.4\nginx.exe"
 if not defined NGINX_EXE if exist "D:\develop\nginx\nginx.exe"            set "NGINX_EXE=D:\develop\nginx\nginx.exe"
 if not defined NGINX_EXE if exist "C:\nginx\nginx.exe"                    set "NGINX_EXE=C:\nginx\nginx.exe"
 if not defined NGINX_EXE if exist "D:\nginx\nginx.exe"                    set "NGINX_EXE=D:\nginx\nginx.exe"
 if not defined NGINX_EXE if exist "%~dp0nginx.exe"                        set "NGINX_EXE=%~dp0nginx.exe"
 
-REM 兜底：D:\develop 下任何 nginx* 目录（含多套一层的情况）。
-REM 只借用它的可执行文件 —— prefix 和 conf 都由本脚本显式指定，
-REM 所以哪怕借用了别的项目那份 nginx，也绝不会读它的配置。
+REM fallback: any D:\develop\nginx* folder, including a doubled-up level.
+REM Only the executable is borrowed; prefix and conf are pinned by this
+REM script, so it can never pick up another project's configuration.
 if not defined NGINX_EXE for /d %%d in ("D:\develop\nginx*") do (
     if not defined NGINX_EXE if exist "%%~fd\nginx.exe" set "NGINX_EXE=%%~fd\nginx.exe"
     if not defined NGINX_EXE for /d %%e in ("%%~fd\*") do if not defined NGINX_EXE if exist "%%~fe\nginx.exe" set "NGINX_EXE=%%~fe\nginx.exe"
@@ -62,12 +67,12 @@ if /i "%ACTION%"=="reload"  goto do_reload
 if /i "%ACTION%"=="test"    goto do_test
 if /i "%ACTION%"=="status"  goto do_status
 
-echo [x] 不认识这个参数: %ACTION%
+echo [x] Unknown argument: %ACTION%
 goto usage
 
 
 REM ============================================================
-REM  动作
+REM  actions
 REM ============================================================
 
 :do_start
@@ -85,91 +90,91 @@ call :start_core
 goto end
 
 :do_reload
-echo [*] 先检查配置语法 ...
+echo [*] Checking config...
 "%NGINX_EXE%" -p "%PREFIX%" -t
 if errorlevel 1 goto conf_failed
 "%NGINX_EXE%" -p "%PREFIX%" -s reload
 if errorlevel 1 (
-    echo [x] 重载失败。如果 nginx 本来没在跑，用:  nginx.cmd start
+    echo [x] Reload failed. If nginx was not running, use:  nginx.cmd start
 ) else (
-    echo [ok] 配置已重载，不用重启进程。
+    echo [ok] Config reloaded. No restart needed.
 )
 goto end
 
 :do_test
-echo [*] 检查配置语法 ...
+echo [*] Checking config...
 "%NGINX_EXE%" -p "%PREFIX%" -t
 if errorlevel 1 goto conf_failed
-echo [ok] 语法没问题。
+echo [ok] Syntax OK.
 goto end
 
 :do_status
 call :is_running
 if errorlevel 1 (
-    echo [i] nginx 没在跑。
+    echo [i] nginx is NOT running.
 ) else (
-    echo [ok] nginx 在跑。
-    echo      静态目录: %~dp0..\kb-web\dist
-    echo      访问地址: http://localhost/
+    echo [ok] nginx is running.
+    echo      web root : %~dp0..\kb-web\dist
+    echo      open     : http://localhost/
 )
 goto end
 
 
 REM ============================================================
-REM  内部子过程
+REM  subroutines
 REM ============================================================
 
 :start_core
-echo nginx :  %NGINX_EXE%
-echo prefix:  %PREFIX%
+echo nginx  : %NGINX_EXE%
+echo prefix : %PREFIX%
 echo.
 
 "%NGINX_EXE%" -p "%PREFIX%" -t
 if errorlevel 1 goto conf_failed
 
 if not exist "%~dp0..\kb-web\dist\index.html" (
-    echo [!] 找不到 kb-web\dist\index.html —— 前端还没构建。
-    echo     先执行下面两步，再回来启动：
+    echo [warn] kb-web\dist\index.html not found - frontend is not built yet.
+    echo     Run these first:
     echo         cd /d "%~dp0..\kb-web"
-    echo         npm install
+    echo         npm install --ignore-scripts
     echo         npm run build
-    echo     现在照样能启动，但打开页面会是 404。
+    echo     Starting anyway, but the page will be 404.
     echo.
 )
 
-echo [*] 启动 nginx ...
+echo [*] Starting nginx...
 start "kb-nginx" /min "%NGINX_EXE%" -p "%PREFIX%"
 call :sleep1
 
 call :is_running
 if errorlevel 1 (
-    echo [x] nginx 没起来。看错误日志: %~dp0logs\error.log
+    echo [x] nginx did not start. Check: %~dp0logs\error.log
 ) else (
-    echo [ok] nginx 已启动。
-    echo      页面    : http://localhost/
-    echo      静态目录: %~dp0..\kb-web\dist
-    echo      反代    : /api/  转给  http://127.0.0.1:8081
+    echo [ok] nginx started.
+    echo      open     : http://localhost/
+    echo      web root : %~dp0..\kb-web\dist
+    echo      proxy    : /api/  to  http://127.0.0.1:8081
     echo.
-    echo      提醒: 后端没启动时页面照样打得开，但 /api 会返回 502。
-    echo            后端启动:  kb-java\run-dev.cmd
-    echo      提醒: /actuator/ 只放行本机，外部访问是 403，这是故意的。
+    echo      Note: the page loads even if the backend is down,
+    echo            but /api will return 502. Start backend: kb-java\run-dev.cmd
+    echo      Note: /actuator/ is served to localhost only - 403 from outside.
 )
 exit /b 0
 
 :stop_core
 call :is_running
 if errorlevel 1 (
-    echo [i] nginx 本来就没在跑。
+    echo [i] nginx is NOT running.
     exit /b 0
 )
-echo [*] 停止 nginx ...
+echo [*] Stopping nginx...
 "%NGINX_EXE%" -p "%PREFIX%" -s stop
 call :sleep1
 call :is_running
 if errorlevel 1 (
-    echo [ok] 已停止。
+    echo [ok] Stopped.
 ) else (
-    echo [x] 还在跑。可以强制结束: taskkill /im nginx.exe /f
+    echo [x] Still running. Force it: taskkill /im nginx.exe /f
 )
 exit /b 0
 
@@ -183,30 +188,30 @@ exit /b 0
 
 
 REM ============================================================
-REM  出口
+REM  exits
 REM ============================================================
 
 :conf_failed
 echo.
-echo [x] 配置检查没过，nginx 没有启动。看上面报的那一行。
-echo     最常见的原因: 改过 kb.conf 里的 root 路径，或者漏了分号。
+echo [x] Config check FAILED. nginx was not started. See the line above.
+echo     Most common cause: edited the root path in kb.conf, or a missing semicolon.
 goto end
 
 :no_nginx
-echo [x] 没找到 nginx.exe。
-echo     已查过: %%NGINX_HOME%%、D:\develop\nginx-1.30.4\nginx-1.30.4、D:\develop\nginx*、
-echo             C:\nginx、D:\nginx、本目录，以及 PATH。
+echo [x] nginx.exe not found.
+echo     Searched: %%NGINX_HOME%%, D:\develop\nginx-1.30.4\nginx-1.30.4,
+echo               D:\develop\nginx*, C:\nginx, D:\nginx, this folder, PATH.
 echo.
-echo     装法二选一:
-echo       A. 免安装版（推荐）: 下载 nginx-*-windows.zip，解压到 D:\develop\nginx
-echo          下载页  http://nginx.org/en/download.html
-echo       B. 解压到别处也行，然后把本文件上面那行 NGINX_EXE 写死成你的路径
+echo     Option A: download nginx-*-windows.zip and unzip to D:\develop\nginx
+echo               http://nginx.org/en/download.html
+echo     Option B: unzip anywhere, then hardcode NGINX_EXE near the top of this file.
 echo.
-echo     注意: 不要解压进本目录 —— 发行版自带 conf\nginx.conf，会和本目录的 conf\ 撞车。
+echo     Do NOT unzip into this folder: the distribution ships its own
+echo     conf\nginx.conf and would clash with ours.
 goto end
 
 :usage
-echo 用法: nginx.cmd [start ^| stop ^| restart ^| reload ^| test ^| status]
+echo Usage: nginx.cmd [start ^| stop ^| restart ^| reload ^| test ^| status]
 goto end
 
 :end

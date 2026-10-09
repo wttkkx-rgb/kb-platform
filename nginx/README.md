@@ -22,6 +22,14 @@ nginx/
 
 **这里没有 nginx.exe。** 本目录只放配置，可执行文件在别处（见下）。
 
+**`nginx.cmd` 是纯 ASCII（英文提示），别往里加中文，也别加 `chcp`。**
+这不是偷懒：实测「`chcp 65001` + 中文」的批处理会让 cmd.exe 读文件时丢字节偏移，
+把注释尾巴当命令执行，脚本自己一行都跑不到（几百行 `is not recognized` +
+`Maximum setlocal recursion level reached`）。
+同一份脚本里还有两个必须避开的坑：**if/else 块内的 `echo` 不能出现裸 `(` `)`**
+（那个 `)` 会提前闭合块，后续输出全乱），**不能出现 `!`**（会被
+`setlocal EnableDelayedExpansion` 吃掉）。中文说明都写在本文件里。
+
 ## 前置：nginx 装在哪
 
 本机已经装好了（2026-10-09 实测）：
@@ -139,3 +147,12 @@ netstat -ano | findstr ":80 "
 | `GET /api/health` 带非法字符 / 100 字符超长 | 被 nginx 白名单拦下，换成新生成的 32 位；access.log 与后端所见一致 |
 | `GET /actuator/health`（本机） | 200 |
 | 开发态 `npm run dev` | 5173 起来，`/api/health` 经 Vite 代理到 8081，traceId 同样透传 |
+
+另外把 `nginx.cmd` 的每个子命令都跑过一遍（2026-10-09，重写为纯 ASCII 之后）：
+`test` / `start` / `status` / `stop` 全部 `exit=0`，输出零乱码；
+`start` 之后 80 端口在听、`GET /` 返回 200，`stop` 之后 80 立刻释放。
+
+再用**真 kb-java + 真 nginx**跑了一遍完整链路：`/api/health` 经 80 返回
+`{"app":"kb-java","port":"8081",...}`，`/actuator/health` 的 `status=UP` 且
+`components.db.status=UP`，浏览器打开 <http://localhost/> 概览页显示的正是这份真实数据，
+且页面里「前端发送 / 响应头返回 / 响应体」三处 traceId 一致。
