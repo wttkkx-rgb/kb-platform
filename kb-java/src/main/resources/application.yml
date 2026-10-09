@@ -30,7 +30,19 @@ logging:
   level:
     root: info
   pattern:
-    # 把 traceId 打进每行日志。它与接口返回体里的 traceId 是同一个值 ——
-    # 用户报一个数，就能在日志里把这一整条链路捞出来。
-    # 取不到时（非请求线程，如启动阶段）显示占位符，避免出现空的 [] 看不懂。
-    console: "%clr(%d{HH:mm:ss.SSS}){faint} %clr(%-5level) %clr([%-16X{traceId:-no-request}]){magenta} %clr(%logger{40}){cyan} - %msg%n"
+    # 只改 correlation 这一段，**不要**去覆盖整个 console 模式。
+    #
+    # 踩过的坑（2026-10-09，两次都由实测纠正）：
+    # 1) 一开始把 console 整条换掉，把 Boot 默认模式里的日期（带时区）、PID、
+    #    线程名 [nio-8081-exec-3]、异常转换器全挤掉了，还凭空多出一个开头的 "-"。
+    #    Boot 的默认模式本身没问题，缺的只是 traceId。
+    # 2) 一开始以为默认那对 [kb-java] 是 correlation 段渲染的，其实不是 ——
+    #    那是 Boot 模式里 %esb(){APPLICATION_NAME} 的产物；默认的
+    #    LOG_CORRELATION_PATTERN 是空的。所以这里不必再重复应用名。
+    #
+    # console 默认模式里给 correlation 留了 ${LOG_CORRELATION_PATTERN:-} 这个口子，
+    # 且它后面紧挨着 logger 名、中间没有空格 —— 所以末尾这个空格是必须的，
+    # 别当成手滑删掉（Boot 自己的默认 correlation 模式同样以空格结尾）。
+    #
+    # 将来接了 micrometer-tracing，在 ] 前追加 ,%X{spanId:-} 即可。
+    correlation: "[%X{traceId:-no-request}] "
