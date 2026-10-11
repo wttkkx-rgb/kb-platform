@@ -56,7 +56,15 @@ http.interceptors.response.use(
     }
 
     notifyError(body.message, body.traceId, body.code)
-    return Promise.reject(Object.assign(new Error(body.message || '请求失败'), body))
+    // 业务失败也是 reject，所以要把 HTTP 状态一并挂上。
+    // 业务码 code 在 body 里已经带了（不会被 Object.assign 丢掉），这里补的是 status：
+    // 调用方靠 `e.code === 10004` / `e.status === 404` 区分「后端还没实现」和「真出错」。
+    return Promise.reject(
+      Object.assign(new Error(body.message || '请求失败'), body, {
+        status: response.status,
+        displayMessage: body.message || '请求失败',
+      }),
+    )
   },
 
   (error) => {
@@ -93,7 +101,18 @@ http.interceptors.response.use(
     }
 
     notifyError(message, traceId, status)
-    return Promise.reject(Object.assign(error, { displayMessage: message, traceId }))
+    // code / status 必须挂上去：调用方普遍用它们做分支
+    // （KbListView 判 e.code === 10004，ChatView 判 404），
+    // 2026-10-11 之前这里只挂了 displayMessage，那些判断全是死代码，
+    // 结果「后端没实现」被显示成 axios 的英文原话。
+    return Promise.reject(
+      Object.assign(error, {
+        code: body?.code,
+        status,
+        displayMessage: message,
+        traceId,
+      }),
+    )
   },
 )
 

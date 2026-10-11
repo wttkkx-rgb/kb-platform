@@ -115,7 +115,7 @@ export const chatApi = {
 
 /* ---------- 骨架自检 ---------- */
 export const healthApi = {
-  /** GET /api/health —— 目前**唯一**已实现的接口，用来验证前后端接通 */
+  /** GET /api/health —— 免鉴权的存活探针，用来验证前后端接通 */
   check: () => http.get('/api/health'),
   /** 容器与数据库真实健康状态（后端没起时这个请求本身就会失败） */
   actuator: () => http.get('/actuator/health'),

@@ -8,6 +8,11 @@ import { kbApi } from '@/api'
  * 页面结构先按文档 1.5 的分页结构（list / total / pageNum / pageSize / pages）搭好，
  * 等接口上线直接就能用；现在请求会拿到 404 + code=10004，
  * 这里专门用 notImplemented 标志区分「接口不存在」和「真的报错」。
+ *
+ * ⚠️ 这个判断以前是失效的（2026-10-11 修）：http.js 的 reject 对象上没挂 code/status，
+ * 于是 `e.code === 10004` 永远不成立，走 else 显示 axios 的英文原话
+ * "Request failed with status code 500" —— 用户截图里那条红字就是它。
+ * 根因在后端：未实现的 /api/** 当时返回的是 500/99999 而不是 404/10004，两层都有问题。
  */
 
 const loading = ref(false)
@@ -32,7 +37,9 @@ async function load() {
     if (e?.code === 10004 || e?.status === 404) {
       notImplemented.value = true
     } else {
-      errorMessage.value = e?.message || '加载失败'
+      // 必须用 displayMessage：http.js 把它译成了中文，
+      // 而 e.message 是 axios 的英文原话（"Request failed with status code 500"）。
+      errorMessage.value = e?.displayMessage || e?.message || '加载失败'
     }
   } finally {
     loading.value = false
@@ -64,8 +71,12 @@ onMounted(load)
     </div>
 
     <div v-if="notImplemented" class="not-implemented">
-      <code>GET /api/kb</code> 尚未实现。当前 kb-java 只有 <code>/api/health</code> 一个接口，
-      所以下面表格必然是空的 —— 这一页只是把结构先占住，等接口上线即可直接用。
+      <code>GET /api/kb</code> 尚未实现。后端已落地的只有
+      <code>/api/health</code>、<code>/api/auth/**</code>、
+      <code>/api/depts/**</code>、<code>/api/users/**</code>，
+      知识库 / 文档 / 问答三块（<code>modules/kb</code>、<code>modules/doc</code>、
+      <code>modules/chat</code>）都还没建，所以下面表格必然是空的 ——
+      这一页只是把结构先占住，等接口上线即可直接用。
     </div>
 
     <el-alert

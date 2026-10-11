@@ -82,10 +82,13 @@ async function send() {
   } catch (e) {
     if (e?.name === 'AbortError') {
       errorText.value = '已手动停止'
-    } else if (String(e?.message || '').includes('404')) {
+    } else if (e?.status === 404 || e?.code === 10004) {
+      // 用状态码判，不用字符串匹配（sse.js 会把 status / code 挂出来）
       errorText.value = 'POST /api/ai/chat 尚未实现（后端返回 404）'
+    } else if (e?.status === 401) {
+      errorText.value = '登录已过期，请重新登录后再问'
     } else {
-      errorText.value = e?.message || '问答失败'
+      errorText.value = e?.displayMessage || e?.message || '问答失败'
     }
   } finally {
     sending.value = false

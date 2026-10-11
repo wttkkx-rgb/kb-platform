@@ -40,10 +40,23 @@ export async function chatStream(payload, handlers = {}) {
   })
 
   if (!response.ok) {
-    const detail = await response.text().catch(() => '')
+    const raw = await response.text().catch(() => '')
+    // 后端失败时也发统一返回体 { code, message, traceId }，能解析就用它的中文文案；
+    // 解析不了（网关的 HTML 错误页、空 body）就退回原始文本片段。
+    // status / code 挂到 error 上，调用方才能按状态判断，而不是去 match 一个字符串
+    // ——2026-10-11 之前 ChatView 就是靠 message.includes('404') 判的，太脆。
+    let body = null
+    try {
+      body = JSON.parse(raw)
+    } catch {
+      /* 不是 JSON，保持 null */
+    }
     throw Object.assign(new Error(`问答流建立失败：HTTP ${response.status}`), {
-      traceId,
-      detail: detail.slice(0, 300),
+      status: response.status,
+      code: body?.code,
+      displayMessage: body?.message || `问答流建立失败：HTTP ${response.status}`,
+      traceId: body?.traceId || traceId,
+      detail: (body ? JSON.stringify(body) : raw).slice(0, 300),
     })
   }
   if (!response.body) {
