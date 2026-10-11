@@ -97,6 +97,7 @@ nginx.exe -p F:/AllBigProject/kb-platform/nginx
 | `proxy_buffering off`（仅 `/api/ai/chat`） | SSE 流式问答必须关缓冲，否则「逐字输出」会变成「等全部生成完一次性吐出」 |
 | `map $http_x_trace_id $trace_id` | 前端没带 traceId 时用 `$request_id` 兜底，并对客户端传来的值做格式白名单校验（与 kb-java 的 TraceIdFilter 同一套规则） |
 | `log_format ... trace=$trace_id` | 用 `$trace_id` 而不是 `$http_x_trace_id`：前者是**实际发给后端的值**，后者只是客户端原样传来的头，前端没带时会记成 `-`，两边就对不上号了 |
+| `proxy_set_header X-Real-IP $remote_addr`（`/api/` 与 `/api/ai/chat`） | 登录限流的 IP 维度靠它。**用 `X-Real-IP` 而不是 `X-Forwarded-For`**：前者是**替换**语义，客户端伪造的同名头会被覆盖掉；而 `$proxy_add_x_forwarded_for` 会把客户端传来的值拼在最左边，那一段正是攻击者可控的。实测：客户端带 `X-Real-IP: 198.51.100.9` 经 nginx 进来，后端日志记的是 `127.0.0.1`；直连 8081 带同样的头则被采信（见 kb-java 的 `security/ClientIp`） |
 | `/actuator/` 只 `allow 127.0.0.1` | **纵深防御的第二层**。里层（SecurityConfig）2026-10-11 已收口：只放行 `/actuator/health`，其余 `/actuator/**` 匿名 401、已登录 403，且 health 的 `components` 明细限 `KB_ADMIN`。nginx 这层不依赖应用状态，所以留着；副作用是从别的机器访问本站时 `/actuator/*` 会 403 |
 | `server_tokens off` | 错误页不暴露 nginx 版本号 |
 

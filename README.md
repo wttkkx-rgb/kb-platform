@@ -201,6 +201,7 @@ curl --noproxy '*' http://127.0.0.1/api/health
 | nginx 部署配置 | ✅ |
 | 业务表 / 数据库迁移（Flyway，9 张表 + 部门/用户种子） | ✅ |
 | 鉴权（Spring Security 7 + JWT） | ✅ 退出/禁用/改角色会作废旧 token |
+| 登录限流（`10005`，账号 + IP 双维度滑动窗口） | ✅ 但只在**单实例**下成立，见「已知环境注意事项」 |
 | 用户与部门管理接口（写操作需 `KB_ADMIN`） | ✅ |
 | 业务接口（知识库 / 文档 / 授权 / 问答） | ❌ 目前只有 `/api/health`、`/api/auth/**`、`/api/depts/**`、`/api/users/**` |
 | `kb-ai`（Python AI 服务） | ❌ 目录还没建 |
@@ -210,8 +211,8 @@ curl --noproxy '*' http://127.0.0.1/api/health
 
 ## 验证脚本
 
-自动化部分：`cd kb-java && mvn test`，24 条（含 actuator 暴露面、异常映射、分页、MyBatis-Plus 装配），
-全部走 H2 内存库，不依赖本机 MySQL。
+自动化部分：`cd kb-java && mvn test`，43 条（含 actuator 暴露面、登录限流、客户端 IP 解析、
+异常映射、分页、MyBatis-Plus 装配），全部走 H2 内存库，不依赖本机 MySQL。
 
 真机部分在 `tools/verify/` 下，四个零依赖脚本（HTTP 状态码矩阵、CDP 浏览器验证、
 401 即时跳转、反向回退用的静态站+反代），用法见 `tools/verify/README.md`。
@@ -247,6 +248,16 @@ python tools/verify/static_proxy.py --root kb-web/dist   # 反向回退用的静
   真要改，应该改飞书那份原件。）
 - 本机可能注入临时环境变量 `SERVER__PORT`，它的优先级高于 `application.yml`；
   `KbApplication` 里已做系统属性兜底，不必手动传 `--server.port`。
+- **登录限流是进程内实现，不是 Redis**（文档 §1.4 标的是「Redis 限流命中」，本机没装 Redis）。
+  三个后果都要知道：①**多实例部署时阈值变成 N 倍**，攻击者轮流打就绕过了；
+  ②**重启后计数清零**，正在生效的锁定会消失；③扩容不会共享计数。
+  这是刻意先堵「登录接口可被无限爆破」这个更严重的问题，代价是单实例语义。
+  将来上 Redis 只需替换 `security/LoginRateLimiter` 的实现，调用方不用改。
+  参数在 `application-dev.yml` 的 `kb.login-rate-limit.*`。
+- **`/api/auth/login` 上两种失败对应两种 HTTP 状态**：`10002 用户名或密码错误` → **401**，
+  `10005 请求过于频繁` → **200**。这不是笔误，是文档 §1.4 的原样规定
+  （前端 `http.js` 因此特意把登录接口自己的 401 排除在"登录态失效"之外，
+  否则用户输错密码会被当场踢回登录页、看不到错误提示）。
 - **本仓库的 `.cmd` 脚本一律纯 ASCII（英文提示），这没有偷懒，是必须的**：
   实测过一次「`chcp 65001` + 中文」的批处理，cmd.exe 读文件时丢了字节偏移，
   把注释的尾巴当命令执行，脚本自己根本没跑到（几百行 `is not recognized` +
