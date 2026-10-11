@@ -1,5 +1,6 @@
 import { createRouter, createWebHistory } from 'vue-router'
 import { useUserStore } from '@/stores/user'
+import { UNAUTHORIZED_EVENT } from '@/api/unauthorized'
 
 /**
  * 是否强制登录。
@@ -105,6 +106,34 @@ router.beforeEach(async (to) => {
 
 router.afterEach((to) => {
   document.title = to.meta.title ? `${to.meta.title} · 企业智能知识库` : '企业智能知识库'
+})
+
+/**
+ * 401 的唯一落地点。发送方见 `api/unauthorized.js`（那里解释了为什么用事件而不是直接 import）。
+ *
+ * **和上面那个守卫的分工**：
+ * - 守卫管「**进**某个路由之前要不要拦」—— 刷新页面、直接敲 URL、点菜单。
+ * - 这里管「人**已经在**页面上，突然没登录态了」—— token 到期、
+ *   被管理员踢下线、账号被禁用、在别处退出登录。
+ *   原先这种情况要等到用户下一次点击导航才有反应，他可能已经对着
+ *   一个"看起来还在线、点什么都失败"的页面干等很久。
+ *
+ * 放在这个文件而不是 main.js，是因为这里已经具备两样东西：
+ * `router`（跳转能力）和 `useUserStore`（判断登录态的口径）——
+ * 散到别处会出现两套口径，迟早不一致。
+ */
+window.addEventListener(UNAUTHORIZED_EVENT, () => {
+  const user = useUserStore()
+  // storage 已经被拦截器清掉了，但 store 里还是旧 token。
+  // 不同步的话下面的判断会认为"还登录着"，人就永远踢不出去（这个坑踩过一次）。
+  user.syncToken()
+
+  const current = router.currentRoute.value
+  // 已经在登录页就什么都不做：既避免"错误提示还没看清就被重定向"，
+  // 也避免登录接口失败时的重定向死循环。
+  if (current.name === 'login') return
+
+  router.replace({ name: 'login', query: { redirect: current.fullPath } })
 })
 
 export default router

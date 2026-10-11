@@ -1,6 +1,7 @@
 import axios from 'axios'
 import { ElMessage } from 'element-plus'
 import { newTraceId } from '@/utils/trace'
+import { notifyUnauthorized } from './unauthorized'
 
 /**
  * HTTP 客户端。两条本项目的硬约定都收在这里：
@@ -81,6 +82,17 @@ http.interceptors.response.use(
     // 只有把 token 清掉，路由守卫的 syncToken() 才会把人送回登录页。
     if (status === 401) {
       setToken('')
+
+      // 清掉 storage 只是第一步，还要让界面**当场**反应：
+      // 停在页面上不动的用户，在下一次路由跳转前原本是没有任何感知的。
+      // 接收方在 router/index.js（那里才知道"该去哪个页面"）。
+      //
+      // 但登录接口自己的 401 是「密码错了」，不是「登录态失效」：
+      // 这时人本来就在登录页，广播出去只会让他没机会看清错误提示。
+      const url = error.config?.url || ''
+      if (!url.includes('/api/auth/login')) {
+        notifyUnauthorized({ url, reason: 'http-401' })
+      }
     }
 
     let message
