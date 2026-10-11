@@ -217,6 +217,21 @@ node   tools/verify/ui_check.cjs         # 浏览器里真登录、真点，断�
 - JDBC URL 的 `characterEncoding` 参数要写 Java 字符集名 `UTF-8`，**不能**写 `utf8mb4`（会抛
   `UnsupportedEncodingException`，且因为连接池懒加载，启动日志看不出异常）。
 - 本服务默认端口 `8081`；前端开发服务器 `5173`；nginx `80`。
+- **`8081` 与接口文档里的 `8080` 不冲突，两边都不要改。** 文档 §1.1 那一行是
+  `| 默认端口 | Java 8080，Python 8000 | Docker Compose 内网互通 |`，
+  同一节的 Python 侧写的是 `http://kb-ai:8000/ai/**` —— `kb-ai` 是**容器主机名**。
+  也就是说 8080 指的是 compose 网络**内部**的端口；本机没有 Docker，它从未生效过。
+  8081 是 2026-09-23 定的：当时沙箱会话注入了 `SERVER__PORT=5114`，5114 恰好被占用，
+  Tomcat 绑定失败、进程直接退出（且失败日志没 flush，界面上像"启动到一半就没了"），
+  于是加了 `KbApplication#workaroundHostInjectedServerPort()` 的兜底值 `8081`，
+  `application.yml` 里也是同一个值。
+  这个值现在散落在 **18 个文件、51 处**（`application.yml`、`KbApplication`、
+  `start-all.cmd`、`nginx/*`、`vite.config.js`、`kb-web/.env.example`、
+  `HealthController`、`SecurityConfig`、`tools/verify/*` …）。
+  真要换成 8080，`git grep -n 8081` 就是改动清单，改完还得重跑 nginx 反代、Vite 代理、
+  CDP 验证三套东西，收益为零，所以维持 8081。
+  （接口文档是飞书云文档的转录稿，源头不在本仓库，**不要为了对齐端口去改它**；
+  真要改，应该改飞书那份原件。）
 - 本机可能注入临时环境变量 `SERVER__PORT`，它的优先级高于 `application.yml`；
   `KbApplication` 里已做系统属性兜底，不必手动传 `--server.port`。
 - **本仓库的 `.cmd` 脚本一律纯 ASCII（英文提示），这没有偷懒，是必须的**：
