@@ -7,6 +7,8 @@ import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.slf4j.MDC;
 import org.springframework.http.ResponseEntity;
+import org.springframework.security.access.AccessDeniedException;
+import org.springframework.security.authorization.AuthorizationDeniedException;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
@@ -60,6 +62,28 @@ class GlobalExceptionHandlerTest {
                 .as("兜底文案必须是固定的，绝不能把 e.getMessage() 透出去")
                 .isEqualTo(ResultCode.SYSTEM_ERROR.getMessage())
                 .doesNotContain(secret);
+    }
+
+    @Test
+    @DisplayName("权限不足：@PreAuthorize 抛的 AuthorizationDeniedException 映射成 403/10003，不是 500")
+    void accessDeniedIsForbiddenNotServerError() {
+        // AuthorizationDeniedException 是 AccessDeniedException 的子类，
+        // 这里直接用子类构造，正是 @PreAuthorize 拒绝时抛出的那一个。
+        AuthorizationDeniedException denied = new AuthorizationDeniedException("Access Denied");
+        assertThat(denied)
+                .as("子类关系若变了，说明 Spring Security 换了 API，本测试的前提需要重新确认")
+                .isInstanceOf(AccessDeniedException.class);
+
+        ResponseEntity<Result<Void>> resp = handler.handleAccessDenied(denied);
+
+        assertThat(resp.getStatusCode().value())
+                .as("已登录但权限不够 —— 必须是 403，不能是 500")
+                .isEqualTo(403);
+        assertThat(resp.getBody()).isNotNull();
+        assertThat(resp.getBody().getCode())
+                .as("不能落到兜底的 99999，否则前端只会显示「系统繁忙」")
+                .isEqualTo(ResultCode.FORBIDDEN.getCode())
+                .isEqualTo(10003);
     }
 
     @Test

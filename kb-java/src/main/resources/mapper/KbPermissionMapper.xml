@@ -1,0 +1,55 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN"
+        "http://mybatis.org/dtd/mybatis-3-mapper.dtd">
+
+<!--
+  可见性判定 SQL。
+
+  两个容易踩的点，写在这里免得以后改坏：
+
+  1) 手写 SQL 不会自动带上逻辑删除条件。
+     MyBatis-Plus 的 `logic-delete-field` 只对它自己生成的 SQL 生效；XML 里的 SQL 是原样下发的。
+     所以 kb_info 和 kb_grant 两处都必须显式写 deleted = 0，漏一个就会把已删除的库/授权算进来。
+
+  2) 部门授权的"含子部门"不能简单理解成"用户部门在授权部门的子树里"。
+     kb_grant.include_sub_dept 是**逐条授权**上的开关：
+       - 授权主体正好是用户所在部门         → 生效（不管 include_sub_dept 是什么，自己部门当然覆盖自己）
+       - 授权主体是用户部门的【严格祖先部门】，且该条 include_sub_dept = 1 → 生效
+       - 授权主体是用户部门的【后代部门】     → 不生效（下级部门的授权不该覆盖上级的人）
+     祖先列表由 Java 侧算好传进来（部门数量少，一次全量加载即可，不必用递归 CTE）。
+-->
+<mapper namespace="com.itwangkai.kb.modules.perm.mapper.KbPermissionMapper">
+
+    <select id="selectAccessibleKbIds" resultType="java.lang.Long">
+        SELECT DISTINCT kb.id
+        FROM kb_info kb
+        WHERE kb.deleted = 0
+          AND (
+            kb.visibility = 'INTERNAL'
+            OR kb.owner_id = #{userId}
+            OR EXISTS (
+                SELECT 1
+                FROM kb_grant g
+                WHERE g.kb_id = kb.id
+                  AND g.deleted = 0
+                  AND (
+                    (g.subject_type = 'USER' AND g.subject_id = #{userId})
+                    <if test="deptId != null">
+                        OR (g.subject_type = 'DEPT' AND g.subject_id = #{deptId})
+                    </if>
+                    <if test="deptId != null and ancestorDeptIds != null and ancestorDeptIds.size() > 0">
+                        OR (g.subject_type = 'DEPT'
+                            AND g.include_sub_dept = 1
+                            AND g.subject_id IN
+                            <foreach collection="ancestorDeptIds" item="aid" open="(" separator="," close=")">
+                                #{aid}
+                            </foreach>
+                            )
+                    </if>
+                  )
+            )
+          )
+        ORDER BY kb.id
+    </select>
+
+</mapper>

@@ -15,6 +15,22 @@ spring:
     # local = 本机私有配置（application-local.yml，含数据库账号密码，不进仓库）
     # 首次拉代码请先复制模板生成 application-local.yml，否则会因为缺少数据库配置而启动失败。
     active: dev,local
+  autoconfigure:
+    # 关掉 Boot 的 UserDetailsService 兜底自动配置。
+    #
+    # 不关的后果（实测 2026-10-11）：启动日志里会多出一段
+    #   "Using generated security password: 15bc6ee1-..."
+    # 并在全局 AuthenticationManager 上注册一个 inMemoryUserDetailsManager。
+    # 因为本项目禁用了 formLogin / httpBasic，没有入口能提交这个用户名密码，
+    # 所以它并不会真的构成后门；但一个面向生产的日志里不该出现"生成的默认密码"，
+    # 排查真实安全事件时也会干扰判断。鉴权完全由 security/SecurityConfig + JWT 自管，
+    # 不需要这套兜底，直接排除。
+    #
+    # 注意 Boot 4 把它挪到了 org.springframework.boot.security.autoconfigure 下
+    # （Boot 3 是 org.springframework.boot.autoconfigure.security.servlet），
+    # 类名写错会让启动直接失败 —— 这是有意的 fail-fast，好过静默漏排除。
+    exclude:
+      - org.springframework.boot.security.autoconfigure.UserDetailsServiceAutoConfiguration
 
 # 业务能力刚起步，先把 actuator 收窄到只暴露 health / info，避免误暴露内部信息
 management:

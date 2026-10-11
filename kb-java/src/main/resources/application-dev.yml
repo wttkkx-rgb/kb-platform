@@ -61,3 +61,15 @@ logging:
     com.itwangkai.kb: debug
     # 只看自己写的 SQL 时打开；MyBatis-Plus 的 SQL 已由上面的 log-impl 输出
     # org.mybatis: debug
+
+# ===== JWT（文档 §3.1.1：密码 BCrypt 入库，校验通过签发 JWT）=====
+kb:
+  jwt:
+    # 【安全提醒】下面这个值是**开发默认值**，公开在本仓库的 dev 配置里，仅供本机联调。
+    # 真实环境必须覆盖，覆盖方式（Spring 宽松绑定：双下划线等价于点）：
+    #     set KB__JWT__SECRET=<你自己的随机串>
+    # 至少 32 字节（HS256 要求 256 bit）。短于这个长度会直接启动失败，不会静默降级。
+    secret: kb-platform-dev-only-secret-please-replace-0123456789abcdef
+    # 有效期 7200 秒 = 2 小时（文档 §3.1.1 的默认值）
+    expire-seconds: 7200
+    issuer: kb-java

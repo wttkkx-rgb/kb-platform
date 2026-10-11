@@ -24,6 +24,8 @@
         <project.build.sourceEncoding>UTF-8</project.build.sourceEncoding>
         <!-- MyBatis-Plus 版本单独提出来，便于统一升降级 -->
         <mybatis-plus.version>3.5.17</mybatis-plus.version>
+        <!-- jjwt 不在 Spring Boot 的 BOM 里，必须自己定版本 -->
+        <jjwt.version>0.12.6</jjwt.version>
     </properties>
 
     <dependencies>
@@ -39,6 +41,39 @@
         <dependency>
             <groupId>org.springframework.boot</groupId>
             <artifactId>spring-boot-starter-actuator</artifactId>
+        </dependency>
+
+        <!-- ===== 认证鉴权：Spring Security 7（Boot 4.0.8 的 BOM 管理）=====
+             文档 §5.1 的 security/ 包：过滤链、放行白名单、JWT 解析、InternalTokenFilter。
+             注意 Security 7 的配置是纯 Lambda DSL，and() 之类已被移除。 -->
+        <dependency>
+            <groupId>org.springframework.boot</groupId>
+            <artifactId>spring-boot-starter-security</artifactId>
+        </dependency>
+
+        <!-- ===== JWT：jjwt 0.12.6 =====
+             为什么用 jjwt-gson 而不是 jjwt-jackson：
+             Boot 4 已经把 Jackson 换成了 3.x（包名 tools.jackson），而 jjwt-jackson 仍依赖
+             Jackson 2（com.fasterxml.jackson.databind）。引它会把 Jackson 2 一起拖进来，
+             两个大版本共存。gson 由 Boot 的 BOM 统一管理（2.13.2），没有这个问题。
+             三个 artifact 缺一不可：api 是编译期接口，impl 与 gson 是运行期实现，
+             只引 api 会在启动时报 "Unable to discover any JSON Serializer" / 找不到 Impl。 -->
+        <dependency>
+            <groupId>io.jsonwebtoken</groupId>
+            <artifactId>jjwt-api</artifactId>
+            <version>${jjwt.version}</version>
+        </dependency>
+        <dependency>
+            <groupId>io.jsonwebtoken</groupId>
+            <artifactId>jjwt-impl</artifactId>
+            <version>${jjwt.version}</version>
+            <scope>runtime</scope>
+        </dependency>
+        <dependency>
+            <groupId>io.jsonwebtoken</groupId>
+            <artifactId>jjwt-gson</artifactId>
+            <version>${jjwt.version}</version>
+            <scope>runtime</scope>
         </dependency>
 
         <dependency>
@@ -104,6 +139,12 @@
         <dependency>
             <groupId>org.springframework.boot</groupId>
             <artifactId>spring-boot-starter-test</artifactId>
+            <scope>test</scope>
+        </dependency>
+        <!-- 测 Spring Security 的官方支持（@WithMockUser、SecurityMockMvcConfigurers 等） -->
+        <dependency>
+            <groupId>org.springframework.boot</groupId>
+            <artifactId>spring-boot-starter-security-test</artifactId>
             <scope>test</scope>
         </dependency>
     </dependencies>

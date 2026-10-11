@@ -1,0 +1,68 @@
+package com.itwangkai.kb.modules.user.controller;
+
+import com.itwangkai.kb.common.result.Result;
+import com.itwangkai.kb.modules.user.dto.LoginReq;
+import com.itwangkai.kb.modules.user.dto.LoginVO;
+import com.itwangkai.kb.modules.user.dto.MeVO;
+import com.itwangkai.kb.modules.user.service.AuthService;
+import jakarta.servlet.http.HttpServletRequest;
+import jakarta.validation.Valid;
+import lombok.RequiredArgsConstructor;
+import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.RequestBody;
+import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RestController;
+
+/**
+ * 认证接口（文档 §3.1）。
+ *
+ * <p>Controller 只做三件事：**接收参数、做 Bean Validation、把结果包成 {@code Result}**。
+ * 业务规则一律在 Service（文档 §5.2：controller 禁止写业务规则、禁止直连 Mapper）。
+ */
+@RestController
+@RequestMapping("/api/auth")
+@RequiredArgsConstructor
+public class AuthController {
+
+    private static final String BEARER_PREFIX = "Bearer ";
+
+    private final AuthService authService;
+
+    /** 登录。唯一放行的 /api 接口，见 SecurityConfig 的白名单 */
+    @PostMapping("/login")
+    public Result<LoginVO> login(@Valid @RequestBody LoginReq req) {
+        return Result.ok(authService.login(req));
+    }
+
+    /**
+     * 退出登录。
+     *
+     * <p>要带 token —— 因为要把"这个 token"拉黑（按 jti），
+     * 光知道"有个用户退出了"没法定位到具体是哪一个 token。
+     *
+     * <p><b>这个接口在 SecurityConfig 里是 permitAll，不要改回 authenticated()。</b>
+     * 否则 token 已过期/已作废时，请求会被过滤器先拦成 401，到不了这里，
+     * "退出登录永远成功"的承诺就破了。下面 {@code resolveToken} 返回 null 也不报错，
+     * 正是为此 —— 没 token / token 坏了，什么都不做，直接返回成功。
+     */
+    @PostMapping("/logout")
+    public Result<Void> logout(HttpServletRequest request) {
+        authService.logout(resolveToken(request));
+        return Result.ok();
+    }
+
+    /** 当前用户信息 + 可访问知识库，前端首屏用 */
+    @GetMapping("/me")
+    public Result<MeVO> me() {
+        return Result.ok(authService.me());
+    }
+
+    private static String resolveToken(HttpServletRequest request) {
+        String header = request.getHeader("Authorization");
+        if (header == null || !header.startsWith(BEARER_PREFIX)) {
+            return null;
+        }
+        return header.substring(BEARER_PREFIX.length()).trim();
+    }
+}
