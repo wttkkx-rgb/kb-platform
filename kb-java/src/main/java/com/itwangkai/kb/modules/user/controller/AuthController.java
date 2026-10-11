@@ -5,6 +5,7 @@ import com.itwangkai.kb.modules.user.dto.LoginReq;
 import com.itwangkai.kb.modules.user.dto.LoginVO;
 import com.itwangkai.kb.modules.user.dto.MeVO;
 import com.itwangkai.kb.modules.user.service.AuthService;
+import com.itwangkai.kb.security.ClientIp;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
@@ -29,10 +30,16 @@ public class AuthController {
 
     private final AuthService authService;
 
-    /** 登录。唯一放行的 /api 接口，见 SecurityConfig 的白名单 */
+    /**
+     * 登录。唯一放行的 /api 接口，见 SecurityConfig 的白名单。
+     *
+     * <p>这里多接一个 {@link HttpServletRequest} 只为取客户端 IP（限流的 IP 维度）。
+     * 解析逻辑在 {@link ClientIp#resolve}，原因是 nginx 反代后
+     * {@code getRemoteAddr()} 恒为 127.0.0.1，直接拿它当维度会"一人爆破、全员被锁"。
+     */
     @PostMapping("/login")
-    public Result<LoginVO> login(@Valid @RequestBody LoginReq req) {
-        return Result.ok(authService.login(req));
+    public Result<LoginVO> login(@Valid @RequestBody LoginReq req, HttpServletRequest request) {
+        return Result.ok(authService.login(req, ClientIp.resolve(request)));
     }
 
     /**

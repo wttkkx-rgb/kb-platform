@@ -15,6 +15,7 @@ import com.itwangkai.kb.modules.user.mapper.SysUserMapper;
 import com.itwangkai.kb.modules.user.service.AuthService;
 import com.itwangkai.kb.modules.user.service.DeptService;
 import com.itwangkai.kb.security.JwtTokenProvider;
+import com.itwangkai.kb.security.LoginRateLimiter;
 import com.itwangkai.kb.security.TokenBlacklist;
 import io.jsonwebtoken.JwtException;
 import lombok.RequiredArgsConstructor;
@@ -50,10 +51,17 @@ public class AuthServiceImpl implements AuthService {
     private final PasswordEncoder passwordEncoder;
     private final JwtTokenProvider tokenProvider;
     private final TokenBlacklist tokenBlacklist;
+    private final LoginRateLimiter loginRateLimiter;
 
     @Override
-    public LoginVO login(LoginReq req) {
+    public LoginVO login(LoginReq req, String clientIp) {
         String username = req.getUsername().trim();
+
+        // 限流放在**查库之前**，不是查完之后。
+        // 两个理由：一是爆破请求不该有机会打到数据库；二是密码错的时候 BCrypt 要算
+        // 50~100ms（强度 10），无限次调用本身就是一条资源耗尽路径。
+        loginRateLimiter.checkAllowed(username, clientIp);
+
         SysUser user = userMapper.selectOne(new LambdaQueryWrapper<SysUser>()
                 .eq(SysUser::getUsername, username));
 
@@ -65,6 +73,10 @@ public class AuthServiceImpl implements AuthService {
                 && user.getStatus() == SysUser.STATUS_ENABLED;
 
         if (!credentialOk || !enabled) {
+            // 记账用未 trim 小写的原始 username 也行，LoginRateLimiter 内部会归一化；
+            // 传 trim 后的值只是为了让日志里的用户名干净一些。
+            loginRateLimiter.recordFailure(username, clientIp);
+
             // 日志里能区分（便于排查"为什么这个账号登不上"），但响应体里不区分
             log.info("登录失败 username={} 原因={}", username,
                     user == null ? "账号不存在" : (!credentialOk ? "密码错误" : "账号已停用"));
@@ -77,6 +89,10 @@ public class AuthServiceImpl implements AuthService {
         // 场景：管理员改了该用户的部门 → 旧 token 被作废 → 用户重新登录 →
         // 如果不解除，这次新拿到的 token 也会被同一个标记拦下，表现为"怎么都登不进去"。
         tokenBlacklist.restoreTokens(user.getId());
+
+        // 同时清掉该账号的失败计数：窗口内先错 3 次再输对，那 3 次必须作废，
+        // 否则用户下一次再错 2 次就会被锁 —— 而他实际只错了 2 次。
+        loginRateLimiter.recordSuccess(username);
 
         String deptName = deptService.idToName().get(user.getDeptId());
         log.info("登录成功 userId={} username={} deptId={} roles={}",

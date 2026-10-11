@@ -1,6 +1,7 @@
 package com.itwangkai.kb.security;
 
 import com.itwangkai.kb.config.properties.JwtProperties;
+import com.itwangkai.kb.config.properties.LoginRateLimitProperties;
 import lombok.RequiredArgsConstructor;
 import org.springframework.boot.context.properties.EnableConfigurationProperties;
 import org.springframework.boot.web.servlet.FilterRegistrationBean;
@@ -47,7 +48,7 @@ import org.springframework.security.web.authentication.UsernamePasswordAuthentic
 @Configuration
 @EnableWebSecurity
 @EnableMethodSecurity
-@EnableConfigurationProperties(JwtProperties.class)
+@EnableConfigurationProperties({JwtProperties.class, LoginRateLimitProperties.class})
 @RequiredArgsConstructor
 public class SecurityConfig {
 
