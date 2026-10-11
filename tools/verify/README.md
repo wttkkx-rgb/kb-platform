@@ -15,7 +15,7 @@
 - **断言落在具体元素/具体字段上**，不拿整页文本蒙。
 - 关键修复要能**反向回退**证明断言会变红（`static_proxy.py` 就是给这件事用的）。
 
-## 四个脚本 + 一个共用模块
+## 五个脚本 + 一个共用模块
 
 ### `http_matrix.py` —— HTTP 状态码 / 业务码矩阵
 
@@ -52,6 +52,32 @@ node tools/verify/ui_401.cjs
 
 > 第 4 条是它存在的理由：它是唯一能抓住「用户停在页面上不动、期间 token 过期」
 > 这个场景的用例。这个场景以前要等到下一次点菜单才被发现。
+
+### `password_flow.py` —— 改密流程（自助 + 管理员重置）
+
+`http_matrix.py` 是**无状态**矩阵，每条用例互不影响，所以能对两个入口各跑一遍。
+改密是**有状态**的：写库、作废 token，跑完必须还原，中途失败也必须还原 ——
+两种形态混在一个文件里，还原逻辑会缠住矩阵，所以单开一个。
+
+25 条断言，覆盖 `PUT /api/auth/password`（须验原密码）与
+`PUT /api/users/{id}/password`（管理员重置他人、**不许改自己**），
+直连 8081 与经 nginx :80 各跑一遍。
+
+```bash
+python tools/verify/password_flow.py
+KB_SKIP_NGINX=1 python tools/verify/password_flow.py
+```
+
+它会在 `finally` 里把 admin / zhangsan / lisi 的密码改回 `admin123456`，
+结尾再自检三个账号都能登录。**跑完务必看结尾那段自检**，它绿了才算还原成功。
+
+> 还原是「值」还原，不是「哈希串」还原 —— BCrypt 每次加盐不同，哈希必然变，
+> 别拿哈希串去对比。
+
+几条断言看着多余，其实都是钉具体语义的，改动前先看文件头的说明：
+「失败后原 token 仍可用」「成功后**本次这个** token 也 401」「管理员不能重置自己」
+「非管理员调用的目标 ID 故意取成登录人自己」（这样 `@PreAuthorize` 若没在方法体
+之前执行，会先撞上"不能改自己"的 10001 而变红）。
 
 ### `lib/cdp.js` —— 共用的 CDP 驱动
 
@@ -95,10 +121,12 @@ git checkout HEAD -- kb-web/src/api/http.js kb-web/src/router/index.js
 
 | 变量 | 脚本 | 默认 | 说明 |
 |---|---|---|---|
-| `KB_BACKEND` | http_matrix | `http://127.0.0.1:8081` | 后端地址 |
-| `KB_NGINX` | http_matrix | `http://127.0.0.1` | nginx 地址 |
-| `KB_SKIP_NGINX` | http_matrix | 空 | 置 `1` 只打后端 |
-| `KB_ADMIN_USER` / `KB_ADMIN_PASS` | http_matrix, ui_check | `admin` / `admin123456` | 种子账号 |
+| `KB_BACKEND` | http_matrix, password_flow | `http://127.0.0.1:8081` | 后端地址 |
+| `KB_NGINX` | http_matrix, password_flow | `http://127.0.0.1` | nginx 地址 |
+| `KB_SKIP_NGINX` | http_matrix, password_flow | 空 | 置 `1` 只打后端 |
+| `KB_ADMIN_USER` / `KB_ADMIN_PASS` | http_matrix, ui_check, password_flow | `admin` / `admin123456` | 种子账号 |
+| `KB_USER2_USER` / `KB_USER2_PASS` | password_flow | `zhangsan` / `admin123456` | 被重置的目标账号 |
+| `KB_USER3_USER` / `KB_USER3_PASS` | password_flow | `lisi` / `admin123456` | 收尾自检用的第三个账号 |
 | `KB_APP` | ui_check, ui_401 | `http://localhost/login` | 应用入口 |
 | `KB_CHROME` | lib/cdp | 自动搜索 | Chrome/Edge 可执行文件 |
 | `KB_CDP_PORT` | lib/cdp | `9333` | CDP 调试端口（两个脚本同时跑要错开） |
@@ -109,11 +137,17 @@ git checkout HEAD -- kb-web/src/api/http.js kb-web/src/router/index.js
 
 ## 维护提醒
 
-这两个脚本里的期望值**是跟着里程碑走的**，接口长起来之后必须同步改：
+## 维护提醒
+
+脚本里的期望值**是跟着里程碑走的**，接口长起来之后必须同步改：
 
 - `http_matrix.py` 的 `CASES` 里有 3 条断言写的是「`/api/kb`、`/api/doc` 是未实现的接口 → 404/10004」。
   `modules/kb`、`modules/doc` 一落地，这几条就会一直红 ——
-  **那时它红得对，是脚本该改，不是代码坏了**。
+  **那时它红得对，是脚本该改，不是代码坏了**。（`modules/kb` 已在计划里，快了。）
+- `password_flow.py` 依赖三件事，任一条变了它就会在**第 0 步基线**就红：
+  ①V3 种子里的 `admin` / `zhangsan` / `lisi` 还在且能登录；②他们的密码仍是 `admin123456`；
+  ③`PUT /api/auth/password` 与 `PUT /api/users/{id}/password` 的路径没改。
+  它红在第 0 步时，先怀疑这三个前提，别急着怀疑改密逻辑 —— 逻辑的断言都在第 1、2 步。
 - `ui_check.cjs` 的断言在 `★ 断言集中在下面这一块` 那一段，同样要跟着改。
 - `ui_401.cjs` 依赖「知识库」页上有一个写着「查询」的按钮来现场触发一次请求。
   那一页的工具栏改了，记得回来改 `CLICK_SEARCH`。

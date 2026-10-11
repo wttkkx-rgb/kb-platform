@@ -200,7 +200,8 @@ curl --noproxy '*' http://127.0.0.1/api/health
 | 前端登录链路（守卫 + 登录页 + 退出，默认开启） | ✅ |
 | nginx 部署配置 | ✅ |
 | 业务表 / 数据库迁移（Flyway，9 张表 + 部门/用户种子） | ✅ |
-| 鉴权（Spring Security 7 + JWT） | ✅ 退出/禁用/改角色会作废旧 token |
+| 鉴权（Spring Security 7 + JWT） | ✅ 退出/禁用/改角色/改密码会作废旧 token |
+| 改密码（自助需验原密码 / 管理员重置他人 / **不许改自己**） | ✅ 成功后本人全部 token 作废，须重新登录 |
 | 登录限流（`10005`，账号 + IP 双维度滑动窗口） | ✅ 但只在**单实例**下成立，见「已知环境注意事项」 |
 | 用户与部门管理接口（写操作需 `KB_ADMIN`） | ✅ |
 | 业务接口（知识库 / 文档 / 授权 / 问答） | ❌ 目前只有 `/api/health`、`/api/auth/**`、`/api/depts/**`、`/api/users/**` |
@@ -211,14 +212,15 @@ curl --noproxy '*' http://127.0.0.1/api/health
 
 ## 验证脚本
 
-自动化部分：`cd kb-java && mvn test`，43 条（含 actuator 暴露面、登录限流、客户端 IP 解析、
-异常映射、分页、MyBatis-Plus 装配），全部走 H2 内存库，不依赖本机 MySQL。
+自动化部分：`cd kb-java && mvn test`，52 条（含 actuator 暴露面、登录限流、客户端 IP 解析、
+改密流程、异常映射、分页、MyBatis-Plus 装配），全部走 H2 内存库，不依赖本机 MySQL。
 
-真机部分在 `tools/verify/` 下，四个零依赖脚本（HTTP 状态码矩阵、CDP 浏览器验证、
+真机部分在 `tools/verify/` 下，五个零依赖脚本（HTTP 状态码矩阵、改密流程、CDP 浏览器验证、
 401 即时跳转、反向回退用的静态站+反代），用法见 `tools/verify/README.md`。
 
 ```bash
 python tools/verify/http_matrix.py       # 9 条契约 × 直连后端/经 nginx 两个入口
+python tools/verify/password_flow.py     # 改密 25 条，跑完自动把种子密码改回去
 node   tools/verify/ui_check.cjs         # 浏览器里真登录、真点，断言落在具体元素上
 node   tools/verify/ui_401.cjs           # token 失效时是否当场跳登录页
 python tools/verify/static_proxy.py --root kb-web/dist   # 反向回退用的静态站
@@ -258,6 +260,14 @@ python tools/verify/static_proxy.py --root kb-web/dist   # 反向回退用的静
   `10005 请求过于频繁` → **200**。这不是笔误，是文档 §1.4 的原样规定
   （前端 `http.js` 因此特意把登录接口自己的 401 排除在"登录态失效"之外，
   否则用户输错密码会被当场踢回登录页、看不到错误提示）。
+- **改密码失败返回 `10001` / HTTP 400，不是 `10002` / HTTP 401**，哪怕失败原因是"原密码错"。
+  401 会被前端当成登录态失效而清 token + 跳登录页 —— 用户只是敲错一个字就被踢出去、
+  还不知道为什么。改密码成功则相反：`200` 但**当前这个 token 也立即作废**，
+  前端拿到 200 之后必须提示"请重新登录"（**页面还没接这个接口**，见「当前实现进度」）。
+- **还原源码后要 `touch` 一下再编译**：用 `shutil.copy2` / 从压缩包解出来还原文件时
+  mtime 是旧值，Maven 增量编译会据此认为 class 没过期，于是**继续跑带旧逻辑的 class**。
+  症状是"改了代码但行为没变"，或反向回退时"还原了却还是红的"。
+  验证某个改动是否真的生效，最省事的办法是 `mvn -o clean test` 或先 `touch`。
 - **本仓库的 `.cmd` 脚本一律纯 ASCII（英文提示），这没有偷懒，是必须的**：
   实测过一次「`chcp 65001` + 中文」的批处理，cmd.exe 读文件时丢了字节偏移，
   把注释的尾巴当命令执行，脚本自己根本没跑到（几百行 `is not recognized` +
