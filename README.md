@@ -167,14 +167,22 @@ cd ../nginx && nginx.cmd            # 启动（自动找 nginx.exe，并把 pref
 # 业务自检接口
 curl --noproxy '*' http://127.0.0.1:8081/api/health
 
-# 容器与数据库健康状态
+# 容器与数据库健康状态（匿名只能看到 status）
 curl --noproxy '*' http://127.0.0.1:8081/actuator/health
+
+# 要看 db / diskSpace 组件明细，必须带 KB_ADMIN 的 token
+TOKEN=$(curl -s --noproxy '*' -X POST http://127.0.0.1:8081/api/auth/login \
+  -H 'Content-Type: application/json' \
+  -d '{"username":"admin","password":"admin123456"}' | python -c "import sys,json;print(json.load(sys.stdin)['data']['token'])")
+curl --noproxy '*' -H "Authorization: Bearer $TOKEN" http://127.0.0.1:8081/actuator/health
 
 # 经 nginx（生产路径）
 curl --noproxy '*' http://127.0.0.1/api/health
 ```
 
-`/actuator/health` 必须返回 **200** 且 `status` 为 `UP`、`components.db.status` 为 `UP`。
+匿名 `/actuator/health` 必须返回 **200** 且 `status` 为 `UP`；
+想看 `components.db.status` 为 `UP` 得带上面那个 token
+（`show-details: when-authorized` + `roles: KB_ADMIN`，收口背景见 `nginx/conf/conf.d/kb.conf` 的注释）。
 **只看到「启动成功 + 端口能连」不算通过** —— 连接池是懒加载的，数据库配错也不会阻止应用启动。
 （验证本地服务时记得 `unset HTTP_PROXY`，或加 `--noproxy '*'`。）
 
@@ -202,12 +210,17 @@ curl --noproxy '*' http://127.0.0.1/api/health
 
 ## 验证脚本
 
-`tools/verify/` 下有三个零依赖的真机验证脚本（HTTP 状态码矩阵、CDP 浏览器验证、
-反向回退用的静态站+反代），用法见 `tools/verify/README.md`。
+自动化部分：`cd kb-java && mvn test`，24 条（含 actuator 暴露面、异常映射、分页、MyBatis-Plus 装配），
+全部走 H2 内存库，不依赖本机 MySQL。
+
+真机部分在 `tools/verify/` 下，四个零依赖脚本（HTTP 状态码矩阵、CDP 浏览器验证、
+401 即时跳转、反向回退用的静态站+反代），用法见 `tools/verify/README.md`。
 
 ```bash
 python tools/verify/http_matrix.py       # 9 条契约 × 直连后端/经 nginx 两个入口
 node   tools/verify/ui_check.cjs         # 浏览器里真登录、真点，断言落在具体元素上
+node   tools/verify/ui_401.cjs           # token 失效时是否当场跳登录页
+python tools/verify/static_proxy.py --root kb-web/dist   # 反向回退用的静态站
 ```
 
 ## 已知环境注意事项

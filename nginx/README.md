@@ -97,7 +97,7 @@ nginx.exe -p F:/AllBigProject/kb-platform/nginx
 | `proxy_buffering off`（仅 `/api/ai/chat`） | SSE 流式问答必须关缓冲，否则「逐字输出」会变成「等全部生成完一次性吐出」 |
 | `map $http_x_trace_id $trace_id` | 前端没带 traceId 时用 `$request_id` 兜底，并对客户端传来的值做格式白名单校验（与 kb-java 的 TraceIdFilter 同一套规则） |
 | `log_format ... trace=$trace_id` | 用 `$trace_id` 而不是 `$http_x_trace_id`：前者是**实际发给后端的值**，后者只是客户端原样传来的头，前端没带时会记成 `-`，两边就对不上号了 |
-| `/actuator/` 只 `allow 127.0.0.1` | kb-java 的 actuator 开了 `show-details: always` 而项目**还没有鉴权层**，等于把数据库状态挂公网。本机放行是为了概览页能自检 |
+| `/actuator/` 只 `allow 127.0.0.1` | **纵深防御的第二层**。里层（SecurityConfig）2026-10-11 已收口：只放行 `/actuator/health`，其余 `/actuator/**` 匿名 401、已登录 403，且 health 的 `components` 明细限 `KB_ADMIN`。nginx 这层不依赖应用状态，所以留着；副作用是从别的机器访问本站时 `/actuator/*` 会 403 |
 | `server_tokens off` | 错误页不暴露 nginx 版本号 |
 
 ## 端口
@@ -145,7 +145,7 @@ netstat -ano | findstr ":80 "
 | `GET /api/health` 带 `X-Trace-Id: 7d63252215f84b19` | 后端收到同值；access.log `trace=7d63252215f84b19` |
 | `GET /api/health` 不带 traceId | 后端收到 `$request_id`（32 位十六进制），access.log 同值 |
 | `GET /api/health` 带非法字符 / 100 字符超长 | 被 nginx 白名单拦下，换成新生成的 32 位；access.log 与后端所见一致 |
-| `GET /actuator/health`（本机） | 200 |
+| `GET /actuator/health`（本机） | 200；匿名只有 `status`，带 `KB_ADMIN` 的 token 才有 `components` |
 | 开发态 `npm run dev` | 5173 起来，`/api/health` 经 Vite 代理到 8081，traceId 同样透传 |
 
 另外把 `nginx.cmd` 的每个子命令都跑过一遍（2026-10-09，重写为纯 ASCII 之后）：
@@ -153,6 +153,7 @@ netstat -ano | findstr ":80 "
 `start` 之后 80 端口在听、`GET /` 返回 200，`stop` 之后 80 立刻释放。
 
 再用**真 kb-java + 真 nginx**跑了一遍完整链路：`/api/health` 经 80 返回
-`{"app":"kb-java","port":"8081",...}`，`/actuator/health` 的 `status=UP` 且
-`components.db.status=UP`，浏览器打开 <http://localhost/> 概览页显示的正是这份真实数据，
+`{"app":"kb-java","port":"8081",...}`，`/actuator/health` 的 `status=UP`
+（概览页是用 admin 登录态去调的，所以带 `KB_ADMIN` 身份、能看到
+`components.db.status=UP`；换成匿名 curl 就只有 `status`），浏览器打开 <http://localhost/> 概览页显示的正是这份真实数据，
 且页面里「前端发送 / 响应头返回 / 响应体」三处 traceId 一致。
