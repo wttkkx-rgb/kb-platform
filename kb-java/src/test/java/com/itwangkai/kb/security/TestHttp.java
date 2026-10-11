@@ -5,11 +5,12 @@ import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
 import java.time.Duration;
+import java.util.Map;
 
 /**
- * actuator 暴露面测试用的极简 HTTP 客户端。
+ * 测试用的极简 HTTP 客户端：打真实起来的容器，断言状态码与响应体原文。
  *
- * <p><b>为什么不用 {@code TestRestTemplate}</b>：这里要断言的正是状态码本身（401 / 403），
+ * <p><b>为什么不用 {@code TestRestTemplate}</b>：这里要断言的正是状态码本身（401 / 403 / 400），
  * 而带错误处理的测试客户端会把非 2xx 抛成异常或吞掉响应体，断言反而绕。
  * JDK 自带的 {@link HttpClient} 对非 2xx 一视同仁地返回状态码，最直白。
  *
@@ -20,7 +21,7 @@ import java.time.Duration;
  *
  * <p><b>不跟随重定向</b>：状态码要被原样看见，301/302 不能变成 200。
  */
-final class ActuatorHttp {
+final class TestHttp {
 
     /** 一次响应。{@code status} 原样保留，body 不做任何解析（断言直接搜字符串）。 */
     record Resp(int status, String body) {
@@ -37,7 +38,7 @@ final class ActuatorHttp {
             .followRedirects(HttpClient.Redirect.NEVER)
             .build();
 
-    ActuatorHttp(int port) {
+    TestHttp(int port) {
         this.base = "http://127.0.0.1:" + port;
     }
 
@@ -46,12 +47,28 @@ final class ActuatorHttp {
     }
 
     Resp get(String path, String token) throws Exception {
+        return send(HttpRequest.newBuilder(URI.create(base + path)).GET(), token, Map.of());
+    }
+
+    /**
+     * @param headers 额外请求头。登录限流的用例靠它给每次调用安排独立的 {@code X-Real-IP}，
+     *                这样"IP 维度"的断言之间不会互相污染计数
+     *                （后端只在"对端是回环"时才采信这个头，测试正是从回环发起的）
+     */
+    Resp postJson(String path, String json, Map<String, String> headers) throws Exception {
         HttpRequest.Builder builder = HttpRequest.newBuilder(URI.create(base + path))
-                .GET()
-                .timeout(Duration.ofSeconds(10));
+                .header("Content-Type", "application/json")
+                .POST(HttpRequest.BodyPublishers.ofString(json));
+        return send(builder, null, headers);
+    }
+
+    private Resp send(HttpRequest.Builder builder, String token, Map<String, String> headers) throws Exception {
+        builder.timeout(Duration.ofSeconds(10));
         if (token != null) {
             builder.header("Authorization", "Bearer " + token);
         }
+        headers.forEach(builder::header);
+
         HttpResponse<String> response = client.send(builder.build(), HttpResponse.BodyHandlers.ofString());
         return new Resp(response.statusCode(), response.body());
     }

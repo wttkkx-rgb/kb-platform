@@ -37,13 +37,13 @@ class ActuatorWildcardExposureTest {
     @Autowired
     private Environment environment;
 
-    private ActuatorHttp http;
+    private TestHttp http;
 
     private String adminToken;
 
     @BeforeEach
     void setUp() {
-        http = new ActuatorHttp(environment.getRequiredProperty("local.server.port", Integer.class));
+        http = new TestHttp(environment.getRequiredProperty("local.server.port", Integer.class));
         adminToken = tokenProvider
                 .issue(new LoginUser(1L, "tester", "测试账号", 1L, List.of(LoginUser.ROLE_ADMIN)))
                 .token();
@@ -52,7 +52,7 @@ class ActuatorWildcardExposureTest {
     @Test
     @DisplayName("前提：这一轮 /actuator/env 真的已经注册了（不是靠 404 蒙混过关）")
     void envIsActuallyRegisteredInThisContext() throws Exception {
-        ActuatorHttp.Resp resp = http.get("/actuator/env", adminToken);
+        TestHttp.Resp resp = http.get("/actuator/env", adminToken);
 
         // 状态是 403 而不是 404：说明请求**到达了端点**、是被授权规则挡下的。
         // 若哪天这条变成 404，说明 exposure=* 没生效，下面几条断言就失去意义了。
@@ -78,7 +78,7 @@ class ActuatorWildcardExposureTest {
     @Test
     @DisplayName("全暴露不影响 health：匿名仍是 200 且只有 status")
     void healthStaysUsable() throws Exception {
-        ActuatorHttp.Resp resp = http.get("/actuator/health");
+        TestHttp.Resp resp = http.get("/actuator/health");
 
         assertThat(resp.status()).isEqualTo(200);
         assertThat(resp.body()).doesNotContain("components");

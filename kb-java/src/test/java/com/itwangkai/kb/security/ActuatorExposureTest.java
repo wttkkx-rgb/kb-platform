@@ -46,11 +46,11 @@ class ActuatorExposureTest {
     @Autowired
     private Environment environment;
 
-    private ActuatorHttp http;
+    private TestHttp http;
 
     @BeforeEach
     void setUp() {
-        http = new ActuatorHttp(environment.getRequiredProperty("local.server.port", Integer.class));
+        http = new TestHttp(environment.getRequiredProperty("local.server.port", Integer.class));
     }
 
     private String tokenOf(String... roles) {
@@ -60,7 +60,7 @@ class ActuatorExposureTest {
     @Test
     @DisplayName("匿名打 /actuator/health：200，但只有 status，没有 components")
     void anonymousHealthExposesStatusOnly() throws Exception {
-        ActuatorHttp.Resp resp = http.get("/actuator/health");
+        TestHttp.Resp resp = http.get("/actuator/health");
 
         assertThat(resp.status()).as("探针必须留给运维，不能要 token").isEqualTo(200);
         assertThat(resp.body()).contains("\"status\":\"UP\"");
@@ -70,7 +70,7 @@ class ActuatorExposureTest {
     @Test
     @DisplayName("匿名响应里不含部署目录（收口前 diskSpace.path 会泄漏它）")
     void anonymousHealthDoesNotLeakDeployPath() throws Exception {
-        ActuatorHttp.Resp resp = http.get("/actuator/health");
+        TestHttp.Resp resp = http.get("/actuator/health");
 
         assertThat(resp.body()).doesNotContain("AllBigProject");
         assertThat(resp.body()).doesNotContain("diskSpace");
@@ -79,7 +79,7 @@ class ActuatorExposureTest {
     @Test
     @DisplayName("带 KB_ADMIN 的 token：能看到 db / diskSpace 组件明细")
     void adminSeesComponentDetails() throws Exception {
-        ActuatorHttp.Resp resp = http.get("/actuator/health", tokenOf(LoginUser.ROLE_ADMIN));
+        TestHttp.Resp resp = http.get("/actuator/health", tokenOf(LoginUser.ROLE_ADMIN));
 
         assertThat(resp.status()).isEqualTo(200);
         assertThat(resp.body()).contains("components");
@@ -89,7 +89,7 @@ class ActuatorExposureTest {
     @Test
     @DisplayName("普通登录用户看不到组件明细：判定依据是角色，不是「登录了就给」")
     void plainUserSeesStatusOnly() throws Exception {
-        ActuatorHttp.Resp resp = http.get("/actuator/health", tokenOf(LoginUser.ROLE_USER));
+        TestHttp.Resp resp = http.get("/actuator/health", tokenOf(LoginUser.ROLE_USER));
 
         assertThat(resp.status()).isEqualTo(200);
         assertThat(resp.body()).contains("\"status\":\"UP\"");
