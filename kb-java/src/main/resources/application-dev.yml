@@ -16,6 +16,20 @@ spring:
       maximum-pool-size: 10
       connection-timeout: 30000
 
+  # ===== Flyway 迁移（文档 §5.2：改表只走迁移脚本，禁止手工改库）=====
+  flyway:
+    # 脚本位置。Boot 默认值就是 classpath:db/migration，这里显式写出便于新人看懂
+    locations: classpath:db/migration
+    # 脚本是 UTF-8（含中文注释）。不显式声明会按平台默认编码读，Windows 下可能乱码
+    encoding: UTF-8
+    # 校验已执行脚本的 checksum，被改过就直接启动失败 —— 防止有人改动历史脚本造成各环境结构不一致
+    validate-on-migrate: true
+    # 库非空且没有 history 表时是否自动 baseline。保持 false（默认）：
+    # 已核对 kb_platform 是空库（0 张表），应当老实从 V1 建起。
+    # 若哪天启动报 "Found non-empty schema ... but no schema history table"，
+    # 说明有人手工建过表，那种情况必须人工判断，不能让 Flyway 悄悄跳过 V1。
+    baseline-on-migrate: false
+
 mybatis-plus:
   configuration:
     # 数据库下划线字段 ↔ Java 驼峰属性，默认就是 true，这里显式写出来便于新人看懂
@@ -25,8 +39,17 @@ mybatis-plus:
   global-config:
     banner: false
     db-config:
-      # 主键默认策略：数据库自增
-      id-type: auto
+      # 主键策略：雪花算法（IdType.ASSIGN_ID），对应文档 §1.6「主键类型 Long，雪花算法生成」。
+      #
+      # 【更正】这里原来写的是 auto（数据库自增），是早期没细看文档时的占位写法。
+      # 表一落地就必须改：V1__init_schema.sql 里主键是 BIGINT 且**没有 AUTO_INCREMENT**
+      # （用雪花号的原因也见 §1.6：19 位 Long 超出 JS 安全整数，JSON 里要序列化成 string）。
+      # 若仍用 auto，MyBatis-Plus 既不生成也不回填 ID，插入直接报
+      # "Field 'id' doesn't have a default value"。
+      #
+      # 注意：test profile（application-mpdemo.yml）**保持 auto 不动** ——
+      # 它的 schema 用的是 AUTO_INCREMENT，冒烟测试还显式断言了「自增主键回填」。
+      id-type: ASSIGN_ID
       # 逻辑删除字段（表里加了 deleted 列后即可生效，现在留好配置）
       logic-delete-field: deleted
       logic-delete-value: 1

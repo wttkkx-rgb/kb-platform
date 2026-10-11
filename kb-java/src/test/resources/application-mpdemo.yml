@@ -1,5 +1,11 @@
 # 冒烟测试专用 profile：用 H2 内存库，不依赖本机 MySQL 是否在跑、也不碰任何真实数据。
 spring:
+  # 显式关掉 Flyway。本 profile 用 H2 内存库 + spring.sql.init 建表，
+  # 跟 MySQL 迁移脚本（db/migration 下的 V1/V2）是两套东西。
+  # 不关的话 Boot 会把 MySQL 方言的迁移脚本丢给 H2 执行，
+  # 而 H2 认不了 ENGINE=InnoDB / COLLATE=utf8mb4_0900_ai_ci / JSON 这些 MySQL 专有写法。
+  flyway:
+    enabled: false
   datasource:
     driver-class-name: org.h2.Driver
     url: jdbc:h2:mem:mpdemo;MODE=MySQL;DATABASE_TO_LOWER=TRUE;DB_CLOSE_DELAY=-1

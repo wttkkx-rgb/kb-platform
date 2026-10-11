@@ -64,6 +64,29 @@
             <scope>runtime</scope>
         </dependency>
 
+        <!-- ===== 数据库迁移：Flyway =====
+             约定：改表只走 db/migration 下的迁移脚本，禁止手工改库（文档 §5.2）。
+
+             【踩过的坑，2026-10-11】一开始只引了 flyway-core + flyway-mysql。
+             结果：应用正常启动、/actuator/health 是 UP、日志一行 Flyway 都没有、
+             库里一张表都没建 —— 静默失效，最坑的那种。
+             根因：Spring Boot 4 把自动配置按功能拆成了独立模块（BOM 里共 300 个
+             spring-boot-* 模块）。光把 flyway 的**库**放上 classpath 并不会启用它，
+             必须引 spring-boot-starter-flyway，它才会带进 spring-boot-flyway
+             这个自动配置模块。Boot 3 时代 flyway-core 一个依赖就够，不能照抄。
+
+             另外 flyway-mysql 仍要单独引：Flyway 8 起把各数据库方言拆了出去，
+             没有它会在真正执行时报 "Unsupported Database: MySQL 8.4"。
+             版本都由 BOM 统一管理（实测 Flyway 11.14.1），不写 version。 -->
+        <dependency>
+            <groupId>org.springframework.boot</groupId>
+            <artifactId>spring-boot-starter-flyway</artifactId>
+        </dependency>
+        <dependency>
+            <groupId>org.flywaydb</groupId>
+            <artifactId>flyway-mysql</artifactId>
+        </dependency>
+
         <!-- H2：只给测试用（scope=test），绝不能进生产运行时 ——
              否则 Boot 会发现 classpath 上有嵌入式库，悄悄给你装配一个
              内存 DataSource，把「没配数据库」这个错误掩盖掉。 -->
