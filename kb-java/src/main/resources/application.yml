@@ -32,15 +32,31 @@ spring:
     exclude:
       - org.springframework.boot.security.autoconfigure.UserDetailsServiceAutoConfiguration
 
-# 业务能力刚起步，先把 actuator 收窄到只暴露 health / info，避免误暴露内部信息
+# ===== actuator 收口（两层里的一层，另一层在 SecurityConfig）=====
+#
+# 【别把这两层搞混】exposure.include 决定的是「端点**注册不注册**」，属于「有没有」；
+# SecurityConfig 里的 /actuator/** 规则决定的才是「谁能访问」。只做前者等于没做安全 ——
+# 实测（2026-10-11）：把 include 临时改成 `*` 之后，匿名 GET /actuator/env 直接返回 200，
+# 而当时的 SecurityConfig 兜底是 .anyRequest().permitAll()，一层都拦不住。
+# 所以这里只负责把暴露面缩到最小，硬性拦截靠 SecurityConfig（有测试钉住）。
 management:
   endpoints:
     web:
       exposure:
-        include: health,info
+        # 只留 health。/actuator/info 没有任何调用方（前端概览页只打 health），
+        # 留着它等于「哪天有人往 info.* 里塞构建信息/版本号/commit 号」时会顺手变成公开信息。
+        include: health
   endpoint:
     health:
-      show-details: always
+      # 【不要改回 always】always 会在**匿名**响应里连 components 一起吐出来，
+      # 其中 diskSpace.details.path 是部署目录的绝对路径（实测值 F:\AllBigProject\kb-platform\kb-java\.）。
+      # 改成 when-authorized 后：匿名只拿到 {"status":"UP"}，运维要看明细就带 token。
+      show-details: when-authorized
+      # when-authorized 的判定依据。**不写这一行的话，任何「已登录」用户都算 authorized**，
+      # 而这是给运维看的组件明细，限定到管理员角色。
+      # 取值是角色码（不带 ROLE_ 前缀）—— JwtAuthenticationFilter 存进上下文的是 ROLE_KB_ADMIN，
+      # actuator 自己会把前缀剥掉再与这里比对。
+      roles: KB_ADMIN
 
 logging:
   level:

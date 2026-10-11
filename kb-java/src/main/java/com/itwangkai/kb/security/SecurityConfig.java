@@ -84,7 +84,18 @@ public class SecurityConfig {
                         .requestMatchers("/api/auth/logout").permitAll()
                         // 健康检查：前端概览页自检、运维探针都用它，且不暴露任何业务数据
                         .requestMatchers("/api/health").permitAll()
-                        .requestMatchers("/actuator/health", "/actuator/info").permitAll()
+                        // actuator：只放行 health 探针，其余全部显式拒绝。
+                        //
+                        // 【为什么必须显式写 denyAll，而不是靠 application.yml 的 exposure.include】
+                        // include 决定的是「端点注册不注册」（有没有），不是「谁能访问」。
+                        // 实测（2026-10-11，收口前）：匿名 GET /actuator 索引页返回 **200** ——
+                        // 因为它落到下面的 .anyRequest().permitAll()；
+                        // 而 /actuator/env 返回 404 也只是「没注册」，不是被拦住。
+                        // 把 include 临时改成 `*` 之后，匿名 GET /actuator/env 立刻变成 **200**，
+                        // 即整个环境（含 kb.jwt.secret、数据库口令）匿名可读。
+                        // 这两条现在有 ActuatorExposureTest / ActuatorWildcardExposureTest 钉着。
+                        .requestMatchers("/actuator/health").permitAll()
+                        .requestMatchers("/actuator", "/actuator/**").denyAll()
                         // 内部回调路径：Step 2 挂 InternalTokenFilter 之前先全拒
                         .requestMatchers("/internal/**").denyAll()
                         // 其余业务接口一律要登录
