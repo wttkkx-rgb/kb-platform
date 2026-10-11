@@ -8,12 +8,15 @@ import jakarta.validation.ConstraintViolation;
 import jakarta.validation.ConstraintViolationException;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.http.ResponseEntity;
+import org.springframework.http.converter.HttpMessageNotReadableException;
 import org.springframework.security.access.AccessDeniedException;
 import org.springframework.validation.BindException;
 import org.springframework.validation.FieldError;
+import org.springframework.web.ErrorResponse;
 import org.springframework.web.bind.MissingServletRequestParameterException;
 import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.RestControllerAdvice;
+import org.springframework.web.servlet.resource.NoResourceFoundException;
 
 import java.util.stream.Collectors;
 
@@ -125,12 +128,70 @@ public class GlobalExceptionHandler {
     }
 
     /**
+     * 路径压根没有对应的接口（后端还没实现，或者前端把 URL 拼错了）。
+     *
+     * <p><b>为什么必须有它</b>：从 Spring 6.1 / Boot 3.2 起，没匹配到任何 {@code @RequestMapping}
+     * 的请求不会直接 404，而是交给静态资源处理器去找文件，找不到就抛这个异常。
+     * 一旦被下面的兜底分支接住，就变成 <b>500 + 99999「系统繁忙」</b>。
+     *
+     * <p>实测（2026-10-11，用户在「知识库」页面看到的红色报错）：未实现的
+     * {@code /api/kb}、{@code /api/doc}、{@code /api/chat} 全部返回 500，
+     * 前端于是把"后端还没做"显示成"服务挂了"，排查方向当场跑偏 ——
+     * 这正是 {@code ResultCode.NOT_FOUND} 存在的意义。
+     *
+     * <p>记 warn 不记 error：这不是系统故障，是"这条路由还没有"。
+     * 请求路径只记日志、不进响应体（可能带用户输入）。
+     */
+    @ExceptionHandler(NoResourceFoundException.class)
+    public ResponseEntity<Result<Void>> handleNoResourceFound(NoResourceFoundException e) {
+        log.warn("接口不存在：{} {}", e.getHttpMethod(), e.getResourcePath());
+        return ResponseEntity.status(ResultCode.NOT_FOUND.getHttpStatus())
+                .body(Result.fail(ResultCode.NOT_FOUND, "接口不存在或尚未实现"));
+    }
+
+    /**
+     * 请求体读不出来：不是合法 JSON、字段类型对不上、编码不对等。
+     *
+     * <p><b>为什么要单独接</b>：它是调用方把请求写错了（400），
+     * 却被兜底分支报成 500「系统繁忙」，调用方会去查服务端日志，白费功夫。
+     *
+     * <p>注意它**不实现** {@code ErrorResponse}（用 javap 确认过：
+     * {@code extends HttpMessageConversionException}，没有 implements），
+     * 所以下面那条"带状态码的 4xx"通用分支接不到它，必须显式声明。
+     *
+     * <p>不把 {@code e.getMessage()} 返回给前端：里面带完整的 Java 类型与字段路径。
+     */
+    @ExceptionHandler(HttpMessageNotReadableException.class)
+    public ResponseEntity<Result<Void>> handleUnreadableBody(HttpMessageNotReadableException e) {
+        log.warn("请求体无法解析：{}", e.getClass().getSimpleName());
+        return ResponseEntity.status(ResultCode.PARAM_INVALID.getHttpStatus())
+                .body(Result.fail(ResultCode.PARAM_INVALID, "请求体格式错误，应为合法 JSON"));
+    }
+
+    /**
      * 兜底：未预期的异常。
      * <p>这里才记 error 并打完整堆栈 —— 只有走到这儿才是真正的系统故障。
      * <p><b>不要把 e.getMessage() 返回给前端</b>：可能包含 SQL、文件路径等内部信息。
      */
     @ExceptionHandler(Exception.class)
     public ResponseEntity<Result<Void>> handleUnexpected(Exception e) {
+        // Spring 自己带状态码的异常（405 方法不支持、415 Content-Type 不支持、
+        // 以及上面没单独接的其它 4xx）属于"请求用错了"，不是系统故障。
+        // 实测（2026-10-11）：这些以前**全都被兜底成 500 + 99999**。
+        if (e instanceof ErrorResponse errorResponse
+                && errorResponse.getStatusCode().is4xxClientError()) {
+            int httpStatus = errorResponse.getStatusCode().value();
+            ResultCode code = switch (httpStatus) {
+                case 403 -> ResultCode.FORBIDDEN;
+                case 404 -> ResultCode.NOT_FOUND;
+                // 400 / 405 / 415 等统一归"请求不合法"。业务码取 10001 那句，
+                // 但 HTTP 状态**保留原始值**（405 仍是 405）—— 抹平成 400 反而丢信息。
+                default -> ResultCode.PARAM_INVALID;
+            };
+            log.warn("请求不合法 status={} type={}", httpStatus, e.getClass().getSimpleName());
+            return ResponseEntity.status(httpStatus).body(Result.fail(code));
+        }
+
         log.error("未预期的系统异常", e);
         return ResponseEntity.status(ResultCode.SYSTEM_ERROR.getHttpStatus())
                 .body(Result.fail(ResultCode.SYSTEM_ERROR));

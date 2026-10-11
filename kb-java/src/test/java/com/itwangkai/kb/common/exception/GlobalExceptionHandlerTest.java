@@ -6,9 +6,17 @@ import com.itwangkai.kb.common.trace.TraceId;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.slf4j.MDC;
+import org.springframework.http.HttpInputMessage;
+import org.springframework.http.HttpMethod;
 import org.springframework.http.ResponseEntity;
+import org.springframework.http.converter.HttpMessageNotReadableException;
 import org.springframework.security.access.AccessDeniedException;
 import org.springframework.security.authorization.AuthorizationDeniedException;
+import org.springframework.web.ErrorResponse;
+import org.springframework.web.HttpRequestMethodNotSupportedException;
+import org.springframework.web.servlet.resource.NoResourceFoundException;
+
+import java.util.List;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
@@ -84,6 +92,79 @@ class GlobalExceptionHandlerTest {
                 .as("不能落到兜底的 99999，否则前端只会显示「系统繁忙」")
                 .isEqualTo(ResultCode.FORBIDDEN.getCode())
                 .isEqualTo(10003);
+    }
+
+    @Test
+    @DisplayName("未实现的接口：404/10004，不能是 500/99999")
+    void noResourceFoundIsNotFoundNotServerError() {
+        // 从 Spring 6.1 / Boot 3.2 起，没匹配到任何 @RequestMapping 的请求不会直接 404，
+        // 而是交给 ResourceHttpRequestHandler 找静态文件，找不到就抛这个异常。
+        // 构造器是三个参数（javap 确认），第二个是 resourcePath。
+        NoResourceFoundException e = new NoResourceFoundException(
+                HttpMethod.GET, "/api/kb", "No static resource api/kb.");
+
+        ResponseEntity<Result<Void>> resp = handler.handleNoResourceFound(e);
+
+        assertThat(resp.getStatusCode().value())
+                .as("后端还没实现的接口必须是 404，报成 500 会让前端显示「系统繁忙」、排查方向跑偏")
+                .isEqualTo(404);
+        assertThat(resp.getBody()).isNotNull();
+        assertThat(resp.getBody().getCode())
+                .as("必须是 10004，不能落到兜底的 99999")
+                .isEqualTo(ResultCode.NOT_FOUND.getCode())
+                .isEqualTo(10004);
+    }
+
+    @Test
+    @DisplayName("请求体不是合法 JSON：400/10001，不能是 500/99999")
+    void unreadableBodyIsParamInvalid() {
+        // 它**不实现** ErrorResponse（javap 确认：extends HttpMessageConversionException），
+        // 所以接不到 handleUnexpected 里那条「带状态码的 4xx」分支，必须显式声明 handler。
+        // 这条断言就是在守住这个前提：哪天它改成 implements ErrorResponse 了，本测试要重写。
+        HttpMessageNotReadableException e =
+                new HttpMessageNotReadableException("JSON parse error", (HttpInputMessage) null);
+        assertThat(e)
+                .as("前提失效：HttpMessageNotReadableException 变成 ErrorResponse 了")
+                .isNotInstanceOf(ErrorResponse.class);
+
+        ResponseEntity<Result<Void>> resp = handler.handleUnreadableBody(e);
+
+        assertThat(resp.getStatusCode().value()).isEqualTo(400);
+        assertThat(resp.getBody()).isNotNull();
+        assertThat(resp.getBody().getCode()).isEqualTo(10001);
+        assertThat(resp.getBody().getMessage())
+                .as("不能把 e.getMessage() 透出去，里面带 Java 类型和字段路径")
+                .doesNotContain("JSON parse error");
+    }
+
+    @Test
+    @DisplayName("Spring 自带 4xx（405 等）走兜底也保留自己的 HTTP 状态，不能变 500")
+    void springClientErrorsKeepTheirOwnStatus() {
+        // 405 没有专门的 handler，只能靠 handleUnexpected 里那条 ErrorResponse 分支接住。
+        // 这条测试同时守着「抹平成 400」这个诱人的错误改法：状态码原样带出才不丢信息。
+        HttpRequestMethodNotSupportedException e =
+                new HttpRequestMethodNotSupportedException("GET", List.of("POST"));
+
+        ResponseEntity<Result<Void>> resp = handler.handleUnexpected(e);
+
+        assertThat(resp.getStatusCode().value())
+                .as("405 必须还是 405，抹平成 400 会丢掉「方法用错了」这个信息")
+                .isEqualTo(405);
+        assertThat(resp.getBody()).isNotNull();
+        assertThat(resp.getBody().getCode()).isEqualTo(ResultCode.PARAM_INVALID.getCode());
+    }
+
+    @Test
+    @DisplayName("真正的 5xx 仍然兜底成 500/99999，新分支不能把服务端故障也当成 4xx")
+    void realServerErrorStillFallsThrough() {
+        // 反向验证：加了「4xx 保留状态」的分支以后，普通的 NPE 必须原样落兜底。
+        // 少了这条，一个写错的 instanceof 就可能把系统故障伪装成 400。
+        ResponseEntity<Result<Void>> resp =
+                handler.handleUnexpected(new NullPointerException("boom"));
+
+        assertThat(resp.getStatusCode().value()).isEqualTo(500);
+        assertThat(resp.getBody()).isNotNull();
+        assertThat(resp.getBody().getCode()).isEqualTo(99999);
     }
 
     @Test
