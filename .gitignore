@@ -59,6 +59,12 @@ logs/
 *.orig
 *.rej
 
+# ---------- 验证脚本的产物（tools/verify） ----------
+# 注意：上面那个 `out/` 匹配不到 `.out/`，`dist/` 也匹配不到 `dist-old/`，
+# 所以这两行必须单独写 —— 少一行，反向回退验证留下的旧产物就会被误提交。
+tools/verify/.out/
+kb-web/dist-old/
+
 # ---------- 系统 ----------
 .DS_Store
 Thumbs.db

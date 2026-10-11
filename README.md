@@ -2,13 +2,14 @@
 
 面向企业的智能知识库系统：支持文档上传、切分、向量化、语义检索，以及基于检索结果的问答与内容生成。
 
-## 仓库结构（三个文件夹）
+## 仓库结构（四个文件夹）
 
 ```
 kb-platform/
 ├── kb-java/     后端：Spring Boot 4 + MyBatis-Plus + MySQL，监听 127.0.0.1:8081
 ├── kb-web/      前端：Vue 3 + Vite + Element Plus，源码 + 构建产物 dist/
-└── nginx/       部署：静态托管 kb-web/dist，并把 /api 反代到 8081
+├── nginx/       部署：静态托管 kb-web/dist，并把 /api 反代到 8081
+└── tools/       开发辅助：tools/verify/ 下是真机验证脚本（见它自己的 README）
 ```
 
 开发时前端跑 Vite 开发服务器（5173），生产/联调时由 nginx 托管 `dist/`。
@@ -186,13 +187,28 @@ curl --noproxy '*' http://127.0.0.1/api/health
 |---|---|
 | traceId（响应头 + 响应体 + 日志 MDC，nginx 侧透传与兜底） | ✅ |
 | MyBatis-Plus 分页拦截器 | ✅ |
-| 统一返回体 + 全局异常处理 | ✅ |
+| 统一返回体 + 全局异常处理（Spring 自带 4xx 保留自身状态码） | ✅ |
 | 前端骨架（路由 / 布局 / API 封装 / SSE 解析） | ✅ |
+| 前端登录链路（守卫 + 登录页 + 退出，默认开启） | ✅ |
 | nginx 部署配置 | ✅ |
-| 业务表 / 数据库迁移（Flyway） | ❌ `kb_platform` 库里零张表 |
-| 鉴权（Spring Security + JWT） | ❌ |
-| 业务接口（知识库 / 文档 / 问答） | ❌ 目前只有 `/api/health` |
+| 业务表 / 数据库迁移（Flyway，9 张表 + 部门/用户种子） | ✅ |
+| 鉴权（Spring Security 7 + JWT） | ✅ 退出/禁用/改角色会作废旧 token |
+| 用户与部门管理接口（写操作需 `KB_ADMIN`） | ✅ |
+| 业务接口（知识库 / 文档 / 授权 / 问答） | ❌ 目前只有 `/api/health`、`/api/auth/**`、`/api/depts/**`、`/api/users/**` |
 | `kb-ai`（Python AI 服务） | ❌ 目录还没建 |
+
+未实现的 `/api/**` 路径会返回 **404 + `code=10004`**（不是 500）——
+**未登录时先看到的是 401 + `code=10002`**，因为安全层在 Spring MVC 之前。
+
+## 验证脚本
+
+`tools/verify/` 下有三个零依赖的真机验证脚本（HTTP 状态码矩阵、CDP 浏览器验证、
+反向回退用的静态站+反代），用法见 `tools/verify/README.md`。
+
+```bash
+python tools/verify/http_matrix.py       # 9 条契约 × 直连后端/经 nginx 两个入口
+node   tools/verify/ui_check.cjs         # 浏览器里真登录、真点，断言落在具体元素上
+```
 
 ## 已知环境注意事项
 
