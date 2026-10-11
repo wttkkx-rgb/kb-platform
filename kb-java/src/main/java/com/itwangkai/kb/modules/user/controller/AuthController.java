@@ -1,6 +1,7 @@
 package com.itwangkai.kb.modules.user.controller;
 
 import com.itwangkai.kb.common.result.Result;
+import com.itwangkai.kb.modules.user.dto.ChangePasswordReq;
 import com.itwangkai.kb.modules.user.dto.LoginReq;
 import com.itwangkai.kb.modules.user.dto.LoginVO;
 import com.itwangkai.kb.modules.user.dto.MeVO;
@@ -11,6 +12,7 @@ import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.PutMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
@@ -63,6 +65,19 @@ public class AuthController {
     @GetMapping("/me")
     public Result<MeVO> me() {
         return Result.ok(authService.me());
+    }
+
+    /**
+     * 自助改密（新增接口，文档 §3.1 里没有）。
+     *
+     * <p>需要登录，且必须提供原密码。返回 200 之后<b>本次请求用的 token 也已失效</b>，
+     * 调用方应当清掉本地 token 并跳登录页 —— 前端要按这个语义做提示，
+     * 否则用户改完密码点下一个按钮会莫名被踢出去。
+     */
+    @PutMapping("/password")
+    public Result<Void> changePassword(@Valid @RequestBody ChangePasswordReq req) {
+        authService.changePassword(req);
+        return Result.ok();
     }
 
     private static String resolveToken(HttpServletRequest request) {

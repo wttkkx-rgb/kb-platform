@@ -21,12 +21,12 @@ import java.util.Map;
  *
  * <p><b>不跟随重定向</b>：状态码要被原样看见，301/302 不能变成 200。
  */
-final class TestHttp {
+public final class TestHttp {
 
     /** 一次响应。{@code status} 原样保留，body 不做任何解析（断言直接搜字符串）。 */
-    record Resp(int status, String body) {
+    public record Resp(int status, String body) {
 
-        boolean has(String needle) {
+        public boolean has(String needle) {
             return body.contains(needle);
         }
     }
@@ -38,15 +38,15 @@ final class TestHttp {
             .followRedirects(HttpClient.Redirect.NEVER)
             .build();
 
-    TestHttp(int port) {
+    public TestHttp(int port) {
         this.base = "http://127.0.0.1:" + port;
     }
 
-    Resp get(String path) throws Exception {
+    public Resp get(String path) throws Exception {
         return get(path, null);
     }
 
-    Resp get(String path, String token) throws Exception {
+    public Resp get(String path, String token) throws Exception {
         return send(HttpRequest.newBuilder(URI.create(base + path)).GET(), token, Map.of());
     }
 
@@ -55,11 +55,21 @@ final class TestHttp {
      *                这样"IP 维度"的断言之间不会互相污染计数
      *                （后端只在"对端是回环"时才采信这个头，测试正是从回环发起的）
      */
-    Resp postJson(String path, String json, Map<String, String> headers) throws Exception {
+    public Resp postJson(String path, String json, Map<String, String> headers) throws Exception {
+        return json("POST", path, json, null, headers);
+    }
+
+    /** 带登录态发 JSON。改密这类接口既要 token 又要请求体。 */
+    public Resp putJson(String path, String json, String token) throws Exception {
+        return json("PUT", path, json, token, Map.of());
+    }
+
+    private Resp json(String method, String path, String json, String token,
+                      Map<String, String> headers) throws Exception {
         HttpRequest.Builder builder = HttpRequest.newBuilder(URI.create(base + path))
                 .header("Content-Type", "application/json")
-                .POST(HttpRequest.BodyPublishers.ofString(json));
-        return send(builder, null, headers);
+                .method(method, HttpRequest.BodyPublishers.ofString(json));
+        return send(builder, token, headers);
     }
 
     private Resp send(HttpRequest.Builder builder, String token, Map<String, String> headers) throws Exception {

@@ -7,6 +7,7 @@ import com.itwangkai.kb.common.exception.BizException;
 import com.itwangkai.kb.common.result.ResultCode;
 import com.itwangkai.kb.modules.perm.service.KbPermissionService;
 import com.itwangkai.kb.modules.user.convert.UserConverter;
+import com.itwangkai.kb.modules.user.dto.ChangePasswordReq;
 import com.itwangkai.kb.modules.user.dto.LoginReq;
 import com.itwangkai.kb.modules.user.dto.LoginVO;
 import com.itwangkai.kb.modules.user.dto.MeVO;
@@ -160,5 +161,52 @@ public class AuthServiceImpl implements AuthService {
     private static LoginUser toLoginUser(SysUser user) {
         return new LoginUser(user.getId(), user.getUsername(), user.getNickname(),
                 user.getDeptId(), UserConverter.splitRoles(user.getRoles()));
+    }
+
+    /**
+     * 自助改密。三个决定都要说清楚：
+     *
+     * <p><b>1) 校验失败返回 10001/HTTP 400，不是 10002/HTTP 401。</b>
+     * {@code 10002} 的 HTTP 状态是 401，而前端 {@code http.js} 把 401 当成"登录态失效"，
+     * 会清掉 token 并把用户送回登录页 —— 他只是原密码敲错一个字，却被直接踢出去，
+     * 还不知道发生了什么。这里根本不是认证失效，是入参不对。
+     *
+     * <p><b>2) 原密码必须提供。</b> 只靠"有 token"就允许改密码的话，token 一旦泄漏，
+     * 后果会从"攻击者能读到数据"升级成"账号被永久夺走" —— 因为新密码一改，
+     * 真正的主人再也进不来了。
+     *
+     * <p><b>3) 成功后作废该用户全部 token，包括本次这个。</b> 改密码的语义就是
+     * "之前发出去的凭据一律作废"；把"当前这个"排除在外，等于留一个来源说不清的例外。
+     * 代价是调用方拿到 200 之后必须重新登录 —— 前端要照这个语义做提示。
+     *
+     * <p><b>没有加 {@code @Transactional}</b>：这里只有一条 UPDATE，本身原子；
+     * 而 {@link TokenBlacklist} 是内存结构，不参与数据库事务 ——
+     * 加上注解会给人一种"回滚能把 token 恢复回来"的错觉，那是假的。
+     */
+    @Override
+    public void changePassword(ChangePasswordReq req) {
+        LoginUser current = UserContext.require();
+        SysUser user = userMapper.selectById(current.id());
+        if (user == null) {
+            throw new BizException(ResultCode.UNAUTHORIZED, "账号不存在或已被停用，请重新登录");
+        }
+
+        // 老密码字段可能为空（历史数据），matches 遇到空 encodedPassword 会抛
+        // IllegalArgumentException，先挡一下，让它走正常的 10001 分支
+        if (user.getPassword() == null
+                || !passwordEncoder.matches(req.getOldPassword(), user.getPassword())) {
+            log.info("自助改密失败 id={} username={} 原因=原密码不正确", user.getId(), user.getUsername());
+            throw new BizException(ResultCode.PARAM_INVALID, "原密码不正确");
+        }
+        if (req.getNewPassword().equals(req.getOldPassword())) {
+            throw new BizException(ResultCode.PARAM_INVALID, "新密码不能与原密码相同");
+        }
+
+        user.setPassword(passwordEncoder.encode(req.getNewPassword()));
+        userMapper.updateById(user);
+        tokenBlacklist.revokeAllTokensOf(user.getId());
+
+        log.info("自助改密成功 id={} username={}，已作废该用户全部 token（含本次这个），需重新登录",
+                user.getId(), user.getUsername());
     }
 }

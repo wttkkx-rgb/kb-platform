@@ -9,6 +9,7 @@ import com.itwangkai.kb.common.result.PageResult;
 import com.itwangkai.kb.common.result.ResultCode;
 import com.itwangkai.kb.common.util.IdUtils;
 import com.itwangkai.kb.modules.user.convert.UserConverter;
+import com.itwangkai.kb.modules.user.dto.ResetPasswordReq;
 import com.itwangkai.kb.modules.user.dto.UserCreateReq;
 import com.itwangkai.kb.modules.user.dto.UserQuery;
 import com.itwangkai.kb.modules.user.dto.UserUpdateReq;
@@ -191,6 +192,30 @@ public class UserServiceImpl implements UserService {
         userMapper.updateById(user);
         tokenBlacklist.revokeAllTokensOf(id);
         log.info("禁用用户 id={} username={}", id, user.getUsername());
+    }
+
+    @Override
+    @Transactional
+    public void resetPassword(Long id, ResetPasswordReq req) {
+        // 不允许改自己 —— 这个接口不验原密码，允许改自己的话，
+        // 一个偷到管理员 token 的人就能直接改掉管理员密码，把账号永久夺走。
+        // 改自己必须走 PUT /api/auth/password（会验原密码）。
+        if (isSelf(id)) {
+            throw new BizException(ResultCode.PARAM_INVALID,
+                    "该接口用于重置他人密码；改自己的密码请用 PUT /api/auth/password（需要验证原密码）");
+        }
+
+        SysUser user = requireById(id);
+        user.setPassword(passwordEncoder.encode(req.getNewPassword()));
+        userMapper.updateById(user);
+
+        // 目标用户手上所有 token 立即失效，他必须用新密码重新登录。
+        // 这也是"管理员重置密码"对账号主人的意义：正在用的会话会被踢掉，
+        // 若密码是被别人改的，他会立刻发现登不上了 —— 比安静地改掉要好。
+        tokenBlacklist.revokeAllTokensOf(id);
+
+        log.info("管理员重置密码 targetId={} username={} 操作者={}",
+                id, user.getUsername(), UserContext.currentUserId());
     }
 
     @Override

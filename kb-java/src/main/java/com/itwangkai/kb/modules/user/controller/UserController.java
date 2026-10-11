@@ -5,6 +5,7 @@ import com.itwangkai.kb.common.result.PageResult;
 import com.itwangkai.kb.common.result.Result;
 import com.itwangkai.kb.common.util.IdUtils;
 import com.itwangkai.kb.modules.user.convert.UserConverter;
+import com.itwangkai.kb.modules.user.dto.ResetPasswordReq;
 import com.itwangkai.kb.modules.user.dto.UserCreateReq;
 import com.itwangkai.kb.modules.user.dto.UserQuery;
 import com.itwangkai.kb.modules.user.dto.UserUpdateReq;
@@ -52,6 +53,18 @@ public class UserController {
     @PutMapping("/{id}")
     public Result<Void> update(@PathVariable String id, @Valid @RequestBody UserUpdateReq req) {
         userService.update(IdUtils.parseLong(id, "用户 ID"), req);
+        return Result.ok();
+    }
+
+    /**
+     * 管理员重置他人密码（新增接口，文档 §3.2 里没有）。
+     *
+     * <p>不需要原密码，所以<b>不能用来改自己</b>（Service 里会拒），
+     * 这条规则是防"偷到管理员 token 就把管理员密码改掉"的账号夺权。
+     */
+    @PutMapping("/{id}/password")
+    public Result<Void> resetPassword(@PathVariable String id, @Valid @RequestBody ResetPasswordReq req) {
+        userService.resetPassword(IdUtils.parseLong(id, "用户 ID"), req);
         return Result.ok();
     }
 
