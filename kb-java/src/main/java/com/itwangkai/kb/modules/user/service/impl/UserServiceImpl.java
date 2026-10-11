@@ -217,9 +217,14 @@ public class UserServiceImpl implements UserService {
      * 把自己禁了，就再没人能改回来 —— 只能去数据库里手工 UPDATE，接口层完全救不回来。
      */
     private void guardNotSelf(Long targetUserId, String action) {
-        LoginUser current = UserContext.get();
-        if (current != null && current.id() != null && current.id().equals(targetUserId)) {
+        if (isSelf(targetUserId)) {
             throw new BizException(ResultCode.PARAM_INVALID, "不能" + action + "当前登录的自己");
         }
+    }
+
+    /** 目标是不是当前登录人自己。{@code UserContext} 由 {@code JwtAuthenticationFilter} 写入 */
+    private boolean isSelf(Long userId) {
+        LoginUser current = UserContext.get();
+        return current != null && current.id() != null && current.id().equals(userId);
     }
 }
