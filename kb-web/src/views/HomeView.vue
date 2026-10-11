@@ -1,6 +1,7 @@
 <script setup>
 import { computed, onMounted, ref } from 'vue'
 import { newTraceId } from '@/utils/trace'
+import { getToken } from '@/api/http'
 
 /**
  * 骨架自检页。
@@ -8,17 +9,27 @@ import { newTraceId } from '@/utils/trace'
  * 这里故意**不用** axios 封装，直接 fetch 拿整包响应 —— 因为这一页要看的就是
  * 「响应头 / 响应体里的 traceId 是否一致」这种东西，封装之后反而看不到。
  * 请求头里带的 traceId 由前端生成，后端 TraceIdFilter 会把它写进 MDC 并原样回写到响应头。
+ *
+ * 第三个探针（当前登录人）要**手动带上 Authorization**：这一页不用 axios，
+ * 没有拦截器帮忙加，得自己从 sessionStorage 里取。它存在的意义是：
+ * 「浏览器里存着的 token 能不能被后端认下来」这件事，在页面上直接看得见 ——
+ * 拿不到就说明登录态没打通，而不是靠人去翻 Network 面板。
  */
 
 const probes = ref([])
 const loading = ref(false)
 const checkedAt = ref('')
 
-async function probe(name, path, note) {
+async function probe(name, path, note, withAuth = false) {
   const traceId = newTraceId()
   const started = performance.now()
+  const headers = { 'X-Trace-Id': traceId }
+  if (withAuth) {
+    const token = getToken()
+    if (token) headers.Authorization = `Bearer ${token}`
+  }
   try {
-    const res = await fetch(path, { headers: { 'X-Trace-Id': traceId } })
+    const res = await fetch(path, { headers })
     const text = await res.text()
     let body
     try {
@@ -59,8 +70,9 @@ async function probe(name, path, note) {
 async function check() {
   loading.value = true
   probes.value = await Promise.all([
-    probe('后端自检', '/api/health', '项目里目前唯一实现了的接口'),
+    probe('后端自检', '/api/health', '免鉴权的存活探针'),
     probe('健康检查', '/actuator/health', 'Spring Boot Actuator，db 挂了这里会变 DOWN'),
+    probe('当前登录人', '/api/auth/me', '带上 token 调一次；200 说明登录态真的打通了', true),
   ])
   checkedAt.value = new Date().toLocaleTimeString('zh-CN')
   loading.value = false
@@ -74,9 +86,10 @@ const capabilityRows = computed(() => [
   { item: 'traceId 全链路（响应头 + 响应体 + 日志 MDC）', state: '已实现', detail: 'TraceIdFilter' },
   { item: 'MyBatis-Plus 分页拦截器', state: '已实现', detail: 'MybatisPlusConfig，上限 500 条且超限静默截断' },
   { item: '全局异常处理 + 统一返回体', state: '已实现', detail: 'Result / GlobalExceptionHandler' },
-  { item: '业务表与数据库迁移', state: '未实现', detail: 'kb_platform 库里零张表，也没引 Flyway' },
-  { item: '鉴权（JWT / Spring Security）', state: '未实现', detail: 'pom 里没有 spring-security，登录接口是 404' },
-  { item: '业务接口（知识库 / 文档 / 问答）', state: '未实现', detail: '除 /api/health 外全部未实现' },
+  { item: '业务表与数据库迁移', state: '已实现', detail: 'Flyway，9 张业务表 + 部门/用户种子数据' },
+  { item: '鉴权（JWT / Spring Security）', state: '已实现', detail: 'security/ 包，登录/退出/当前用户；退出与改角色会作废旧 token' },
+  { item: '用户与部门管理', state: '已实现', detail: 'modules/user，写接口需 KB_ADMIN' },
+  { item: '业务接口（知识库 / 文档 / 问答）', state: '未实现', detail: 'modules/kb、modules/doc、modules/chat 都还没建' },
   { item: 'kb-ai（Python AI 服务）', state: '未实现', detail: '目录都还没建，SSE 问答暂时调不通' },
 ])
 </script>

@@ -8,7 +8,9 @@ const route = useRoute()
 const router = useRouter()
 const user = useUserStore()
 
-const requireAuth = import.meta.env.VITE_REQUIRE_AUTH === 'true'
+// 判断口径必须与 router/index.js 的 REQUIRE_AUTH 完全一致（!== 'false'，即默认开）。
+// 两边写成不同口径时会出现一种很别扭的状态：守卫在拦人，顶栏却显示"未开启登录校验"。
+const requireAuth = import.meta.env.VITE_REQUIRE_AUTH !== 'false'
 
 // el-menu 的 index 就是路由 path，:default-active 会跟着路由变
 const activeMenu = computed(() => route.path)

@@ -64,12 +64,22 @@ http.interceptors.response.use(
     const body = error.response?.data
     const traceId = body?.traceId || error.config?.headers?.['X-Trace-Id']
 
+    // 401 = 登录态没了，本地 token 必须先清掉。
+    //
+    // ⚠️ 这一句**不能**写进下面按 message 分支的 else 里去（原先就是那么写的，
+    // 是个能骗过眼睛的坑）：kb-java 每次 401 都会带统一返回体，
+    // 也就是 `body.message` 一定存在 → 第一个 if 永远命中 → else 里的清理是死代码。
+    // 实测后果（2026-10-11）：token 失效后刷新页面，人还留在首页，根本没被踢出去；
+    // 只有把 token 清掉，路由守卫的 syncToken() 才会把人送回登录页。
+    if (status === 401) {
+      setToken('')
+    }
+
     let message
     if (body?.message) {
       message = body.message
     } else if (status === 401) {
       message = '登录已过期，请重新登录'
-      setToken('')
     } else if (status === 403) {
       message = '无权访问该资源'
     } else if (status === 404) {

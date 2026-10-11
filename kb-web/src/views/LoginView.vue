@@ -28,13 +28,15 @@ async function onSubmit() {
     ElMessage.success('登录成功')
     router.push(route.query.redirect || '/')
   } catch (e) {
-    // 后端没实现时这里拿到的是 404 -> 「接口不存在」，页面下方会给出原因说明
-    failReason.value = e?.message || '登录失败'
+    // 后端对"账号不存在 / 密码错 / 账号被停用"返回同一句文案（防账号枚举），
+    // 所以这里原样展示，不要自作聪明地细分原因。
+    //
+    // 取 displayMessage 而不是 message：http 拦截器把给人看的文案放在
+    // displayMessage 上（它还要区分"后端返回的 message"和"我自己兜底编的文案"），
+    // 而 axios 原始 Error 的 message 是 "Request failed with status code 401"
+    // 这种英文 —— 页面下方那行红字会变成它，实测踩过（2026-10-11，截图抓到的）。
+    failReason.value = e?.displayMessage || e?.message || '登录失败'
   }
-}
-
-function skip() {
-  router.push('/')
 }
 </script>
 
@@ -72,14 +74,19 @@ function skip() {
         <strong>登录失败：</strong>{{ failReason }}
       </div>
 
-      <div class="not-implemented">
-        <strong>这个登录框现在一定登不进去</strong>，不是前端的问题：<br />
-        <code>POST /api/auth/login</code> 在 kb-java 里<strong>尚未实现</strong> ——
-        项目还没有引入 <code>spring-security</code>，也没有 JWT 签发逻辑（见接口文档 3.1.1）。<br />
-        现在能用的接口只有 <code>GET /api/health</code>。
-        <div class="skip">
-          <el-button size="small" @click="skip">先进入骨架预览</el-button>
-        </div>
+      <div class="demo">
+        开发环境种子账号（密码统一 <code>admin123456</code>）：
+        <table>
+          <tr><td><code>admin</code></td><td>系统管理员，有 KB_ADMIN 角色</td></tr>
+          <tr><td><code>zhangsan</code></td><td>技术部，普通用户</td></tr>
+          <tr><td><code>lisi</code></td><td>人力资源部，普通用户</td></tr>
+        </table>
+        <p class="muted">
+          两个普通用户和 <code>admin</code> 现在在前端看到的页面是一样的 ——
+          管理员页面还没做。角色差异已经在后端生效：<code>/api/users</code>、
+          <code>/api/depts</code> 的写接口都有 <code>@PreAuthorize("hasRole('KB_ADMIN')")</code>，
+          普通用户调过去是 403（不是 500，也不是 401）。
+        </p>
       </div>
     </div>
   </div>
@@ -144,7 +151,39 @@ h1 {
   font-size: 13px;
 }
 
-.skip {
-  margin-top: 10px;
+.demo {
+  margin-top: 16px;
+  padding-top: 14px;
+  border-top: 1px solid #ebeef5;
+  color: #606266;
+  font-size: 12px;
+  line-height: 1.7;
+}
+
+.demo table {
+  width: 100%;
+  margin-top: 6px;
+  border-collapse: collapse;
+}
+
+.demo td {
+  padding: 3px 0;
+  vertical-align: top;
+}
+
+.demo td:first-child {
+  width: 78px;
+}
+
+.demo p {
+  margin: 8px 0 0;
+  line-height: 1.6;
+}
+
+code {
+  padding: 1px 4px;
+  border-radius: 3px;
+  background: #f4f4f5;
+  font-size: 12px;
 }
 </style>
