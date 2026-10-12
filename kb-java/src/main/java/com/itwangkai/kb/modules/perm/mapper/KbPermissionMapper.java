@@ -47,4 +47,28 @@ public interface KbPermissionMapper {
     List<Long> selectAccessibleKbIds(@Param("userId") Long userId,
                                      @Param("deptId") Long deptId,
                                      @Param("ancestorDeptIds") List<Long> ancestorDeptIds);
+
+    /**
+     * 判定某个用户对某个知识库是否有<b>指定级别</b>的权限。
+     *
+     * <p>参数看起来多，但这是刻意的：<b>权限规则只能有这一处实现</b>。
+     * 如果给 READ / WRITE / MANAGE 各写一条 SQL，规则一改（比如以后加"按标签授权"）
+     * 就得改三处，漏一处就出现"列表里有、点进去说无权"这类自相矛盾的故障，
+     * 而且每条 SQL 单独看都"挺对"。
+     *
+     * <p>级别之间的包含关系（MANAGE ⊃ WRITE ⊃ READ）<b>在 Java 侧算</b>，
+     * 不在 SQL 里写 {@code perm_level >= '...'} —— 字符串没法比大小，
+     * 靠 'M' &gt; 'R' 这种字母顺序是碰巧对，改个枚举值就崩。
+     *
+     * @param levels         算作"满足"的权限级别集合，由 Java 按级别包含关系算好传入
+     * @param includeInternal {@code visibility = 'INTERNAL'} 是否算满足。
+     *                        注意：INTERNAL 只能算作满足 READ，<b>绝不能算作满足 MANAGE</b> ——
+     *                        否则全公司每个人都能给这个库加授权、把它删掉。
+     */
+    boolean hasPermission(@Param("kbId") Long kbId,
+                          @Param("userId") Long userId,
+                          @Param("deptId") Long deptId,
+                          @Param("ancestorDeptIds") List<Long> ancestorDeptIds,
+                          @Param("levels") List<String> levels,
+                          @Param("includeInternal") boolean includeInternal);
 }

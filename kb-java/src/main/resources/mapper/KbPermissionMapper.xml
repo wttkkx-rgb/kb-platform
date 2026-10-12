@@ -52,4 +52,56 @@
         ORDER BY kb.id
     </select>
 
+    <!--
+      单个库的权限判定。与上面的 selectAccessibleKbIds 共享同一套规则文字
+      （owner / INTERNAL / USER 授权 / DEPT 授权 / 祖先部门含子部门），
+      但**不能互相替代**：
+        - 列表要一次拿到全部可见库 → 用 selectAccessibleKbIds（一条 SQL 拿一批）
+        - 详情/编辑/删除只关心一个库 → 用它（一条 SQL 判一个，不用把全部 id 拉回来）
+
+      级别包含关系在 Java 侧算好（见 Mapper 接口的注释），这里只做 IN。
+
+      `includeInternal` 控制 INTERNAL 是否算满足：READ 时算，WRITE/MANAGE 时不算。
+      漏了这个开关，全公司每个人都能改/删 INTERNAL 库。
+    -->
+    <select id="hasPermission" resultType="boolean">
+        SELECT EXISTS (
+            SELECT 1
+            FROM kb_info kb
+            WHERE kb.id = #{kbId}
+              AND kb.deleted = 0
+              AND (
+                kb.owner_id = #{userId}
+                <if test="includeInternal">
+                    OR kb.visibility = 'INTERNAL'
+                </if>
+                OR EXISTS (
+                    SELECT 1
+                    FROM kb_grant g
+                    WHERE g.kb_id = kb.id
+                      AND g.deleted = 0
+                      AND g.perm_level IN
+                      <foreach collection="levels" item="lv" open="(" separator="," close=")">
+                          #{lv}
+                      </foreach>
+                      AND (
+                        (g.subject_type = 'USER' AND g.subject_id = #{userId})
+                        <if test="deptId != null">
+                            OR (g.subject_type = 'DEPT' AND g.subject_id = #{deptId})
+                        </if>
+                        <if test="deptId != null and ancestorDeptIds != null and ancestorDeptIds.size() > 0">
+                            OR (g.subject_type = 'DEPT'
+                                AND g.include_sub_dept = 1
+                                AND g.subject_id IN
+                                <foreach collection="ancestorDeptIds" item="aid" open="(" separator="," close=")">
+                                    #{aid}
+                                </foreach>
+                                )
+                        </if>
+                      )
+                )
+              )
+        )
+    </select>
+
 </mapper>

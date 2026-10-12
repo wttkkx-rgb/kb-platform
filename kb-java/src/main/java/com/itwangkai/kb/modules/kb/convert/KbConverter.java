@@ -1,0 +1,75 @@
+package com.itwangkai.kb.modules.kb.convert;
+
+import com.itwangkai.kb.common.util.TimeFormat;
+import com.itwangkai.kb.modules.kb.dto.KbDetailVO;
+import com.itwangkai.kb.modules.kb.dto.KbListRow;
+import com.itwangkai.kb.modules.kb.dto.KbVO;
+
+/**
+ * 行 → 出参转换。与 {@code UserConverter} 同一套做法（手写、不用 MapStruct），
+ * 理由见那里的说明，这里不重复。
+ *
+ * <p>两个容易漏的点：
+ * <ul>
+ *   <li>统计三件套在 SQL 里是 {@code COUNT(*)} 出来的，理论上不会是 null；
+ *       但 {@code LEFT JOIN} 场景下仍可能为 null（虽然这里不涉及），
+ *       所以 {@code null} 一律兜底成 {@code 0L} —— 前端拿到 null 做减法会得到 NaN。</li>
+ *   <li>{@code ownerName} 允许为 null，<b>不兜底成空串</b>：
+ *       "创建人未知"和"创建人叫空字符串"是两回事，前者前端应该显示占位符。</li>
+ * </ul>
+ */
+public final class KbConverter {
+
+    private KbConverter() {
+    }
+
+    /** 行 → 列表项。见 KbVO 里关于 ID 用 String 的说明 */
+    public static KbVO toVO(KbListRow row) {
+        if (row == null) {
+            return null;
+        }
+        return new KbVO(
+                str(row.getId()),
+                row.getName(),
+                row.getCode(),
+                row.getDescription(),
+                row.getVisibility(),
+                nullToZero(row.getDocCount()),
+                nullToZero(row.getReadyCount()),
+                nullToZero(row.getChunkCount()),
+                row.getOwnerName(),
+                TimeFormat.iso(row.getUpdatedAt()));
+    }
+
+    /** 行 → 详情。比列表项多出切片参数与创建时间 */
+    public static KbDetailVO toDetailVO(KbListRow row) {
+        if (row == null) {
+            return null;
+        }
+        return new KbDetailVO(
+                str(row.getId()),
+                row.getName(),
+                row.getCode(),
+                row.getDescription(),
+                row.getVisibility(),
+                row.getChunkSize(),
+                row.getChunkOverlap(),
+                row.getEmbeddingModel(),
+                str(row.getOwnerId()),
+                row.getOwnerName(),
+                nullToZero(row.getDocCount()),
+                nullToZero(row.getReadyCount()),
+                nullToZero(row.getChunkCount()),
+                TimeFormat.iso(row.getCreatedAt()),
+                TimeFormat.iso(row.getUpdatedAt()));
+    }
+
+    /** Long ID → String。见 KbVO 里关于 JS 精度丢失的说明 */
+    public static String str(Long value) {
+        return value == null ? null : String.valueOf(value);
+    }
+
+    private static long nullToZero(Long value) {
+        return value == null ? 0L : value;
+    }
+}

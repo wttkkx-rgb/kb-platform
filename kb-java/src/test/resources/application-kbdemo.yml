@@ -1,0 +1,54 @@
+# 知识库模块（modules/kb）测试专用 profile。
+#
+# 为什么不复用 application-mpdemo.yml：那个 profile 只建了一张 demo_user 表，
+# 它的用途是"验证 MyBatis-Plus 真的在装配"（冒烟），**刻意保持最小**。
+# kb 的测试需要 sys_user / sys_dept / kb_info / kb_grant / kb_doc / kb_doc_segment，
+# 塞进去会把冒烟 profile 撑成一个小型 schema，还会让那 2 条冒烟断言（自增主键回填）
+# 和一堆无关的表混在一起。两个 profile 各管一件事。
+#
+# 注意 id-type 保持 auto：KbInfo 上的 @TableId(type = ASSIGN_ID) 会覆盖它。
+# 这本身也是一条断言 —— 如果哪天 MyBatis-Plus 不再"实体注解优先"，
+# 插入会因为 kb_info 主键没有 AUTO_INCREMENT 而立刻失败。
+spring:
+  flyway:
+    # 与 mpdemo 同理：V1 是 MySQL 方言（ENGINE=InnoDB / COLLATE=utf8mb4_0900_ai_ci / JSON），
+    # H2 执行不了，必须关掉，改用 schema-kbdemo.sql。
+    enabled: false
+  datasource:
+    driver-class-name: org.h2.Driver
+    url: jdbc:h2:mem:kbdemo;MODE=MySQL;DATABASE_TO_LOWER=TRUE;DB_CLOSE_DELAY=-1
+    username: sa
+    password: ""
+  sql:
+    init:
+      mode: always
+      schema-locations: classpath:schema-kbdemo.sql
+
+mybatis-plus:
+  configuration:
+    map-underscore-to-camel-case: true
+    # 这里的 SQL 日志很有用：断言失败时能直接看到 x 到底拼成了什么。
+    # 开着会吵，排查权限类问题时再打开。
+    log-impl: org.apache.ibatis.logging.nologging.NoLoggingImpl
+  global-config:
+    banner: false
+    db-config:
+      id-type: auto
+      logic-delete-field: deleted
+      logic-delete-value: 1
+      logic-not-delete-value: 0
+  mapper-locations: classpath*:mapper/**/*.xml
+
+kb:
+  jwt:
+    secret: kb-platform-test-only-secret-0123456789abcdefghij
+    expire-seconds: 7200
+    issuer: kb-java
+  login-rate-limit:
+    # 关掉限流：测试里会故意用错密码/连续登录，别让限流把无关的用例弄红。
+    # 限流本身有它自己的一整套测试（LoginRateLimitWebTest / LoginRateLimiterTest）。
+    enabled: false
+
+logging:
+  level:
+    com.itwangkai.kb: info

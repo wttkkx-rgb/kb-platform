@@ -28,6 +28,21 @@ import java.util.List;
 @RequiredArgsConstructor
 public class KbPermissionServiceImpl implements KbPermissionService {
 
+    /**
+     * 「READ 及以上」包含的级别。级别之间的包含关系在这里显式写出来，
+     * 而不是在 SQL 里比字符串大小 —— 后者靠的是 'M' &gt; 'R' 这种字母顺序碰巧成立，
+     * 换一个枚举值就崩，而且崩的方式是"权限悄悄变宽/变窄"，不报错。
+     *
+     * <p>这里用字面量而不是引用 {@code KbGrant} 的常量：perm 是比 kb 更底层的判定层，
+     * 让它去 import kb 的实体类方向不对（kb 的 service 本来就依赖 perm 的 service，
+     * 反过来的依赖会让"权限判定独立于业务模块"这件事变模糊）。
+     * 代价是枚举值改名时这里不会跟着改 —— 由测试兜住。
+     */
+    private static final List<String> LEVELS_AT_LEAST_READ = List.of("READ", "WRITE", "MANAGE");
+
+    /** 「MANAGE」：只有这一个级别算 */
+    private static final List<String> LEVELS_MANAGE = List.of("MANAGE");
+
     private final KbPermissionMapper permissionMapper;
     private final DeptService deptService;
 
@@ -46,5 +61,36 @@ public class KbPermissionServiceImpl implements KbPermissionService {
         log.debug("可见库判定 userId={} deptId={} ancestorDepts={} -> {} 个库",
                 user.id(), user.deptId(), ancestorDeptIds, kbIds.size());
         return kbIds;
+    }
+
+    @Override
+    public boolean canRead(LoginUser user, Long kbId) {
+        // INTERNAL 算 READ：这是它的定义（全公司可读）
+        return hasPermission(user, kbId, LEVELS_AT_LEAST_READ, true);
+    }
+
+    @Override
+    public boolean canManage(LoginUser user, Long kbId) {
+        // INTERNAL **不算** MANAGE，见接口注释
+        return hasPermission(user, kbId, LEVELS_MANAGE, false);
+    }
+
+    /**
+     * 两个判定共用的取参 + 调用。抽出来是为了让"回环来源校验""部门祖先怎么算"
+     * 这类容易写歪的步骤只有一处。
+     */
+    private boolean hasPermission(LoginUser user, Long kbId, List<String> levels, boolean includeInternal) {
+        if (user == null || user.id() == null || kbId == null) {
+            return false;
+        }
+        List<Long> ancestorDeptIds = user.deptId() == null
+                ? List.of()
+                : deptService.ancestorIdsOf(user.deptId());
+
+        boolean allowed = permissionMapper.hasPermission(
+                kbId, user.id(), user.deptId(), ancestorDeptIds, levels, includeInternal);
+        log.debug("权限判定 userId={} kbId={} 需要={} 含INTERNAL={} -> {}",
+                user.id(), kbId, levels, includeInternal, allowed);
+        return allowed;
     }
 }

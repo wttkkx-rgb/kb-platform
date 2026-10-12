@@ -1,6 +1,8 @@
 package com.itwangkai.kb.modules.perm.service;
 
 import com.itwangkai.kb.common.context.LoginUser;
+import com.itwangkai.kb.common.exception.BizException;
+import com.itwangkai.kb.common.result.ResultCode;
 
 import java.util.List;
 
@@ -28,4 +30,52 @@ public interface KbPermissionService {
      * @return 知识库 ID 列表，升序
      */
     List<Long> accessibleKbIds(LoginUser user);
+
+    /**
+     * 对某个库是否有 <b>READ 及以上</b>权限（能看详情、能检索里面的内容）。
+     *
+     * <p>命中条件：创建人本人，或该库 {@code visibility = INTERNAL}，
+     * 或存在一条覆盖到本人的授权（{@code READ / WRITE / MANAGE} 任一）。
+     *
+     * <p>库不存在 / 已删除 / 无权，都返回 {@code false} —— 这个方法只回答"有没有权限"，
+     * "存不存在"由调用方单独判，因为两者对应的业务码不同（10003 vs 10004）。
+     */
+    boolean canRead(LoginUser user, Long kbId);
+
+    /**
+     * 对某个库是否有 <b>MANAGE</b> 权限（改配置、删库、加/撤授权）。
+     *
+     * <p>只有创建人本人和 {@code perm_level = 'MANAGE'} 的授权能命中。
+     * <b>两个刻意的收紧</b>：
+     * <ul>
+     *   <li><b>{@code INTERNAL} 不算 MANAGE。</b> INTERNAL 的语义是"全公司可读"，
+     *       如果它也满足 MANAGE，那每个人都能给这个库加授权、甚至把它删掉。
+     *       所以 READ 判定里算 INTERNAL，WRITE/MANAGE 判定里不算。</li>
+     *   <li><b>角色 {@code KB_ADMIN} 不自动获得 MANAGE。</b> 文档 §3.3.4 / §3.4.1 写的是
+     *       "需该库 MANAGE 权限"，没有"或管理员"这一条。这里不擅自放宽：一旦加了，
+     *       管理员就能管理别人的 PRIVATE 库，而这一点在文档里找不到依据。
+     *       如果产品确实要"平台管理员可管全部库"，那应该是一个明确的决定
+     *       （比如加一个独立的权限位），而不是靠一条隐式的角色旁路。</li>
+     * </ul>
+     */
+    boolean canManage(LoginUser user, Long kbId);
+
+    /**
+     * {@link #canRead} 的断言版：不满足就抛 {@code 10003}。
+     *
+     * <p>做成 default 方法而不是让每个调用方自己写 if + throw —— 错误码与文案
+     * 由本接口统一决定，调用方（各模块的 Service）只表达"这里需要读权限"这个意图。
+     */
+    default void requireRead(LoginUser user, Long kbId) {
+        if (!canRead(user, kbId)) {
+            throw new BizException(ResultCode.FORBIDDEN, "无权访问该知识库：" + kbId);
+        }
+    }
+
+    /** {@link #canManage} 的断言版：不满足就抛 {@code 10003} */
+    default void requireManage(LoginUser user, Long kbId) {
+        if (!canManage(user, kbId)) {
+            throw new BizException(ResultCode.FORBIDDEN, "无权管理该知识库：" + kbId);
+        }
+    }
 }

@@ -64,6 +64,27 @@ public final class TestHttp {
         return json("PUT", path, json, token, Map.of());
     }
 
+    /**
+     * 带登录态 + 自定义请求头发 JSON。
+     *
+     * <p>不做成 {@code postJson(path, json, token)} 那种三参重载：那会与
+     * {@code postJson(path, json, Map)} 形成歧义 —— 传 {@code postJson(p, j, null)} 时
+     * 编译器分不清是 token 还是 headers，得强转才能过。多一个参数没有这个问题。
+     */
+    public Resp postJson(String path, String json, String token, Map<String, String> headers) throws Exception {
+        return json("POST", path, json, token, headers);
+    }
+
+    /**
+     * 带登录态发 DELETE。
+     *
+     * <p>{@code path} 里要自己带 query（例如 {@code /api/kb/9002?force=true}），
+     * 这里不解析也不转义 —— 测试里都是写死的小 id 与布尔值。
+     */
+    public Resp delete(String path, String token) throws Exception {
+        return send(HttpRequest.newBuilder(URI.create(base + path)).DELETE(), token, Map.of());
+    }
+
     private Resp json(String method, String path, String json, String token,
                       Map<String, String> headers) throws Exception {
         HttpRequest.Builder builder = HttpRequest.newBuilder(URI.create(base + path))

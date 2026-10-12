@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN"
+        "http://mybatis.org/dtd/mybatis-3-mapper.dtd">
+
+<!--
+  kb_grant 的语句。目前只有删库时的级联作废，§3.4 的增删查会在授权接口那一步补上。
+
+  和 KbInfoMapper.xml 同一个坑：手写 SQL 不自动带逻辑删除条件，
+  所以这里显式写 deleted = 0 作为"只更新有效行"的条件。
+-->
+<mapper namespace="com.itwangkai.kb.modules.kb.mapper.KbGrantMapper">
+
+    <update id="logicDeleteByKbId">
+        UPDATE kb_grant
+        SET deleted = 1
+        WHERE kb_id = #{kbId}
+          AND deleted = 0
+    </update>
+
+</mapper>

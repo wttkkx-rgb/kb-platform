@@ -23,9 +23,12 @@
 
 ## 什么时候它该失败
 
-`CASES` 里目前有 3 条断言写的是「**未实现的接口返回 404/10004**」。
-等 `modules/kb` / `modules/doc` 落地后，`/api/kb`、`/api/doc` 就不再是未实现了，
-**那时候必须回来改这几条期望值**，否则脚本会一直红 —— 那时它红得对，是它该改，不是代码错了。
+`CASES` 里还有一条断言写的是「**未实现的接口返回 404/10004**」（`/api/doc`）。
+等 `modules/doc` 落地后它就不再是未实现了，**那时候必须回来改期望值**，
+否则脚本会一直红 —— 那时它红得对，是它该改，不是代码错了。
+
+（2026-10-12：`/api/kb` 已被 `modules/kb` 实现，那一条已改成正面断言 200/0。
+ 这正是上面那句预告的兑现。）
 """
 import json
 import os
@@ -92,8 +95,7 @@ def build_cases(token):
     """
     return [
         # ---- Spring 自带状态码的 4xx：必须保留自己的状态，不能被兜底成 500 ----
-        # 2026-10-11 用户截图那个 bug：以下 6 条当时全是 500/99999。
-        ("未实现的 /api/kb", 404, 10004, lambda b: call(b + "/api/kb", token=token)),
+        # 2026-10-11 用户截图那个 bug：以下几条当时全是 500/99999。
         ("未实现的 /api/doc", 404, 10004, lambda b: call(b + "/api/doc", token=token)),
         ("不存在的路径", 404, 10004, lambda b: call(b + "/api/nonexistent-xyz", token=token)),
         ("请求体不是合法 JSON", 400, 10001,
@@ -110,6 +112,9 @@ def build_cases(token):
                         {"username": ADMIN_USER, "password": ADMIN_PASS})),
         ("[对照] 当前登录人", 200, 0, lambda b: call(b + "/api/auth/me", token=token)),
         ("[对照] 未登录访问 /api/kb", 401, 10002, lambda b: call(b + "/api/kb")),
+        # /api/kb 已经是真接口了（2026-10-12 落地），这里验的是"列表能正常返回"，
+        # 不是"未实现返回 404"。权限与分页的正确性归 kb_crud.py 管。
+        ("[对照] 已登录访问 /api/kb 列表", 200, 0, lambda b: call(b + "/api/kb", token=token)),
     ]
 
 
