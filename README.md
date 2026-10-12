@@ -204,7 +204,9 @@ curl --noproxy '*' http://127.0.0.1/api/health
 | 改密码（自助需验原密码 / 管理员重置他人 / **不许改自己**） | ✅ 成功后本人全部 token 作废，须重新登录 |
 | 登录限流（`10005`，账号 + IP 双维度滑动窗口） | ✅ 但只在**单实例**下成立，见「已知环境注意事项」 |
 | 用户与部门管理接口（写操作需 `KB_ADMIN`） | ✅ |
-| 业务接口（知识库 / 文档 / 授权 / 问答） | ❌ 目前只有 `/api/health`、`/api/auth/**`、`/api/depts/**`、`/api/users/**` |
+| 知识库接口 `/api/kb`（列表 / 详情 / 新建 / 编辑 / 删除，含可见性与 `MANAGE` 判定） | ✅ 未授权时按「owner / INTERNAL 可读 / USER 授权 / DEPT 授权（可含子部门）」四路取并集 |
+| 知识库授权接口 `/api/kb/{id}/authorize` | ❌ 下一步 |
+| 文档 / 问答接口（`/api/doc`、`/api/chat`） | ❌ 目前只有 `/api/health`、`/api/auth/**`、`/api/depts/**`、`/api/users/**`、`/api/kb/**` |
 | `kb-ai`（Python AI 服务） | ❌ 目录还没建 |
 
 未实现的 `/api/**` 路径会返回 **404 + `code=10004`**（不是 500）——
@@ -212,19 +214,25 @@ curl --noproxy '*' http://127.0.0.1/api/health
 
 ## 验证脚本
 
-自动化部分：`cd kb-java && mvn test`，52 条（含 actuator 暴露面、登录限流、客户端 IP 解析、
-改密流程、异常映射、分页、MyBatis-Plus 装配），全部走 H2 内存库，不依赖本机 MySQL。
+自动化部分：`cd kb-java && mvn test`，81 条（含 actuator 暴露面、登录限流、客户端 IP 解析、
+改密流程、知识库 CRUD 与权限边界、异常映射、分页、MyBatis-Plus 装配），
+全部走 H2 内存库，不依赖本机 MySQL。
 
-真机部分在 `tools/verify/` 下，五个零依赖脚本（HTTP 状态码矩阵、改密流程、CDP 浏览器验证、
-401 即时跳转、反向回退用的静态站+反代），用法见 `tools/verify/README.md`。
+真机部分在 `tools/verify/` 下，六个零依赖脚本（HTTP 状态码矩阵、改密流程、知识库 CRUD、
+CDP 浏览器验证、401 即时跳转、反向回退用的静态站+反代），用法见 `tools/verify/README.md`。
 
 ```bash
 python tools/verify/http_matrix.py       # 9 条契约 × 直连后端/经 nginx 两个入口
 python tools/verify/password_flow.py     # 改密 25 条，跑完自动把种子密码改回去
+python tools/verify/kb_crud.py           # 知识库 CRUD 34 条，会真的往 MySQL 插/删几行
 node   tools/verify/ui_check.cjs         # 浏览器里真登录、真点，断言落在具体元素上
 node   tools/verify/ui_401.cjs           # token 失效时是否当场跳登录页
 python tools/verify/static_proxy.py --root kb-web/dist   # 反向回退用的静态站
 ```
+
+> H2 测不出 MySQL 特有点（`utf8mb4_0900_ai_ci` 排序、JSON 列、全文索引，
+> 以及 `ON UPDATE CURRENT_TIMESTAMP` 的行为），所以业务接口改动**必须**用
+> `kb_crud.py` 在真库上再跑一遍 —— 它的第 4 节就专门断言"编辑后 `updated_at` 真的往前走了"。
 
 ## 已知环境注意事项
 
@@ -268,6 +276,25 @@ python tools/verify/static_proxy.py --root kb-web/dist   # 反向回退用的静
   mtime 是旧值，Maven 增量编译会据此认为 class 没过期，于是**继续跑带旧逻辑的 class**。
   症状是"改了代码但行为没变"，或反向回退时"还原了却还是红的"。
   验证某个改动是否真的生效，最省事的办法是 `mvn -o clean test` 或先 `touch`。
+- **`updated_at` 不会自己往前走，除非你主动放它走**（2026-10-12 真库实测）：
+  MySQL 的 `ON UPDATE CURRENT_TIMESTAMP` 只在**该列不出现在 UPDATE 的 SET 子句里**时才触发，
+  而 MyBatis-Plus 的 `updateById(entity)` 会把实体上每个非空字段都拼进 SET ——
+  于是"查出来 → 改一个字段 → 整个存回去"这个最常见写法，会把**查出来的那个陈旧的 `updatedAt`**
+  一起写回去，`ON UPDATE` 永不生效。
+  修法是在实体上标 `@TableField(updateStrategy = FieldStrategy.NEVER)`，
+  让 MP 不把这一列写进 SET（`modules/kb` 的 `KbInfo.updatedAt` 就是这么做的，
+  实测 `13:21:00.633 → 13:21:01.108`）。
+  **`sys_user.updatedAt` 至今仍有这个潜在缺陷**（实测改完昵称，`updated_at` 纹丝不动），
+  本轮有意没动它 —— 那是既有行为，不该混在知识库这个 feature 提交里悄悄改掉。
+- **nginx 在 Windows 是前台进程，而且会被沙箱在两次工具调用之间回收**：
+  从工具里直接跑 `nginx.exe` 会被 SIGTERM（"启动成功"只是假象），
+  用普通 `subprocess.run` 也一样。可行的做法是
+  `subprocess.Popen(..., creationflags=DETACHED_PROCESS|CREATE_NEW_PROCESS_GROUP, stdin=DEVNULL, close_fds=True)`，
+  **并且把"起 nginx"和"跑验证脚本"放进同一次工具调用** ——
+  分两次调用的话，第二次开始时 nginx 已经被回收了，
+  于是经反代那几条会全部失败（或者被脚本判成 SKIP），看起来像代码坏了，其实只是进程没了。
+  另外 Git Bash 会把 `taskkill /F /PID x` 里的 `/F` 改写成路径 `F:/`，
+  要用 Python 的 `subprocess.run(['taskkill','/F',...])` 绕开。
 - **本仓库的 `.cmd` 脚本一律纯 ASCII（英文提示），这没有偷懒，是必须的**：
   实测过一次「`chcp 65001` + 中文」的批处理，cmd.exe 读文件时丢了字节偏移，
   把注释的尾巴当命令执行，脚本自己根本没跑到（几百行 `is not recognized` +

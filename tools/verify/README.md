@@ -15,7 +15,7 @@
 - **断言落在具体元素/具体字段上**，不拿整页文本蒙。
 - 关键修复要能**反向回退**证明断言会变红（`static_proxy.py` 就是给这件事用的）。
 
-## 五个脚本 + 一个共用模块
+## 六个脚本 + 一个共用模块
 
 ### `http_matrix.py` —— HTTP 状态码 / 业务码矩阵
 
@@ -79,6 +79,33 @@ KB_SKIP_NGINX=1 python tools/verify/password_flow.py
 「非管理员调用的目标 ID 故意取成登录人自己」（这样 `@PreAuthorize` 若没在方法体
 之前执行，会先撞上"不能改自己"的 10001 而变红）。
 
+### `kb_crud.py` —— 知识库 CRUD 与权限边界（真库）
+
+34 条断言，覆盖 `POST/GET/PUT/DELETE /api/kb`：未登录与参数层、默认值与自动生成 `code`、
+重名 `20001`、四路可见性（INTERNAL / owner / USER 授权 / DEPT 授权含子部门）、
+`MANAGE` 边界、文档统计、`20002`、`force` 级联删除，直连 8081 与经 nginx :80 各跑一遍。
+
+```bash
+python tools/verify/kb_crud.py
+KB_SKIP_NGINX=1 python tools/verify/kb_crud.py
+```
+
+**它和 `password_flow.py` 一样是有状态的**，而且比它更脏一点：会真的往 MySQL 插/删行。
+所以它需要 mysql 客户端，拿不到就把第 4/5/6/8 节判成 `SKIP`（**不会伪装成 PASS**）。
+
+结尾分两步收尾，两步都要看：
+1. `force` 删除是**逻辑**删除，所以先断言四张表的 `deleted = 0` 计数全为 0（业务上不可见）；
+2. 再把本次造的行**物理**删掉，断言四张表回到 0 行（回到验证前的样子）。
+   只要看到结尾打出 `四张 kb 相关表回到 0 行`，就说明没给你的库留垃圾。
+
+几个刻意写死的点，改之前先看文件头：
+- **INTERNAL 库故意用 `lisi` 的 token 建**。用 admin 建就坏事了 —— admin 是 owner，
+  owner 天然有 MANAGE，"INTERNAL 只给 READ、不给 MANAGE"那条断言会永远绿（空转）。
+- 第 6 节的 DEPT 授权是**临时夹具，用完当场撤**，并顺带断言"撤掉后 admin 又读不到了"。
+  不撤的话第 7 节"经反代的越权详情"会因为 admin 已经合法可读而永远 200。
+- 第 4 节的 `编辑后 updated_at 变化` 是**这个脚本在 H2 之外唯一能提供的价值** ——
+  H2 没有 `ON UPDATE CURRENT_TIMESTAMP`，这条只有真库能验。
+
 ### `lib/cdp.js` —— 共用的 CDP 驱动
 
 用本机已装的 Chrome + Node ≥21 内置的 `WebSocket` 驱动 CDP，
@@ -121,10 +148,12 @@ git checkout HEAD -- kb-web/src/api/http.js kb-web/src/router/index.js
 
 | 变量 | 脚本 | 默认 | 说明 |
 |---|---|---|---|
-| `KB_BACKEND` | http_matrix, password_flow | `http://127.0.0.1:8081` | 后端地址 |
-| `KB_NGINX` | http_matrix, password_flow | `http://127.0.0.1` | nginx 地址 |
-| `KB_SKIP_NGINX` | http_matrix, password_flow | 空 | 置 `1` 只打后端 |
-| `KB_ADMIN_USER` / `KB_ADMIN_PASS` | http_matrix, ui_check, password_flow | `admin` / `admin123456` | 种子账号 |
+| `KB_BACKEND` | http_matrix, password_flow, kb_crud | `http://127.0.0.1:8081` | 后端地址 |
+| `KB_NGINX` | http_matrix, password_flow, kb_crud | `http://127.0.0.1` | nginx 地址 |
+| `KB_SKIP_NGINX` | http_matrix, password_flow, kb_crud | 空 | 置 `1` 只打后端 |
+| `KB_ADMIN_USER` / `KB_ADMIN_PASS` | http_matrix, ui_check, password_flow, kb_crud | `admin` / `admin123456` | 种子账号 |
+| `KB_MYSQL` | kb_crud | `D:/MySQL/Server/bin/mysql.exe` | mysql 客户端路径 |
+| `KB_DB` / `KB_DB_USER` / `KB_DB_PASS` | kb_crud | `kb_platform` / `root` / `1234` | 直连库用的凭据 |
 | `KB_USER2_USER` / `KB_USER2_PASS` | password_flow | `zhangsan` / `admin123456` | 被重置的目标账号 |
 | `KB_USER3_USER` / `KB_USER3_PASS` | password_flow | `lisi` / `admin123456` | 收尾自检用的第三个账号 |
 | `KB_APP` | ui_check, ui_401 | `http://localhost/login` | 应用入口 |
@@ -137,13 +166,17 @@ git checkout HEAD -- kb-web/src/api/http.js kb-web/src/router/index.js
 
 ## 维护提醒
 
-## 维护提醒
-
 脚本里的期望值**是跟着里程碑走的**，接口长起来之后必须同步改：
 
-- `http_matrix.py` 的 `CASES` 里有 3 条断言写的是「`/api/kb`、`/api/doc` 是未实现的接口 → 404/10004」。
-  `modules/kb`、`modules/doc` 一落地，这几条就会一直红 ——
-  **那时它红得对，是脚本该改，不是代码坏了**。（`modules/kb` 已在计划里，快了。）
+- `http_matrix.py` 的 `CASES` 里还有 1 条断言写的是「`/api/doc` 是未实现的接口 → 404/10004」。
+  `modules/doc` 一落地它就会一直红 —— **那时它红得对，是脚本该改，不是代码坏了**。
+  （2026-10-12：`/api/kb` 已经被 `modules/kb` 实现，原来那条 404 断言已换成正面断言 200/0。）
+- `kb_crud.py` 依赖四件事，任一条变了它就会在**第 0 步基线**就红：
+  ①V3 种子里的 `admin` / `zhangsan` / `lisi` 还在且密码是 `admin123456`；
+  ②`/api/kb` 的五个路径与 `ResultCode` 映射没改；
+  ③`kb_info` / `kb_grant` / `kb_doc` / `kb_doc_segment` 四张表**开着头是 0 行**
+  （不是 0 行说明上次没清干净，或有人在用这个库）；
+  ④本机能起 nginx。第 ⑦⑧ 节会自动判 `SKIP` 而不是 FAIL。
 - `password_flow.py` 依赖三件事，任一条变了它就会在**第 0 步基线**就红：
   ①V3 种子里的 `admin` / `zhangsan` / `lisi` 还在且能登录；②他们的密码仍是 `admin123456`；
   ③`PUT /api/auth/password` 与 `PUT /api/users/{id}/password` 的路径没改。
