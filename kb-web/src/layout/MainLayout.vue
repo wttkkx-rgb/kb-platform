@@ -1,8 +1,9 @@
 <script setup>
-import { computed } from 'vue'
+import { computed, ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { useUserStore } from '@/stores/user'
+import ChangePasswordDialog from '@/components/ChangePasswordDialog.vue'
 
 const route = useRoute()
 const router = useRouter()
@@ -15,8 +16,21 @@ const requireAuth = import.meta.env.VITE_REQUIRE_AUTH !== 'false'
 // el-menu 的 index 就是路由 path，:default-active 会跟着路由变
 const activeMenu = computed(() => route.path)
 
+// 「用户管理」是管理员专属菜单项（后端 /api/users/** 整块要 KB_ADMIN）。
+// 这里只负责"藏起来"；真拦截在后端。直达 URL 时由页面自己给说明，
+// 不做静默重定向 —— 见 router/index.js 里 users 路由上的注释。
+const isAdmin = computed(() => user.isAdmin)
+
+// 自助改密对话框（PUT /api/auth/password）
+const pwdVisible = ref(false)
+
 async function onCommand(command) {
+  if (command === 'password') {
+    pwdVisible.value = true
+    return
+  }
   if (command !== 'logout') return
+
   try {
     await ElMessageBox.confirm('确认退出登录？', '提示', { type: 'warning' })
   } catch {
@@ -43,14 +57,17 @@ async function onCommand(command) {
         未开启登录校验
       </el-tag>
 
+      <el-tag v-if="isAdmin" size="small" type="warning" effect="plain">KB_ADMIN</el-tag>
+
       <el-dropdown @command="onCommand">
-        <span class="user">
+        <span class="user" data-test="user-menu">
           {{ user.displayName }}
           <el-icon><ArrowDown /></el-icon>
         </span>
         <template #dropdown>
           <el-dropdown-menu>
-            <el-dropdown-item command="logout">退出登录</el-dropdown-item>
+            <el-dropdown-item command="password">修改密码</el-dropdown-item>
+            <el-dropdown-item command="logout" divided>退出登录</el-dropdown-item>
           </el-dropdown-menu>
         </template>
       </el-dropdown>
@@ -59,17 +76,25 @@ async function onCommand(command) {
     <el-container>
       <el-aside width="200px" class="layout-aside">
         <el-menu :default-active="activeMenu" router>
-          <el-menu-item index="/">
+          <el-menu-item index="/" class="menu-home">
             <el-icon><HomeFilled /></el-icon>
             <span>概览</span>
           </el-menu-item>
-          <el-menu-item index="/kb">
+          <el-menu-item index="/kb" class="menu-kb">
             <el-icon><Collection /></el-icon>
             <span>知识库</span>
           </el-menu-item>
-          <el-menu-item index="/chat">
+          <el-menu-item index="/chat" class="menu-chat">
             <el-icon><ChatDotRound /></el-icon>
             <span>智能问答</span>
+          </el-menu-item>
+          <el-menu-item index="/depts" class="menu-depts">
+            <el-icon><OfficeBuilding /></el-icon>
+            <span>部门管理</span>
+          </el-menu-item>
+          <el-menu-item v-if="isAdmin" index="/users" class="menu-users">
+            <el-icon><User /></el-icon>
+            <span>用户管理</span>
           </el-menu-item>
         </el-menu>
       </el-aside>
@@ -78,6 +103,8 @@ async function onCommand(command) {
         <router-view />
       </el-main>
     </el-container>
+
+    <ChangePasswordDialog v-model="pwdVisible" />
   </el-container>
 </template>
 

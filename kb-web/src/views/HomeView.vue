@@ -87,9 +87,10 @@ const capabilityRows = computed(() => [
   { item: 'MyBatis-Plus 分页拦截器', state: '已实现', detail: 'MybatisPlusConfig，上限 500 条且超限静默截断' },
   { item: '全局异常处理 + 统一返回体', state: '已实现', detail: 'Result / GlobalExceptionHandler' },
   { item: '业务表与数据库迁移', state: '已实现', detail: 'Flyway，9 张业务表 + 部门/用户种子数据' },
-  { item: '鉴权（JWT / Spring Security）', state: '已实现', detail: 'security/ 包，登录/退出/当前用户；退出与改角色会作废旧 token' },
-  { item: '用户与部门管理', state: '已实现', detail: 'modules/user，写接口需 KB_ADMIN' },
-  { item: '业务接口（知识库 / 文档 / 问答）', state: '未实现', detail: 'modules/kb、modules/doc、modules/chat 都还没建' },
+  { item: '鉴权（JWT / Spring Security）', state: '已实现', detail: 'security/ 包，登录/退出/当前用户/自助改密；退出、改角色、改部门、禁用都会作废旧 token' },
+  { item: '用户与部门管理', state: '已实现', detail: 'modules/user，写接口需 KB_ADMIN；前端有管理页（用户列表 / 新建 / 编辑 / 禁用 / 重置密码 + 部门树）' },
+  { item: '知识库与授权', state: '已实现', detail: 'modules/kb：列表/详情/新建/编辑/移动/删除 + 批量授权/名单/取消（前端页面还没做）' },
+  { item: '文档 / 问答 / AI 接口', state: '未实现', detail: 'modules/doc、modules/chat、modules/ai 都还没建，调它们会拿到 404 + code=10004' },
   { item: 'kb-ai（Python AI 服务）', state: '未实现', detail: '目录都还没建，SSE 问答暂时调不通' },
 ])
 </script>

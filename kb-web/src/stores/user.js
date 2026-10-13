@@ -28,6 +28,14 @@ export const useUserStore = defineStore('user', {
     isLoggedIn: (state) => Boolean(state.token),
     displayName: (state) => state.profile?.nickname || state.profile?.username || '未登录',
     roles: (state) => state.profile?.roles || [],
+    /**
+     * 是否为知识库管理员（角色码 `KB_ADMIN`）。
+     *
+     * <p>⚠️ **只用来决定"显不显示入口"**，不是权限本身。真正的拦截在后端
+     * `@PreAuthorize("hasRole('KB_ADMIN')")` 与安全过滤器上。前端把这个当权限用，
+     * 等于把"藏起按钮"当成"禁止操作" —— 手改一下 URL 或伪造请求就绕过去了。
+     */
+    isAdmin: (state) => (state.profile?.roles || []).includes('KB_ADMIN'),
     /** 当前用户可访问的知识库 ID 集合 —— 前端据此控制菜单与空态，但**不能当权限用** */
     accessibleKbIds: (state) => state.profile?.accessibleKbIds || [],
   },

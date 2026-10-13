@@ -3,13 +3,14 @@ import http from './http'
 /**
  * 接口清单，方法与路径**严格对齐** `docs/项目二_Java后端接口与工程结构规划.md` 第 2.1 节。
  *
- * ⚠️ 后端**已实现**的只有下面这三块（截至 2026-10-11，提交 33e82b8）：
+ * 后端**已实现**的（截至 2026-10-13，提交 431712f）：
  *   - `/api/health`（自检，免鉴权）
- *   - `/api/auth/**`（登录 / 退出 / 当前用户）
- *   - `/api/depts/**`、`/api/users/**`（写接口需 KB_ADMIN 角色）
- * 其余（`/api/kb`、`/api/doc`、`/api/chat`、`/api/ai`）**一个都还没写**，
- * 调它们会拿到 HTTP 404 + `code=10004`。页面里对此要有明确提示，
- * 别把"后端没实现"显示成"系统错误"，否则排查方向会跑偏。
+ *   - `/api/auth/**`（登录 / 退出 / 当前用户 / 自助改密）
+ *   - `/api/depts/**`（树读接口登录即可；新建需 KB_ADMIN）
+ *   - `/api/users/**`（**整块**都要 KB_ADMIN，见 UserController 的类级 @PreAuthorize）
+ *   - `/api/kb/**`（列表/详情/新建/编辑/移动/删除 + 授权三件套）
+ * 还没写的是 `/api/doc`、`/api/chat`、`/api/ai` —— 调它们会拿到 HTTP 404 + `code=10004`。
+ * 页面里对这种要有明确提示，别把"后端没实现"显示成"系统错误"，否则排查方向会跑偏。
  *
  * 另外注意：**404 只在"已登录"时才看得到**。未登录访问这些路径会先被安全链
  * 拦成 HTTP 401 + `code=10002`（安全层在 Spring MVC 之前），
@@ -24,21 +25,44 @@ export const authApi = {
   logout: () => http.post('/api/auth/logout'),
   /** GET /api/auth/me -> { id, username, nickname, deptId, deptName, roles[], accessibleKbIds[] } */
   me: () => http.get('/api/auth/me'),
+
+  /**
+   * PUT /api/auth/password  body: { oldPassword, newPassword }  —— 自助改密（要原密码）
+   *
+   * ⚠️ 200 返回之后**本次请求用的这个 token 也已经作废了**（后端会拉黑该用户的全部 token）。
+   * 调用方必须清掉本地 token 并跳登录页，否则用户接着点任何一个按钮都会拿到 401，
+   * 看起来像"系统莫名其妙把我踢了"。
+   */
+  changePassword: (data) => http.put('/api/auth/password', data),
 }
 
 /* ---------- 部门 / 用户 /api/depts /api/users（文档 3.2） ---------- */
 export const deptApi = {
-  /** GET /api/depts/tree —— 授权页面的选择器数据源 */
+  /** GET /api/depts/tree —— 授权页与用户表单的选择器数据源。**登录即可读**，全量不分页 */
   tree: () => http.get('/api/depts/tree'),
+  /** POST /api/depts  body: { name, parentId, sort }；根部门 parentId 传字符串 "0" */
   create: (data) => http.post('/api/depts', data),
 }
 
 export const userApi = {
+  /** GET /api/users  params: { keyword, deptId, status, pageNum, pageSize }；deptId 含子部门 */
   page: (params) => http.get('/api/users', { params }),
+  /** POST /api/users  body: { username, nickname, password, deptId, roles[] } */
   create: (data) => http.post('/api/users', data),
+  /** PUT /api/users/{id}  body: { nickname?, deptId?, roles?, status? } —— 只更新传了的字段 */
   update: (id, data) => http.put(`/api/users/${id}`, data),
-  /** 禁用（软删） */
+  /** DELETE /api/users/{id} —— 禁用（停用，不物理删）。改自己会被后端拒绝 */
   remove: (id) => http.delete(`/api/users/${id}`),
+
+  /**
+   * PUT /api/users/{id}/password  body: { newPassword } —— 管理员重置**他人**密码。
+   * 不需要原密码，所以后端**直接拒绝用来改自己**（防"偷到管理员 token 就改掉管理员密码"）；
+   * 改自己必须走 authApi.changePassword 并出示原密码。
+   */
+  resetPassword: (id, data) => http.put(`/api/users/${id}/password`, data),
+
+  // 注意：后端**没有** GET /api/users/{id}。编辑弹窗直接用列表行里的数据，
+  // 不要写一个调不通的 detail 方法出来。
 }
 
 /* ---------- 知识库 /api/kb（文档 3.3） ---------- */

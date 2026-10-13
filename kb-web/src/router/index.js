@@ -46,6 +46,26 @@ const routes = [
         component: () => import('@/views/ChatView.vue'),
         meta: { title: '智能问答' },
       },
+      {
+        // 部门树是公共数据（授权选择器、用户表单都要用），登录即可看，
+        // 所以这个路由不加角色限制，由页面自己决定显不显示"新建部门"。
+        path: 'depts',
+        name: 'depts',
+        component: () => import('@/views/DeptManageView.vue'),
+        meta: { title: '部门管理' },
+      },
+      {
+        // 反过来，/api/users/** 整块都要 KB_ADMIN，**连列表都读不到**，
+        // 所以非管理员进来这一页是"什么都做不了"。
+        //
+        // 这里**故意不做守卫重定向**：直接跳走的话，用户只看到自己"被弹回首页"，
+        // 不知道为什么。让页面自己渲染一段说明（当前角色是什么、为什么看不了、
+        // 该找谁），比一个静默重定向有用得多。菜单项也已经按角色隐藏了。
+        path: 'users',
+        name: 'users',
+        component: () => import('@/views/UserListView.vue'),
+        meta: { title: '用户管理' },
+      },
     ],
   },
   {
