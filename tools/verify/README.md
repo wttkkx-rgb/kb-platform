@@ -15,7 +15,7 @@
 - **断言落在具体元素/具体字段上**，不拿整页文本蒙。
 - 关键修复要能**反向回退**证明断言会变红（`static_proxy.py` 就是给这件事用的）。
 
-## 六个脚本 + 一个共用模块
+## 七个脚本 + 一个共用模块
 
 ### `http_matrix.py` —— HTTP 状态码 / 业务码矩阵
 
@@ -106,6 +106,28 @@ KB_SKIP_NGINX=1 python tools/verify/kb_crud.py
 - 第 4 节的 `编辑后 updated_at 变化` 是**这个脚本在 H2 之外唯一能提供的价值** ——
   H2 没有 `ON UPDATE CURRENT_TIMESTAMP`，这条只有真库能验。
 
+### `kb_authorize.py` —— 知识库授权（真库）
+
+50 条断言，覆盖 `POST/GET /api/kb/{id}/authorize` 与
+`DELETE /api/kb/{id}/authorize/{grantId}`：认证与库不存在、MANAGE/READ 边界、
+批量授权、`includeSubDept` 真假、重复 `20003`、部分成功、主体不存在 `20004`、
+逐条参数错 `10001`（HTTP 200）与整批参数错 `10001`（HTTP 400）的区别、
+`replace` 全量覆盖、名单字段回填与分页、取消授权立即失效、跨库删授权被拒。
+
+```bash
+python tools/verify/kb_authorize.py
+KB_SKIP_NGINX=1 python tools/verify/kb_authorize.py
+```
+
+**真库的种子与 H2 测试库不一样，别照搬**：真库只有部门 `1000` 总公司 /
+`1001` 技术部 / `1002` 人力资源部，用户只有 `admin(1000)` / `zhangsan(1001)` /
+`lisi(1002)` —— **没有 `wangwu`、也没有 `1003`**（那是 H2 那边为了验"严格祖先"
+额外造的）。所以这里所有"非 owner 验证"都靠 admin 与 zhangsan 两个人。
+
+和 `kb_crud.py` 一样会动真库（自己建库、加授权），结尾用
+`DELETE ...?force=true` 删掉自己建的库再物理清掉测试行，并核对四张表回到 0 行。
+没装 mysql 客户端时依赖 SQL 的那几条会 `SKIP`，不会伪装成 PASS。
+
 ### `lib/cdp.js` —— 共用的 CDP 驱动
 
 用本机已装的 Chrome + Node ≥21 内置的 `WebSocket` 驱动 CDP，
@@ -148,12 +170,12 @@ git checkout HEAD -- kb-web/src/api/http.js kb-web/src/router/index.js
 
 | 变量 | 脚本 | 默认 | 说明 |
 |---|---|---|---|
-| `KB_BACKEND` | http_matrix, password_flow, kb_crud | `http://127.0.0.1:8081` | 后端地址 |
-| `KB_NGINX` | http_matrix, password_flow, kb_crud | `http://127.0.0.1` | nginx 地址 |
-| `KB_SKIP_NGINX` | http_matrix, password_flow, kb_crud | 空 | 置 `1` 只打后端 |
-| `KB_ADMIN_USER` / `KB_ADMIN_PASS` | http_matrix, ui_check, password_flow, kb_crud | `admin` / `admin123456` | 种子账号 |
-| `KB_MYSQL` | kb_crud | `D:/MySQL/Server/bin/mysql.exe` | mysql 客户端路径 |
-| `KB_DB` / `KB_DB_USER` / `KB_DB_PASS` | kb_crud | `kb_platform` / `root` / `1234` | 直连库用的凭据 |
+| `KB_BACKEND` | http_matrix, password_flow, kb_crud, kb_authorize | `http://127.0.0.1:8081` | 后端地址 |
+| `KB_NGINX` | http_matrix, password_flow, kb_crud, kb_authorize | `http://127.0.0.1` | nginx 地址 |
+| `KB_SKIP_NGINX` | http_matrix, password_flow, kb_crud, kb_authorize | 空 | 置 `1` 只打后端 |
+| `KB_ADMIN_USER` / `KB_ADMIN_PASS` | http_matrix, ui_check, password_flow, kb_crud, kb_authorize | `admin` / `admin123456` | 种子账号 |
+| `KB_MYSQL` | kb_crud, kb_authorize | `D:/MySQL/Server/bin/mysql.exe` | mysql 客户端路径 |
+| `KB_DB` / `KB_DB_USER` / `KB_DB_PASS` | kb_crud, kb_authorize | `kb_platform` / `root` / `1234` | 直连库用的凭据 |
 | `KB_USER2_USER` / `KB_USER2_PASS` | password_flow | `zhangsan` / `admin123456` | 被重置的目标账号 |
 | `KB_USER3_USER` / `KB_USER3_PASS` | password_flow | `lisi` / `admin123456` | 收尾自检用的第三个账号 |
 | `KB_APP` | ui_check, ui_401 | `http://localhost/login` | 应用入口 |
@@ -177,6 +199,12 @@ git checkout HEAD -- kb-web/src/api/http.js kb-web/src/router/index.js
   ③`kb_info` / `kb_grant` / `kb_doc` / `kb_doc_segment` 四张表**开着头是 0 行**
   （不是 0 行说明上次没清干净，或有人在用这个库）；
   ④本机能起 nginx。第 ⑦⑧ 节会自动判 `SKIP` 而不是 FAIL。
+- `kb_authorize.py` 依赖三件事，任一条变了它就会在**第 0 步基线**或**第 1 步建库**就红：
+  ①V3 种子里的 `admin` / `zhangsan` / `lisi` 还在且密码是 `admin123456`；
+  ②V2 种子的部门还是 `1000 / 1001 / 1002`，且三人的 `dept_id` 分别是 `1000 / 1001 / 1002`
+  （脚本里那几个 `DEPT_*` 常量是写死的）；
+  ③`/api/kb/{id}/authorize` 的三个路径没改。
+  第 ⑨ 节会自动判 `SKIP` 而不是 FAIL。
 - `password_flow.py` 依赖三件事，任一条变了它就会在**第 0 步基线**就红：
   ①V3 种子里的 `admin` / `zhangsan` / `lisi` 还在且能登录；②他们的密码仍是 `admin123456`；
   ③`PUT /api/auth/password` 与 `PUT /api/users/{id}/password` 的路径没改。

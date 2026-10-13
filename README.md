@@ -205,7 +205,7 @@ curl --noproxy '*' http://127.0.0.1/api/health
 | 登录限流（`10005`，账号 + IP 双维度滑动窗口） | ✅ 但只在**单实例**下成立，见「已知环境注意事项」 |
 | 用户与部门管理接口（写操作需 `KB_ADMIN`） | ✅ |
 | 知识库接口 `/api/kb`（列表 / 详情 / 新建 / 编辑 / 删除，含可见性与 `MANAGE` 判定） | ✅ 未授权时按「owner / INTERNAL 可读 / USER 授权 / DEPT 授权（可含子部门）」四路取并集 |
-| 知识库授权接口 `/api/kb/{id}/authorize` | ❌ 下一步 |
+| 知识库授权接口 `/api/kb/{id}/authorize`（批量授权 / 名单 / 取消） | ✅ 部分成功走 `failedItems`；`Idempotency-Key` **只收不生效**，见「已知环境注意事项」 |
 | 文档 / 问答接口（`/api/doc`、`/api/chat`） | ❌ 目前只有 `/api/health`、`/api/auth/**`、`/api/depts/**`、`/api/users/**`、`/api/kb/**` |
 | `kb-ai`（Python AI 服务） | ❌ 目录还没建 |
 
@@ -214,17 +214,19 @@ curl --noproxy '*' http://127.0.0.1/api/health
 
 ## 验证脚本
 
-自动化部分：`cd kb-java && mvn test`，81 条（含 actuator 暴露面、登录限流、客户端 IP 解析、
-改密流程、知识库 CRUD 与权限边界、异常映射、分页、MyBatis-Plus 装配），
+自动化部分：`cd kb-java && mvn test`，125 条（含 actuator 暴露面、登录限流、客户端 IP 解析、
+改密流程、知识库 CRUD、知识库授权、异常映射、分页、MyBatis-Plus 装配），
 全部走 H2 内存库，不依赖本机 MySQL。
 
-真机部分在 `tools/verify/` 下，六个零依赖脚本（HTTP 状态码矩阵、改密流程、知识库 CRUD、
-CDP 浏览器验证、401 即时跳转、反向回退用的静态站+反代），用法见 `tools/verify/README.md`。
+真机部分在 `tools/verify/` 下，七个零依赖脚本（HTTP 状态码矩阵、改密流程、知识库 CRUD、
+知识库授权、CDP 浏览器验证、401 即时跳转、反向回退用的静态站+反代），
+用法见 `tools/verify/README.md`。
 
 ```bash
 python tools/verify/http_matrix.py       # 9 条契约 × 直连后端/经 nginx 两个入口
 python tools/verify/password_flow.py     # 改密 25 条，跑完自动把种子密码改回去
 python tools/verify/kb_crud.py           # 知识库 CRUD 34 条，会真的往 MySQL 插/删几行
+python tools/verify/kb_authorize.py      # 授权 50 条，同样会动真库、跑完清干净
 node   tools/verify/ui_check.cjs         # 浏览器里真登录、真点，断言落在具体元素上
 node   tools/verify/ui_401.cjs           # token 失效时是否当场跳登录页
 python tools/verify/static_proxy.py --root kb-web/dist   # 反向回退用的静态站
@@ -232,7 +234,8 @@ python tools/verify/static_proxy.py --root kb-web/dist   # 反向回退用的静
 
 > H2 测不出 MySQL 特有点（`utf8mb4_0900_ai_ci` 排序、JSON 列、全文索引，
 > 以及 `ON UPDATE CURRENT_TIMESTAMP` 的行为），所以业务接口改动**必须**用
-> `kb_crud.py` 在真库上再跑一遍 —— 它的第 4 节就专门断言"编辑后 `updated_at` 真的往前走了"。
+> `kb_crud.py` / `kb_authorize.py` 在真库上再跑一遍 —— 前者的第 4 节就专门断言
+> "编辑后 `updated_at` 真的往前走了"，后者专门验手写 SQL 里的 `deleted = 0` 有没有漏。
 
 ## 已知环境注意事项
 
@@ -272,6 +275,25 @@ python tools/verify/static_proxy.py --root kb-web/dist   # 反向回退用的静
   401 会被前端当成登录态失效而清 token + 跳登录页 —— 用户只是敲错一个字就被踢出去、
   还不知道为什么。改密码成功则相反：`200` 但**当前这个 token 也立即作废**，
   前端拿到 200 之后必须提示"请重新登录"（**页面还没接这个接口**，见「当前实现进度」）。
+- **授权接口的三条既定语义，改之前先看这里**（文档 §3.4）：
+  ①**重复授权一律 `20003`，不做 upsert** —— 判定口径是"同一主体"
+  （`kbId + subjectType + subjectId` 相同），**不看 `permLevel`**。
+  也就是说把某个部门从 READ 提到 WRITE **不能靠"再授一次"完成**，
+  必须先 `DELETE` 掉那条再授，或者用 `replace=true` 整批覆盖。
+  ②**`Idempotency-Key` 只收下并记日志，不产生任何效果**（要真做需要幂等表或 Redis，
+  本机没有 Redis）。同一批重复提交，第一次全成功、第二次全是 `20003` ——
+  **不要以为带上它就安全了**。③**授权名单只要该库 READ 权限就能看**，
+  而 INTERNAL 库的 READ 是全公司都有，所以 INTERNAL 库的授权名单对全体登录用户可见。
+  这是文档 §3.4.2 的规定，属已知的信息暴露面，不是 bug。
+- **`@Valid` 不会自动级联到集合元素**：`AuthorizeReq.grants` 是 `List<GrantItemReq>`，
+  字段上不加 `@Valid` 的话，`GrantItemReq` 里那些 `@NotBlank` / `@Pattern`
+  **一条都不会执行** —— 请求照样 200，非法值一路进到 Service。这类静默失效很难在
+  接口层面发现（只有落库数据看着不对），所以写嵌套校验时务必回头确认。
+- **`20003` / `20004` 是 HTTP 200 + 业务码，不是 4xx**：它们表示"这一条不行"，
+  整批整体仍是 200，具体哪条失败看 `data.failedItems`。
+  同样是 `10001`，出现在 `failedItems` 里（逐条参数错，如 `subjectId` 不是数字）
+  时 HTTP 是 **200**；作为整个请求被拒（如 `permLevel` 非法、`grants` 为空）
+  时 HTTP 才是 **400**。这两处别混。
 - **还原源码后要 `touch` 一下再编译**：用 `shutil.copy2` / 从压缩包解出来还原文件时
   mtime 是旧值，Maven 增量编译会据此认为 class 没过期，于是**继续跑带旧逻辑的 class**。
   症状是"改了代码但行为没变"，或反向回退时"还原了却还是红的"。
