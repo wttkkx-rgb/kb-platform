@@ -15,7 +15,7 @@
 - **断言落在具体元素/具体字段上**，不拿整页文本蒙。
 - 关键修复要能**反向回退**证明断言会变红（`static_proxy.py` 就是给这件事用的）。
 
-## 七个脚本 + 一个共用模块
+## 八个脚本 + 一个共用模块
 
 ### `http_matrix.py` —— HTTP 状态码 / 业务码矩阵
 
@@ -31,13 +31,20 @@ KB_BACKEND=http://127.0.0.1:9000 python tools/verify/http_matrix.py
 
 ### `ui_check.cjs` —— 未实现接口的页面提示
 
-登录 → 打开「知识库」页 → 断言未实现接口被显示成「尚未实现」，
+登录 → 打开一个**依赖未实现接口**的页面 → 断言它被显示成「尚未实现」，
 而不是 axios 的英文原话（`Request failed with status code 500`）或「系统繁忙」。
-这个场景来自一个真实 bug（2026-10-11）。
+这个场景来自一个真实 bug（2026-10-11）。除了页面文案，它还**拿页面自己那条路径打一发**
+（`POST /api/ai/chat`）取网络层证据：HTTP 404 + `code=10004`。
+
+★ 观察对象换过一次：原先是「知识库」页 + `GET /api/kb`，等 #23 把 `/api/kb` 实现掉之后，
+那三条断言就"如期"变红了。**红得对 —— 是里程碑推进了，脚本该跟着换，不是删掉它。**
+现在盯的是 `/chat` + `POST /api/ai/chat`（`modules/chat` 与 `kb-ai` 都还没建）。
+哪天 AI 问答也上线，这个脚本还会再红一次，继续换观察对象。
 
 ```bash
 node tools/verify/ui_check.cjs
 KB_APP=http://localhost:5173 node tools/verify/ui_check.cjs      # 打 Vite 开发服务器
+KB_ROUTE=/chat KB_ENDPOINT=/api/ai/chat node tools/verify/ui_check.cjs   # 换观察对象（两个要一起换）
 ```
 
 ### `ui_401.cjs` —— 登录态失效当场跳登录页
@@ -52,6 +59,37 @@ node tools/verify/ui_401.cjs
 
 > 第 4 条是它存在的理由：它是唯一能抓住「用户停在页面上不动、期间 token 过期」
 > 这个场景的用例。这个场景以前要等到下一次点菜单才被发现。
+
+### `ui_users.cjs` —— 用户管理页 + 部门管理页（37 条）
+
+这一轮改动的重点不是"接口通不通"，而是三件**只有真浏览器才验得了**的事，
+所以断言全落在 DOM 和网络事件上：
+
+1. **写入口按角色出现/消失** —— 后端把 `@PreAuthorize` 打在 `UserController` 的**类**上，
+   非管理员连用户列表都读不到。`zhangsan` 必须看不到「用户管理」菜单、
+   直达 `/users` 只看到说明面板、`/depts` 能看树但**没有任何写按钮**。
+2. **非管理员进 `/users` 时一个请求都不许发** —— 漏了 `if (!isAdmin) return` 的话，
+   页面照样渲染"无权限"说明（DOM 断言还是绿的），但背后会打一条 403，
+   用户先看到红色报错 toast。所以必须同时卡**网络层**：零 `/api/users` 请求、零 403。
+3. **新建用户的部门选择器真能选中** —— `el-tree-select` 的弹层 teleport 到 body，
+   必须真鼠标事件，而且有个动画时序坑（见下面「维护提醒」）。
+
+admin 那一半走完整流程：读列表 → 新建（含选部门）→ 改昵称 → 禁用 → 重置密码，
+外加"自己那一行的禁用按钮必须是灰的"（后端 `guardNotSelf` 的界面表现）。
+自助改密只验**能打开**、不提交 —— 提交会把 `admin` 的密码改掉，后面所有脚本都连不上。
+
+```bash
+node tools/verify/ui_users.cjs
+KB_APP=http://localhost:5173/login node tools/verify/ui_users.cjs   # 打 Vite（默认就是这个）
+```
+
+> ★ 它会**真的建一个用户并改他**。后端没有删除用户的接口（只有禁用），
+> 所以跑完要按脚本头部那行 SQL 物理删掉。它自带两层保护：
+> ①测试账号已存在就立刻退出、什么都不写；②创建那一步没确认成功，
+> **后面所有"点表格行按钮"的动作全部跳过**。
+> 第 ② 条是被真实事故逼出来的：第一版脚本在部门没选中、创建失败之后，
+> 继续点了 `.btn-row-edit` / `.btn-row-disable` —— 点空落到表格第一行，
+> 把真实用户 `lisi` 的昵称改掉、状态也禁掉了。
 
 ### `password_flow.py` —— 改密流程（自助 + 管理员重置）
 
@@ -173,18 +211,21 @@ git checkout HEAD -- kb-web/src/api/http.js kb-web/src/router/index.js
 | `KB_BACKEND` | http_matrix, password_flow, kb_crud, kb_authorize | `http://127.0.0.1:8081` | 后端地址 |
 | `KB_NGINX` | http_matrix, password_flow, kb_crud, kb_authorize | `http://127.0.0.1` | nginx 地址 |
 | `KB_SKIP_NGINX` | http_matrix, password_flow, kb_crud, kb_authorize | 空 | 置 `1` 只打后端 |
-| `KB_ADMIN_USER` / `KB_ADMIN_PASS` | http_matrix, ui_check, password_flow, kb_crud, kb_authorize | `admin` / `admin123456` | 种子账号 |
+| `KB_ADMIN_USER` / `KB_ADMIN_PASS` | http_matrix, ui_check, ui_users, password_flow, kb_crud, kb_authorize | `admin` / `admin123456` | 种子账号 |
 | `KB_MYSQL` | kb_crud, kb_authorize | `D:/MySQL/Server/bin/mysql.exe` | mysql 客户端路径 |
 | `KB_DB` / `KB_DB_USER` / `KB_DB_PASS` | kb_crud, kb_authorize | `kb_platform` / `root` / `1234` | 直连库用的凭据 |
 | `KB_USER2_USER` / `KB_USER2_PASS` | password_flow | `zhangsan` / `admin123456` | 被重置的目标账号 |
 | `KB_USER3_USER` / `KB_USER3_PASS` | password_flow | `lisi` / `admin123456` | 收尾自检用的第三个账号 |
-| `KB_APP` | ui_check, ui_401 | `http://localhost/login` | 应用入口 |
+| `KB_APP` | ui_check, ui_401, ui_users | ui_check/ui_401: `http://localhost/login`；ui_users: `http://127.0.0.1:5173/login` | 应用入口 |
 | `KB_CHROME` | lib/cdp | 自动搜索 | Chrome/Edge 可执行文件 |
 | `KB_CDP_PORT` | lib/cdp | `9333` | CDP 调试端口（两个脚本同时跑要错开） |
-| `KB_SHOT_DIR` | ui_check, ui_401 | `tools/verify/.out` | 截图输出目录 |
+| `KB_SHOT_DIR` | ui_check, ui_401, ui_users | `tools/verify/.out` | 截图输出目录 |
 | `KB_TAG` | ui_check, ui_401 | `check` / `401` | 截图文件名标签 |
-| `KB_ROUTE` | ui_check | `/kb` | 打开哪个路由 |
+| `KB_ROUTE` | ui_check | `/chat` | 打开哪个路由（换观察对象时和 `KB_ENDPOINT` 一起换） |
+| `KB_ENDPOINT` | ui_check | `/api/ai/chat` | 该页依赖的、当前仍未实现的接口（用来取 404/10004 证据） |
 | `KB_USER` / `KB_PASS` | ui_check, ui_401 | `admin` / `admin123456` | 登录用账号 |
+| `KB_USER` / `KB_PASS` | ui_users | `zhangsan` / `admin123456` | **非管理员**账号（验"看不到写入口"那一半） |
+| `KB_NEW_USER` | ui_users | `kbui_testa` | 脚本要新建的测试账号；**跑完必须手工删掉**，见「收尾清单」 |
 
 ## 维护提醒
 
@@ -209,7 +250,23 @@ git checkout HEAD -- kb-web/src/api/http.js kb-web/src/router/index.js
   ①V3 种子里的 `admin` / `zhangsan` / `lisi` 还在且能登录；②他们的密码仍是 `admin123456`；
   ③`PUT /api/auth/password` 与 `PUT /api/users/{id}/password` 的路径没改。
   它红在第 0 步时，先怀疑这三个前提，别急着怀疑改密逻辑 —— 逻辑的断言都在第 1、2 步。
-- `ui_check.cjs` 的断言在 `★ 断言集中在下面这一块` 那一段，同样要跟着改。
+- `ui_check.cjs` 的断言在 `★ 断言集中在下面这一块` 那一段，要跟着里程碑改。
+  **注意 `KB_ROUTE` 和 `KB_ENDPOINT` 必须一起换**：前者是"打开哪一页"，
+  后者是"这一页依赖的、目前还没实现的接口"。只换一个会出现"页面里根本没有这个接口
+  的提示、但脚本还在拿它当证据"的四不像。
+  2026-10-13 就是这一次：`/kb` + `GET /api/kb` → `/chat` + `POST /api/ai/chat`。
+- `ui_users.cjs` 依赖四件事：
+  ①V3 种子里的 `admin`（`KB_ADMIN`）、`zhangsan` 还在且密码是 `admin123456`；
+  ②V2 种子的部门树里有 `1001 技术部`（脚本内写死了要点这个节点）；
+  ③`KB_NEW_USER` 账号**不在库里**（在就会直接退出，不写任何数据）；
+  ④路由与菜单类是 `.menu-users` / `.menu-depts`，页面钩子是 `.no-perm` /
+  `.btn-create-user` / `.btn-row-edit` / `.btn-row-disable` / `.btn-row-pwd` /
+  `.btn-create-dept` / `.dept-add-child` —— 改名了记得同步。
+- **`el-tree-select` 的弹层要"等动画结束再量坐标"**（`ui_users.cjs` 踩过）：
+  节点在 zoom 动画还没结束时就 `offsetParent !== null` 了，此时
+  `getBoundingClientRect()` 是错位的，按它点会落在弹层外面、什么都没选中。
+  正确顺序：等节点出现 → `sleep(700)` → **重新量一次**坐标 → 先 `mouseMoved` 再点。
+  验证有没有点空用 `document.elementFromPoint(x, y)`。
 - `ui_401.cjs` 依赖「知识库」页上有一个写着「查询」的按钮来现场触发一次请求。
   那一页的工具栏改了，记得回来改 `CLICK_SEARCH`。
 
@@ -225,3 +282,15 @@ git checkout HEAD -- kb-web/src/api/http.js kb-web/src/router/index.js
 rm -rf kb-web/dist-old tools/verify/.out
 # 3) 核对端口释放：18081/18082 应为 closed，8081 与 80 才是该开着的
 ```
+
+`ui_users.cjs` 跑完还要删掉它建的那个测试账号（后端没有删除用户的接口）：
+
+```bash
+"D:/MySQL/Server/bin/mysql.exe" -uroot -p1234 --default-character-set=utf8mb4 \
+  -e "DELETE FROM kb_platform.sys_user WHERE username LIKE 'kbui_%'; \
+      SELECT username, nickname, status FROM kb_platform.sys_user;"
+```
+
+最后那条 `SELECT` 应该只剩 `admin` / `zhangsan` / `lisi` 三行、`status` 全为 1。
+如果多出别的行、或三人的昵称/状态不对，说明有脚本改到了真实数据 ——
+**先还原数据，再去查是哪个脚本的哪一步越界了**，别直接往下走。

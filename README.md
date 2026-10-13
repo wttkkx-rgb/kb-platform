@@ -198,6 +198,9 @@ curl --noproxy '*' http://127.0.0.1/api/health
 | 统一返回体 + 全局异常处理（Spring 自带 4xx 保留自身状态码） | ✅ |
 | 前端骨架（路由 / 布局 / API 封装 / SSE 解析） | ✅ |
 | 前端登录链路（守卫 + 登录页 + 退出，默认开启） | ✅ |
+| 前端自助改密（顶栏账号 →「修改密码」） | ✅ 成功后清本地 token 并跳登录页（后端此时已作废全部 token） |
+| 前端用户管理页（分页 / 搜索 / 按部门与状态筛选 / 新建 / 编辑 / 禁用 / 启用 / 重置他人密码） | ✅ 整页仅 `KB_ADMIN` 可用（后端 `/api/users/**` 是类级 `@PreAuthorize`，连列表都读不到）；非管理员看到说明面板且**一个请求都不发** |
+| 前端部门管理页（部门树 + 直属人数 / 新建部门 / 新建子部门） | ✅ 树是公共数据、登录即可看；**新建入口只对 `KB_ADMIN` 显示** |
 | nginx 部署配置 | ✅ |
 | 业务表 / 数据库迁移（Flyway，9 张表 + 部门/用户种子） | ✅ |
 | 鉴权（Spring Security 7 + JWT） | ✅ 退出/禁用/改角色/改密码会作废旧 token |
@@ -218,16 +221,17 @@ curl --noproxy '*' http://127.0.0.1/api/health
 改密流程、知识库 CRUD、知识库授权、异常映射、分页、MyBatis-Plus 装配），
 全部走 H2 内存库，不依赖本机 MySQL。
 
-真机部分在 `tools/verify/` 下，七个零依赖脚本（HTTP 状态码矩阵、改密流程、知识库 CRUD、
-知识库授权、CDP 浏览器验证、401 即时跳转、反向回退用的静态站+反代），
-用法见 `tools/verify/README.md`。
+真机部分在 `tools/verify/` 下，八个零依赖脚本（HTTP 状态码矩阵、改密流程、知识库 CRUD、
+知识库授权、用户/部门管理页、未实现接口的页面提示、401 即时跳转、
+反向回退用的静态站+反代），用法见 `tools/verify/README.md`。
 
 ```bash
 python tools/verify/http_matrix.py       # 9 条契约 × 直连后端/经 nginx 两个入口
 python tools/verify/password_flow.py     # 改密 25 条，跑完自动把种子密码改回去
 python tools/verify/kb_crud.py           # 知识库 CRUD 34 条，会真的往 MySQL 插/删几行
 python tools/verify/kb_authorize.py      # 授权 50 条，同样会动真库、跑完清干净
-node   tools/verify/ui_check.cjs         # 浏览器里真登录、真点，断言落在具体元素上
+node   tools/verify/ui_users.cjs         # 用户/部门管理页 37 条：真登录、真点、真建一个用户
+node   tools/verify/ui_check.cjs         # 未实现接口在页面上是否被显示成「尚未实现」
 node   tools/verify/ui_401.cjs           # token 失效时是否当场跳登录页
 python tools/verify/static_proxy.py --root kb-web/dist   # 反向回退用的静态站
 ```
@@ -236,6 +240,12 @@ python tools/verify/static_proxy.py --root kb-web/dist   # 反向回退用的静
 > 以及 `ON UPDATE CURRENT_TIMESTAMP` 的行为），所以业务接口改动**必须**用
 > `kb_crud.py` / `kb_authorize.py` 在真库上再跑一遍 —— 前者的第 4 节就专门断言
 > "编辑后 `updated_at` 真的往前走了"，后者专门验手写 SQL 里的 `deleted = 0` 有没有漏。
+>
+> `ui_users.cjs` 会**真的建一个用户并改他**（后端没有删除用户的接口，只有禁用），
+> 跑完要按脚本头部注释里那行 SQL 把它物理删掉。它自带一条保护：
+> 测试账号若已存在就直接退出、什么都不写；创建那一步没确认成功，
+> **后面所有"点表格行按钮"的动作全部跳过** —— 否则点空会落到别的行上，
+> 把真实用户的昵称和状态改掉（第一版脚本就这么污染过 `lisi`）。
 
 ## 已知环境注意事项
 
@@ -274,7 +284,8 @@ python tools/verify/static_proxy.py --root kb-web/dist   # 反向回退用的静
 - **改密码失败返回 `10001` / HTTP 400，不是 `10002` / HTTP 401**，哪怕失败原因是"原密码错"。
   401 会被前端当成登录态失效而清 token + 跳登录页 —— 用户只是敲错一个字就被踢出去、
   还不知道为什么。改密码成功则相反：`200` 但**当前这个 token 也立即作废**，
-  前端拿到 200 之后必须提示"请重新登录"（**页面还没接这个接口**，见「当前实现进度」）。
+  前端拿到 200 之后必须提示"请重新登录"（前端已接：顶栏账号 →「修改密码」，
+  见 `kb-web/src/components/ChangePasswordDialog.vue`，成功后清 token 跳登录页）。
 - **授权接口的三条既定语义，改之前先看这里**（文档 §3.4）：
   ①**重复授权一律 `20003`，不做 upsert** —— 判定口径是"同一主体"
   （`kbId + subjectType + subjectId` 相同），**不看 `permLevel`**。
@@ -289,6 +300,18 @@ python tools/verify/static_proxy.py --root kb-web/dist   # 反向回退用的静
   字段上不加 `@Valid` 的话，`GrantItemReq` 里那些 `@NotBlank` / `@Pattern`
   **一条都不会执行** —— 请求照样 200，非法值一路进到 Service。这类静默失效很难在
   接口层面发现（只有落库数据看着不对），所以写嵌套校验时务必回头确认。
+- **Element Plus 的弹层"可见"不等于"可以点"**（真机验证脚本的坑，2026-10-13 实测）：
+  `el-tree-select` 的下拉有 zoom 动画，节点在**动画还没结束**时 `offsetParent` 就已经不是
+  `null` 了 —— 这时量出来的 `getBoundingClientRect()` 是错位的，按它去点会落在弹层外面，
+  弹层直接关掉、什么都没选中。正确顺序是「等节点出现 → 再等动画结束（~700ms）→
+  **重新量一次**坐标」，并且点之前先发一次 `mouseMoved`。判断有没有点空的办法：
+  `document.elementFromPoint(x, y)` 看看那一点上到底是谁。
+- **验证脚本"如期变红"不一定是坏事，要分清是代码退化还是里程碑推进**：
+  `ui_check.cjs` 原本盯的是「知识库」页 + `GET /api/kb`，等 #23 把 `/api/kb` 实现掉之后
+  它必然失败（3 条断言挂在"页面里不该有真数据"上）。这种时候**换观察对象**（改盯
+  `/chat` + `POST /api/ai/chat`），别把脚本删了 —— 它防的那个 bug（后端把 4xx 兜底成 500、
+  前端把 axios 英文原话显示出来）依然存在，只是换了个地方发生。同一件事在
+  `http_matrix.py` 上也发生过一次，脚本头部都留了记录。
 - **`20003` / `20004` 是 HTTP 200 + 业务码，不是 4xx**：它们表示"这一条不行"，
   整批整体仍是 200，具体哪条失败看 `data.failedItems`。
   同样是 `10001`，出现在 `failedItems` 里（逐条参数错，如 `subjectId` 不是数字）
