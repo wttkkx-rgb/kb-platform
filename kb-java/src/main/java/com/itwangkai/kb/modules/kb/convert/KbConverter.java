@@ -2,8 +2,13 @@ package com.itwangkai.kb.modules.kb.convert;
 
 import com.itwangkai.kb.common.util.TimeFormat;
 import com.itwangkai.kb.modules.kb.dto.KbDetailVO;
+import com.itwangkai.kb.modules.kb.dto.KbGrantRow;
+import com.itwangkai.kb.modules.kb.dto.KbGrantVO;
 import com.itwangkai.kb.modules.kb.dto.KbListRow;
 import com.itwangkai.kb.modules.kb.dto.KbVO;
+import com.itwangkai.kb.modules.kb.entity.KbGrant;
+
+import java.util.Map;
 
 /**
  * 行 → 出参转换。与 {@code UserConverter} 同一套做法（手写、不用 MapStruct），
@@ -67,6 +72,40 @@ public final class KbConverter {
     /** Long ID → String。见 KbVO 里关于 JS 精度丢失的说明 */
     public static String str(Long value) {
         return value == null ? null : String.valueOf(value);
+    }
+
+    /**
+     * 行 → 授权列表项（文档 §3.4.2）。
+     *
+     * <p>名字是<b>外部传进来的</b>而不是在这里查：转换器不该碰 Service，
+     * 也不该知道"部门名去哪个缓存拿、用户名叫什么查"。Service 那边已经为了
+     * 判重/校验把两张名字表拿好了，顺手复用，避免为了列表页再查一遍。
+     *
+     * <p>{@code subjectName} / {@code grantedByName} <b>允许为 null</b>，
+     * 不兜底成空串 —— 主体被删掉、创建人被停用，都是真实状态，
+     * 前端该显示"已失效"而不是一片空白。所以这里只查表、不编造。
+     *
+     * <p>{@code includeSubDept} 用 {@code Integer} 转 {@code boolean} 时按
+     * "非 0 即 true" 处理，{@code null} 也当成 true —— 与 DDL 的
+     * {@code NOT NULL DEFAULT 1} 一致，出现 null 只可能是老数据或手工改库。
+     */
+    public static KbGrantVO toGrantVO(KbGrantRow row,
+                                     Map<Long, String> deptNames,
+                                     Map<Long, String> userNames) {
+        if (row == null) {
+            return null;
+        }
+        boolean isDept = KbGrant.SUBJECT_DEPT.equals(row.getSubjectType());
+        String subjectName = isDept ? deptNames.get(row.getSubjectId()) : userNames.get(row.getSubjectId());
+        return new KbGrantVO(
+                str(row.getId()),
+                row.getSubjectType(),
+                str(row.getSubjectId()),
+                subjectName,
+                row.getPermLevel(),
+                row.getIncludeSubDept() == null || row.getIncludeSubDept() != 0,
+                row.getGrantedBy() == null ? null : userNames.get(row.getGrantedBy()),
+                TimeFormat.iso(row.getGrantedAt()));
     }
 
     private static long nullToZero(Long value) {

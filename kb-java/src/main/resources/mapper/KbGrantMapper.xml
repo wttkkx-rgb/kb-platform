@@ -3,12 +3,37 @@
         "http://mybatis.org/dtd/mybatis-3-mapper.dtd">
 
 <!--
-  kb_grant 的语句。目前只有删库时的级联作废，§3.4 的增删查会在授权接口那一步补上。
+  kb_grant 的语句（文档 §3.4 授权模块）。
 
-  和 KbInfoMapper.xml 同一个坑：手写 SQL 不自动带逻辑删除条件，
-  所以这里显式写 deleted = 0 作为"只更新有效行"的条件。
+  三个容易踩的点，先写在前面：
+
+  1) **手写 SQL 不自动带逻辑删除条件。** MyBatis-Plus 的 logic-delete-field
+     只对它自己生成的 SQL 生效，XML 里的语句是原样下发的。
+     所以下面每一条 where 里的 `deleted = 0` 都是手写的，一条都不能删 ——
+     漏了就会把"已取消的授权"重新算成有效授权。
+
+  2) **authorize 的那个 DELETE 必须同时按 kb_id 和 id 限定。**
+     只按 id 的话，能管 A 库的人拿 B 库的 grantId 就能删掉 B 库的授权。
+     带上 kb_id 之后"不属于这个库"自然变成"更新 0 行"，Service 据此返回 10004。
+
+  3) **列表的 ORDER BY 要有 id 兜底。**
+     granted_at 是 DATETIME(3)，同一批批量授权很容易落在同一毫秒；
+     只按 granted_at 排的话翻页顺序不稳定，会重复或漏行。
 -->
 <mapper namespace="com.itwangkai.kb.modules.kb.mapper.KbGrantMapper">
+
+    <!--
+      列表的公共条件。countList 与 selectList 共用，避免两边条件写歪 ——
+      这两处一旦不一致，故障是"翻到第 3 页但总数写着 5 条"这种对不上的怪现象，
+      而且单看任意一条 SQL 都挺对。
+    -->
+    <sql id="listWhere">
+        kb_id = #{kbId}
+        AND deleted = 0
+        <if test="subjectType != null and subjectType != ''">
+            AND subject_type = #{subjectType}
+        </if>
+    </sql>
 
     <update id="logicDeleteByKbId">
         UPDATE kb_grant
@@ -16,5 +41,42 @@
         WHERE kb_id = #{kbId}
           AND deleted = 0
     </update>
+
+    <update id="logicDeleteById">
+        UPDATE kb_grant
+        SET deleted = 1
+        WHERE id = #{id}
+          AND kb_id = #{kbId}
+          AND deleted = 0
+    </update>
+
+    <select id="selectActiveByKbId" resultType="com.itwangkai.kb.modules.kb.entity.KbGrant">
+        SELECT id, kb_id, subject_type, subject_id, perm_level,
+               include_sub_dept, granted_by, granted_at
+        FROM kb_grant
+        WHERE kb_id = #{kbId}
+          AND deleted = 0
+        ORDER BY id
+    </select>
+
+    <select id="countList" resultType="long">
+        SELECT COUNT(*)
+        FROM kb_grant
+        WHERE <include refid="listWhere"/>
+    </select>
+
+    <select id="selectList" resultType="com.itwangkai.kb.modules.kb.dto.KbGrantRow">
+        SELECT id          AS id,
+               subject_type AS subjectType,
+               subject_id  AS subjectId,
+               perm_level  AS permLevel,
+               include_sub_dept AS includeSubDept,
+               granted_by  AS grantedBy,
+               granted_at  AS grantedAt
+        FROM kb_grant
+        WHERE <include refid="listWhere"/>
+        ORDER BY granted_at DESC, id DESC
+        LIMIT #{limit} OFFSET #{offset}
+    </select>
 
 </mapper>

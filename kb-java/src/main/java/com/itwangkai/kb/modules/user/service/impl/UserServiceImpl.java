@@ -27,6 +27,8 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.util.StringUtils;
 
+import java.util.Collection;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -225,6 +227,26 @@ public class UserServiceImpl implements UserService {
             throw new BizException(ResultCode.NOT_FOUND, "用户不存在：" + id);
         }
         return user;
+    }
+
+    @Override
+    public Map<Long, String> idToName(Collection<Long> ids) {
+        if (ids == null || ids.isEmpty()) {
+            return Map.of();
+        }
+        // 只 select 两列：这个方法的调用方（授权列表）只要名字，
+        // 把 password 之类的整行捞出来没有任何用处，还平白多传一遍数据。
+        List<SysUser> users = userMapper.selectList(new LambdaQueryWrapper<SysUser>()
+                .select(SysUser::getId, SysUser::getNickname)
+                .in(SysUser::getId, ids));
+
+        // 用 HashMap 而不是 Collectors.toMap：后者遇到 null 值会抛 NPE，
+        // 而 nickname 在表上是可空的（V1 里 sys_user.nickname 允许 NULL）。
+        Map<Long, String> names = new HashMap<>(users.size());
+        for (SysUser user : users) {
+            names.put(user.getId(), user.getNickname());
+        }
+        return names;
     }
 
     private boolean existsUsername(String username) {

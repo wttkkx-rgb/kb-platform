@@ -8,6 +8,9 @@ import com.itwangkai.kb.modules.user.dto.UserUpdateReq;
 import com.itwangkai.kb.modules.user.dto.UserVO;
 import com.itwangkai.kb.modules.user.entity.SysUser;
 
+import java.util.Collection;
+import java.util.Map;
+
 /**
  * 用户服务。文档 §3.2.3 ~ §3.2.6。
  */
@@ -43,4 +46,26 @@ public interface UserService {
      * 跨模块要用用户信息，应当走各自需要的 Service 接口，而不是注入本模块的 Mapper。
      */
     SysUser requireById(Long id);
+
+    /**
+     * 批量把用户 ID 解析成昵称。
+     *
+     * <p>给<b>其它模块</b>用的：知识库授权列表要把 {@code subjectId} 和 {@code grantedBy}
+     * 补成名字，文档 §3.4.2 明确要求"已 join 填充，省一次请求"。
+     * 跨模块只能走 Service 接口（文档 §5.3 规则 R2），所以 kb 模块不能自己去查
+     * {@code sys_user}。
+     *
+     * <p><b>返回的 Map 里查不到的 ID，语义是"这个用户不存在"</b> ——
+     * 调用方据此判"授权主体不存在"（业务码 20004）。
+     * 已逻辑删除的用户不会出现（{@code BaseMapper} 的查询会自动带 {@code deleted = 0}），
+     * 所以在授权场景里"被删掉的用户"和"查无此人"是一回事，这是刻意的：
+     * 给一个已经删掉的账号授了权，那个权谁也用不上。
+     *
+     * <p>只按传入的 ID 查，不做全表加载 —— 用户表将来会长大，
+     * 而调用方每次只需要一小撮 ID（授权列表当前页的主体）。
+     *
+     * @param ids 要解析的用户 ID；为 {@code null} 或空集合时直接返回空 Map，不查库
+     * @return 用户 ID → 昵称；查不到的 ID 不会出现在 Map 里
+     */
+    Map<Long, String> idToName(Collection<Long> ids);
 }
