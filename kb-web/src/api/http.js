@@ -56,7 +56,16 @@ http.interceptors.response.use(
       return body.data
     }
 
-    notifyError(body.message, body.traceId, body.code)
+    // 调用方可以把请求标成 `silent: true`，表示**这个业务码它自己处理**，
+    // 不要弹 toast。目前只有一处用它：KbListView 的「两段式删除」——
+    // 先不带 force 试一次，拿到 20002（库内还有文档）本来就是预期的一步，
+    // 再弹一次红色错误只会让人以为系统坏了。
+    //
+    // ⚠️ 只抑制这**一条**路径（HTTP 200 + 业务码非 0）。下面那个 error 分支
+    // 不认 silent：403/404/5xx 一定是异常，静默会让用户以为"按钮点了没反应"。
+    if (!response.config?.silent) {
+      notifyError(body.message, body.traceId, body.code)
+    }
     // 业务失败也是 reject，所以要把 HTTP 状态一并挂上。
     // 业务码 code 在 body 里已经带了（不会被 Object.assign 丢掉），这里补的是 status：
     // 调用方靠 `e.code === 10004` / `e.status === 404` 区分「后端还没实现」和「真出错」。

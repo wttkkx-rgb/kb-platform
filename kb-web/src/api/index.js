@@ -8,7 +8,13 @@ import http from './http'
  *   - `/api/auth/**`（登录 / 退出 / 当前用户 / 自助改密）
  *   - `/api/depts/**`（树读接口登录即可；新建需 KB_ADMIN）
  *   - `/api/users/**`（**整块**都要 KB_ADMIN，见 UserController 的类级 @PreAuthorize）
- *   - `/api/kb/**`（列表/详情/新建/编辑/移动/删除 + 授权三件套）
+ *   - `/api/kb/**`（列表/详情/新建/编辑/删除 + 授权三件套）
+ *     ⚠️ **没有 move/移动接口**，文档里也没有 —— 知识库没有父子层级，
+ *        `KbUpdateReq` 里没有 parentId。别照着"目录树"的直觉去加。
+ *     ⚠️ **没有 `/api/kb/stats`**：文档 §3.3.6 的统计看板**故意不实现**，
+ *        因为 `ai_retrieval_log` 表没有 `kb_id` 列、按库统计做不对（详见后端
+ *        `KbServiceImpl` 类注释）。一个恒返回 0 的统计接口比 404 更误导人，
+ *        所以这里也**不给它留方法** —— 留着就会有人去调。
  * 还没写的是 `/api/doc`、`/api/chat`、`/api/ai` —— 调它们会拿到 HTTP 404 + `code=10004`。
  * 页面里对这种要有明确提示，别把"后端没实现"显示成"系统错误"，否则排查方向会跑偏。
  *
@@ -67,18 +73,42 @@ export const userApi = {
 
 /* ---------- 知识库 /api/kb（文档 3.3） ---------- */
 export const kbApi = {
+  /** GET /api/kb  params: { keyword, visibility, pageNum, pageSize }
+   *  只返回**当前用户有权访问**的库（owner ∪ INTERNAL ∪ USER 授权 ∪ DEPT 授权）。
+   *  ⚠️ 列表项里**没有**"我对这个库有什么权限"这个字段，所以前端**无法**据此
+   *  判断该不该显示"编辑/删除"入口 —— 见 views/KbListView.vue 里的处理说明。 */
   page: (params) => http.get('/api/kb', { params }),
+  /** GET /api/kb/{id} —— 需该库 READ；比列表项多出 chunkSize 等切片参数 */
   detail: (id) => http.get(`/api/kb/${id}`),
+  /** POST /api/kb —— 任何登录用户都能建，建出来归自己 */
   create: (data) => http.post('/api/kb', data),
+  /** PUT /api/kb/{id} —— 需该库 MANAGE。响应 { needReindex } 表示
+   *  "切片参数真的改了、且库内还有文档"，前端要提示去重建索引 */
   update: (id, data) => http.put(`/api/kb/${id}`, data),
-  /** @param {boolean} force true 时级联删除文档与向量（高风险，前端要二次确认） */
-  remove: (id, force = false) => http.delete(`/api/kb/${id}`, { params: { force } }),
-  stats: () => http.get('/api/kb/stats'),
+  /**
+   * DELETE /api/kb/{id} —— 需该库 MANAGE。
+   * `force=false`（默认）：库内还有文档时返回业务码 `20002`「知识库下仍有文档，禁止删除」，
+   * 什么都不删。所以前端不该先查 docCount 再决定 —— 那个计数可能已经过期，
+   * 直接让后端拒、再弹"要不要级联删除"的二次确认才是可靠顺序。
+   * `force=true`：级联删除，**目前只覆盖数据库**（对象存储里的原文件、向量库里的切片
+   * 都还没接），确认文案必须把这件事说清楚，否则用户以为文件也没了。
+   *
+   * @param {boolean} silent 只作用于「HTTP 200 + 业务码非 0」这条路径 ——
+   *   两段式删除第一次探测必须传 true，否则 20002 会先弹一条红色错误提示。
+   */
+  remove: (id, force = false, silent = false) =>
+    http.delete(`/api/kb/${id}`, { params: { force }, silent }),
 }
 
 /* ---------- 授权 /api/kb/{id}/authorize（文档 3.4） ---------- */
 export const grantApi = {
-  list: (kbId) => http.get(`/api/kb/${kbId}/authorize`),
+  /**
+   * GET /api/kb/{id}/authorize  params: { subjectType, pageNum, pageSize } —— 分页返回名单。
+   * 只要该库 READ 权限就能读，而 INTERNAL 库的 READ 是人人都有 → 全员可读的库，
+   * 它这份名单对全体登录用户可见（§3.4.2 的规定，不是漏洞）。
+   * `subjectType` 不传/空串 = 不过滤（后端 KbGrantQuery 的 @Pattern 特意放行了空串）。
+   */
+  list: (kbId, params) => http.get(`/api/kb/${kbId}/authorize`, { params }),
   /** 批量授权给部门/用户 */
   grant: (kbId, data) => http.post(`/api/kb/${kbId}/authorize`, data),
   revoke: (kbId, grantId) => http.delete(`/api/kb/${kbId}/authorize/${grantId}`),
