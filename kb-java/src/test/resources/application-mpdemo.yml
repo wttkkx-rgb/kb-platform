@@ -38,6 +38,10 @@ kb:
     expire-seconds: 7200
   internal:
     token: kb-platform-test-only-internal-token-0123456789
+  # 同 kbdemo：RestClientConfig 装配时会校验 kb.ai.base-url（缺失 → 启动失败），
+  # 所以拉起完整上下文的测试都必须能拿到它。指向高位端口，不打算连通。
+  ai:
+    base-url: http://127.0.0.1:18000
 
 logging:
   level:

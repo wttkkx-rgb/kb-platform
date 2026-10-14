@@ -90,6 +90,30 @@ kb:
   internal:
     token: kb-platform-dev-only-internal-token-please-replace-0123456789
 
+  # ===== 调用 Python（kb-ai）的出站客户端（文档 §4.1 ~ §4.4）=====
+  #
+  # 【现状，别被 40002 误导】本机 kb-ai 目录都还没建，下面这个地址现在打不通是**预期**的。
+  # 超时/连接失败会被 AiClient 收敛成 40002「知识库服务暂不可用」，那不是 bug。
+  #
+  # 【与文档的偏离】文档 §4.1 写的是 http://kb-ai:8000 —— 那是 docker-compose 里的容器主机名。
+  # 本机两个服务都跑在 127.0.0.1 上，所以这里给的是本机地址（同一个问题也记在待定项 ⑩）。
+  # 真部署时覆盖：set KB__AI__BASE_URL=http://kb-ai:8000
+  #
+  # base-url 缺失会**直接启动失败**（校验在 config/RestClientConfig 装配时）。
+  # 理由：地址写错的后果会一直藏到"某个用户点了一下问答"才以 40002 的形式炸出来，
+  # 看起来像 Python 挂了 —— 排查方向从一开始就是偏的。
+  ai:
+    base-url: http://127.0.0.1:8000
+    # 以下四个是文档 §4.4「跨服务约定」的数值，改之前先回去看那节。
+    connect-timeout: 3s
+    # 普通接口（ingest / retrieve）：发出去 60 秒还没回完整 JSON，说明 Python 真卡住了。
+    read-timeout: 60s
+    # SSE（chat）：两次事件之间可能安静几十秒，用 60s 去掐会把正常回答拦腰截断。
+    chat-read-timeout: 120s
+    # 总尝试次数（含第一次）。2 = 只在 Java 侧重试一次。触发条件很窄，
+    # 只有"连接都没建立起来"这类失败才重试；读超时**不重试**（见 AiProperties 的说明）。
+    max-attempts: 2
+
   # ===== 登录限流（对应文档 §1.4 的 10005「请求过于频繁」）=====
   #
   # 【与文档的偏离，必须知道】文档把 10005 的触发场景标成「Redis 限流命中」。
