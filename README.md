@@ -211,6 +211,7 @@ curl --noproxy '*' http://127.0.0.1/api/health
 | 知识库接口 `/api/kb`（列表 / 详情 / 新建 / 编辑 / 删除，含可见性与 `MANAGE` 判定） | ✅ 未授权时按「owner / INTERNAL 可读 / USER 授权 / DEPT 授权（可含子部门）」四路取并集；列表项含 **`myPermLevel`**（对文档 §3.3.2 的契约补充，一次批量查询算完，不做 N+1） |
 | 知识库授权接口 `/api/kb/{id}/authorize`（批量授权 / 名单 / 取消） | ✅ 部分成功走 `failedItems`；`Idempotency-Key` **只收不生效**，见「已知环境注意事项」 |
 | 内部回调闸门 `/internal/**`（`X-Internal-Token` 共享密钥） | ✅ 密钥缺失/过短**直接启动失败**；nginx 层再封一次（一律 404）。**`#36`/`#37` 两个回调 Controller 还没实现**，密钥带对时目前是 404 + `10004` |
+| Java → Python 出站调用（`ai/AiClient`：ingest / retrieve / chat SSE） | ✅ 契约按文档 §4.1~§4.4 建好并验过（真起 HTTP 桩）；出站带 `X-Trace-Id`（这一步以前是缺的）。**目前还没有调用方** —— `/api/doc`、`/api/ai` 整片接口未实现 |
 | 文档 / 问答接口（`/api/doc`、`/api/chat`） | ❌ 目前只有 `/api/health`、`/api/auth/**`、`/api/depts/**`、`/api/users/**`、`/api/kb/**` |
 | `kb-ai`（Python AI 服务） | ❌ 目录还没建 |
 
@@ -219,9 +220,11 @@ curl --noproxy '*' http://127.0.0.1/api/health
 
 ## 验证脚本
 
-自动化部分：`cd kb-java && mvn test`，158 条（含 actuator 暴露面、登录限流、客户端 IP 解析、
+自动化部分：`cd kb-java && mvn test`，176 条（含 actuator 暴露面、登录限流、客户端 IP 解析、
 改密流程、知识库 CRUD、知识库授权、内部回调闸门、更新时间字段不被写回、异常映射、分页、
-MyBatis-Plus 装配），全部走 H2 内存库，不依赖本机 MySQL。
+MyBatis-Plus 装配、调用 Python 的出站客户端与 `AiClient` 契约），全部走 H2 内存库，
+不依赖本机 MySQL。**出站契约那两条会真起 HTTP 桩**（`com.sun.net.httpserver`，
+只监听回环地址、端口由系统分配），跑完即关。
 
 真机部分在 `tools/verify/` 下，十个零依赖脚本（HTTP 状态码矩阵、改密流程、知识库 CRUD、
 知识库授权、内部回调闸门、用户/部门管理页、知识库页、未实现接口的页面提示、401 即时跳转、
@@ -267,6 +270,19 @@ python tools/verify/static_proxy.py --root kb-web/dist   # 反向回退用的静
 - MyBatis-Plus 在 Boot 4 下必须使用专用 starter：`mybatis-plus-spring-boot4-starter`。
 - JDBC URL 的 `characterEncoding` 参数要写 Java 字符集名 `UTF-8`，**不能**写 `utf8mb4`（会抛
   `UnsupportedEncodingException`，且因为连接池懒加载，启动日志看不出异常）。
+- **Spring 7 的 `HttpHeaders` 已经不再实现 `MultiValueMap` / `Map`**：`containsKey`、`get`
+  这些方法一个都没有了，换成 `containsHeader` / `getFirst` / `headerSet`。照抄 Spring 6 的写法
+  编译直接不过。头名匹配仍然是大小写不敏感的（有断言钉住，因为出站拦截器就靠这个前提判断
+  「调用方是不是已经放过 `X-Trace-Id`」）。
+- **`kb.ai.base-url` 缺失会直接启动失败**（校验在 `config/RestClientConfig` 装配时，与
+  `kb.jwt.secret`、`kb.internal.token` 同一套思路）。开发默认值在 `application-dev.yml`，
+  指向 `127.0.0.1:8000`；而 **Python（`kb-ai`）目录还没建，这个地址现在打不通是正常的** ——
+  出站失败会被收敛成 `40002 知识库服务暂不可用`，那不是 bug。真部署覆盖 `KB__AI__BASE_URL`。
+- **出站调用的 120s（SSE）只约束「等到 Python 开始响应」**，不是整条流的硬上限。
+  实测依据：JDK 的 request timeout 从发出请求算到收到响应头（`JdkClientHttpRequestFactory`
+  把它映射成 `HttpRequest.timeout`），body 是拿到流之后惰性读的 —— 一次回答生成三分钟
+  不会被掐断，这正是 SSE 要的行为。**代价**：Python 若在流中途彻底卡死且不再发任何字节，
+  Java 侧这次调用会一直挂着；要治它得另做一套带读超时的流实现，目前记为已知缺口。
 - 本服务默认端口 `8081`；前端开发服务器 `5173`；nginx `80`。
 - **`8081` 与接口文档里的 `8080` 不冲突，两边都不要改。** 文档 §1.1 那一行是
   `| 默认端口 | Java 8080，Python 8000 | Docker Compose 内网互通 |`，
