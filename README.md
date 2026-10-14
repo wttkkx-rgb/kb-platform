@@ -210,6 +210,7 @@ curl --noproxy '*' http://127.0.0.1/api/health
 | 用户与部门管理接口（写操作需 `KB_ADMIN`） | ✅ |
 | 知识库接口 `/api/kb`（列表 / 详情 / 新建 / 编辑 / 删除，含可见性与 `MANAGE` 判定） | ✅ 未授权时按「owner / INTERNAL 可读 / USER 授权 / DEPT 授权（可含子部门）」四路取并集 |
 | 知识库授权接口 `/api/kb/{id}/authorize`（批量授权 / 名单 / 取消） | ✅ 部分成功走 `failedItems`；`Idempotency-Key` **只收不生效**，见「已知环境注意事项」 |
+| 内部回调闸门 `/internal/**`（`X-Internal-Token` 共享密钥） | ✅ 密钥缺失/过短**直接启动失败**；nginx 层再封一次（一律 404）。**`#36`/`#37` 两个回调 Controller 还没实现**，密钥带对时目前是 404 + `10004` |
 | 文档 / 问答接口（`/api/doc`、`/api/chat`） | ❌ 目前只有 `/api/health`、`/api/auth/**`、`/api/depts/**`、`/api/users/**`、`/api/kb/**` |
 | `kb-ai`（Python AI 服务） | ❌ 目录还没建 |
 
@@ -218,16 +219,17 @@ curl --noproxy '*' http://127.0.0.1/api/health
 
 ## 验证脚本
 
-自动化部分：`cd kb-java && mvn test`，125 条（含 actuator 暴露面、登录限流、客户端 IP 解析、
-改密流程、知识库 CRUD、知识库授权、异常映射、分页、MyBatis-Plus 装配），
+自动化部分：`cd kb-java && mvn test`，147 条（含 actuator 暴露面、登录限流、客户端 IP 解析、
+改密流程、知识库 CRUD、知识库授权、内部回调闸门、异常映射、分页、MyBatis-Plus 装配），
 全部走 H2 内存库，不依赖本机 MySQL。
 
-真机部分在 `tools/verify/` 下，九个零依赖脚本（HTTP 状态码矩阵、改密流程、知识库 CRUD、
-知识库授权、用户/部门管理页、知识库页、未实现接口的页面提示、401 即时跳转、
+真机部分在 `tools/verify/` 下，十个零依赖脚本（HTTP 状态码矩阵、改密流程、知识库 CRUD、
+知识库授权、内部回调闸门、用户/部门管理页、知识库页、未实现接口的页面提示、401 即时跳转、
 反向回退用的静态站+反代），用法见 `tools/verify/README.md`。
 
 ```bash
 python tools/verify/http_matrix.py       # 9 条契约 × 直连后端/经 nginx 两个入口
+python tools/verify/internal_gate.py     # /internal/** 闸门 17 条 × 直连后端/经 nginx
 python tools/verify/password_flow.py     # 改密 25 条，跑完自动把种子密码改回去
 python tools/verify/kb_crud.py           # 知识库 CRUD 34 条，会真的往 MySQL 插/删几行
 python tools/verify/kb_authorize.py      # 授权 50 条，同样会动真库、跑完清干净
@@ -253,6 +255,11 @@ python tools/verify/static_proxy.py --root kb-web/dist   # 反向回退用的静
 > **名字前缀**兜底强删一遍。它有一条前置条件没法靠接口造出来 ——
 > "库里有文档"（文档模块还没实现），所以直接用 `kb_doc` 插一行夹具；
 > 拿不到 mysql 客户端时那几条会打 `SKIP`，**不会伪装成 PASS**。
+>
+> `internal_gate.py` 是唯一一个**只读**的真机脚本：它只发请求、不写库
+> （会登一次 `admin`，但登录不落任何行）。它需要一个真数据库 ——
+> 那条"合法 JWT 也不能过闸门"的断言要真的登录拿 token，
+> H2 里没有种子用户，跑不起来。
 
 ## 已知环境注意事项
 
@@ -293,6 +300,21 @@ python tools/verify/static_proxy.py --root kb-web/dist   # 反向回退用的静
   还不知道为什么。改密码成功则相反：`200` 但**当前这个 token 也立即作废**，
   前端拿到 200 之后必须提示"请重新登录"（前端已接：顶栏账号 →「修改密码」，
   见 `kb-web/src/components/ChangePasswordDialog.vue`，成功后清 token 跳登录页）。
+- **`/internal/**` 走共享密钥而不是 JWT，并且有两层**（文档 §1.1、§1.2、§3.7）：
+  那是 Python（`kb-ai`）的回调入口，鉴权头是 `X-Internal-Token`。
+  `kb.internal.token` 配在 `application-dev.yml`（**公开的开发默认值**），
+  缺失或短于 16 字节会**直接启动失败**，仍等于仓库默认值时启动打一条 WARN ——
+  与 `kb.jwt.secret` 同一套处理逻辑，理由也一样：放行等于谁都能伪造回调，
+  一律拒绝又退化成不可用，所以宁可起不来。
+  被拒时返回 **401 + `10002`**，文案覆盖成「内部接口凭据缺失或无效」：
+  按 RFC 7235，缺凭据＝没通过认证，用 403（"知道你是谁但不能干"）不准确。
+  代价要记住：前端一旦去调 `/internal/**`，`http.js` 会把它当成登录态失效而清 token，
+  **前端不许调它**（它只走 `/api/**`）。
+  第二层在 nginx：`location ^~ /internal/` 一律 `return 404`（落实文档 §1.1
+  "网关层禁止外网暴露"），请求根本到不了后端，**即使带着正确密钥也照样 404**。
+  本机联调时 Python 应直连 `http://127.0.0.1:8081/internal/...`，不要走 80 端口。
+  `#36`/`#37` 两个回调 Controller 还没实现（Step 2 的 `modules/internal`），
+  所以密钥带对时现在拿到的是 404 + `10004`。
 - **授权接口的三条既定语义，改之前先看这里**（文档 §3.4）：
   ①**重复授权一律 `20003`，不做 upsert** —— 判定口径是"同一主体"
   （`kbId + subjectType + subjectId` 相同），**不看 `permLevel`**。

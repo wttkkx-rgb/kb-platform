@@ -15,7 +15,7 @@
 - **断言落在具体元素/具体字段上**，不拿整页文本蒙。
 - 关键修复要能**反向回退**证明断言会变红（`static_proxy.py` 就是给这件事用的）。
 
-## 九个脚本 + 一个共用模块
+## 十个脚本 + 一个共用模块
 
 ### `http_matrix.py` —— HTTP 状态码 / 业务码矩阵
 
@@ -28,6 +28,35 @@ python tools/verify/http_matrix.py
 KB_SKIP_NGINX=1 python tools/verify/http_matrix.py     # 只打后端
 KB_BACKEND=http://127.0.0.1:9000 python tools/verify/http_matrix.py
 ```
+
+### `internal_gate.py` —— `/internal/**` 的共享密钥闸门（17 条）
+
+也走"两个入口各跑一遍"，但两个入口的**期望结果完全不同**，这正是它单独成篇的理由：
+
+| 入口 | 期望 | 为什么 |
+|-|-|-|
+| 直连后端 | 不带 `X-Internal-Token` → **401 + `10002`** | 共享密钥闸门（`security/InternalTokenFilter`） |
+| 直连后端 | 密钥正确 → **不是 401**（当前 404 + `10004`） | 过了闸门、只是 `#36`/`#37` 的 Controller 还没写 |
+| 经 nginx :80 | 一律 **404**，连 HTML 都是 nginx 自己那份 | 文档 §1.1「网关层禁止外网暴露」，请求根本到不了后端 |
+
+```bash
+python tools/verify/internal_gate.py
+KB_APP=http://127.0.0.1:8082 python tools/verify/internal_gate.py     # 后端在别的端口
+```
+
+它额外钉了两条容易漏的：
+
+- **拿一个合法的用户 JWT 打 `/internal/**` 也必须 401** —— 文档 §1.2 说的是
+  "与 JWT 体系隔离"，这条断言就是把那句话变成可执行的东西。
+- **401 的响应体必须与 `/api/**` 同构**（`code`/`message`/`data`/`traceId` 四个字段），
+  否则 Python 侧拿到的是 Tomcat 的 HTML 错误页，解析直接失败。
+
+⚠️ 它需要**真数据库**：为了拿 JWT 要真的登录一次（`admin`/`admin123456`），
+H2 里没有种子用户。跑完不写库，是这套脚本里唯一只读的一个。
+
+⚠️ 本机联调时后端要起在一个**没被占用的**端口上（脚本默认 8081，
+如果 8081 上跑着别人的旧构建，断言会全红而且看不出为什么）。
+先 `Get-NetTCPConnection -LocalPort 8081` 看一眼，或直接 `KB_APP` 指到别的端口。
 
 ### `ui_check.cjs` —— 未实现接口的页面提示
 
@@ -248,7 +277,10 @@ git checkout HEAD -- kb-web/src/api/http.js kb-web/src/router/index.js
 | `KB_BACKEND` | http_matrix, password_flow, kb_crud, kb_authorize | `http://127.0.0.1:8081` | 后端地址 |
 | `KB_NGINX` | http_matrix, password_flow, kb_crud, kb_authorize | `http://127.0.0.1` | nginx 地址 |
 | `KB_SKIP_NGINX` | http_matrix, password_flow, kb_crud, kb_authorize | 空 | 置 `1` 只打后端 |
-| `KB_ADMIN_USER` / `KB_ADMIN_PASS` | http_matrix, ui_check, ui_users, password_flow, kb_crud, kb_authorize | `admin` / `admin123456` | 种子账号 |
+| `KB_APP` | internal_gate | `http://127.0.0.1:8081` | 后端直连地址（**不是**前端入口，同名不同义，注意区分） |
+| `KB_GATEWAY` | internal_gate | `http://127.0.0.1` | 网关地址（验 `/internal/**` 被 nginx 挡） |
+| `KB_INTERNAL_TOKEN` | internal_gate | `application-dev.yml` 里那个公开开发默认值 | 内部共享密钥，改过 dev 配置就要跟着改 |
+| `KB_ADMIN_USER` / `KB_ADMIN_PASS` | http_matrix, ui_check, ui_users, password_flow, kb_crud, kb_authorize, internal_gate | `admin` / `admin123456` | 种子账号 |
 | `KB_MYSQL` | kb_crud, kb_authorize, ui_kb | `D:/MySQL/Server/bin/mysql.exe` | mysql 客户端路径 |
 | `KB_DB` / `KB_DB_USER` / `KB_DB_PASS` | kb_crud, kb_authorize, ui_kb | `kb_platform` / `root` / `1234` | 直连库用的凭据 |
 | `KB_USER2_USER` / `KB_USER2_PASS` | password_flow | `zhangsan` / `admin123456` | 被重置的目标账号 |
