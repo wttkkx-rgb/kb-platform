@@ -44,6 +44,10 @@ kb:
     secret: kb-platform-test-only-secret-0123456789abcdefghij
     expire-seconds: 7200
     issuer: kb-java
+  # InternalTokenFilter 在构造时校验 kb.internal.token（缺失/过短 → 启动失败，刻意的 fail-fast），
+  # 所以拉起完整上下文的测试都必须能拿到它。测试专用固定值，跟任何真实环境无关。
+  internal:
+    token: kb-platform-test-only-internal-token-0123456789
   login-rate-limit:
     # 关掉限流：测试里会故意用错密码/连续登录，别让限流把无关的用例弄红。
     # 限流本身有它自己的一整套测试（LoginRateLimitWebTest / LoginRateLimiterTest）。

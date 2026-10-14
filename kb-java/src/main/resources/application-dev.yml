@@ -74,6 +74,22 @@ kb:
     expire-seconds: 7200
     issuer: kb-java
 
+  # ===== 内部回调共享密钥（文档 §1.1、§1.2、§3.7）=====
+  #
+  # /internal/** 只给 Python（kb-ai）回调用，鉴权靠 X-Internal-Token，与 JWT 体系隔离。
+  #
+  # 【安全提醒】下面这个值是**开发默认值**，公开在本仓库的 dev 配置里，仅供本机联调。
+  # 真实环境必须覆盖（Spring 宽松绑定：双下划线等价于点）：
+  #     set KB__INTERNAL__TOKEN=<你自己的随机串>
+  # 至少 16 字节。缺失或过短会**直接启动失败**，不会静默降级；
+  # 仍等于下面这个值时启动会打一条 WARN —— 校验逻辑在 security/InternalTokenFilter。
+  #
+  # 为什么值这么长而不是随便写个 "dev-token"：这条路径能直接改写文档状态
+  # （见 §3.7.1，回调可以把 kb_doc 置成 READY），
+  # 短串被猜中的代价远大于多打几个字符。
+  internal:
+    token: kb-platform-dev-only-internal-token-please-replace-0123456789
+
   # ===== 登录限流（对应文档 §1.4 的 10005「请求过于频繁」）=====
   #
   # 【与文档的偏离，必须知道】文档把 10005 的触发场景标成「Redis 限流命中」。

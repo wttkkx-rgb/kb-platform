@@ -29,10 +29,15 @@ mybatis-plus:
 # JwtTokenProvider 在构造时校验密钥，密钥缺失/过短直接拒绝启动（这是刻意的 fail-fast：
 # 宁可起不来，也不要拿弱密钥签出一堆谁也验不过的 token）。所以只要测试会拉起完整上下文，
 # 这个 profile 就必须提供一个密钥。这里是测试专用的固定值，跟任何真实环境无关。
+#
+# 同理，InternalTokenFilter 在构造时也校验 kb.internal.token（缺失/过短 → 启动失败），
+# 所以这里也必须给一个。它同样是测试专用值。
 kb:
   jwt:
     secret: kb-platform-test-only-secret-0123456789abcdefghij
     expire-seconds: 7200
+  internal:
+    token: kb-platform-test-only-internal-token-0123456789
 
 logging:
   level:
