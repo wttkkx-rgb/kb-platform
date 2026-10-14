@@ -13,8 +13,6 @@ import org.springframework.util.StringUtils;
 import org.springframework.web.filter.OncePerRequestFilter;
 
 import java.io.IOException;
-import java.util.UUID;
-import java.util.regex.Pattern;
 
 /**
  * 请求入口：给每个请求分配一个 traceId 并写进 MDC，请求结束时清理。
@@ -34,7 +32,8 @@ import java.util.regex.Pattern;
  *
  * <p><b>为什么不信任上游传来的值</b>：它是外部可控输入，直接塞进 MDC 会进日志。
  * 含换行的值可以在日志里伪造出整行假记录（log injection），超长值能把日志撑爆。
- * 所以只放行 {@code [A-Za-z0-9._-]} 且长度 ≤ 64 的值，其余一律丢弃并记一条 warn。
+ * 判据本身放在 {@link TraceId#sanitize(String)} —— 同一个规则出站透传给 Python、
+ * 以及 {@code #37} 落库前都还要用一次，抄成多份就一定会走歪。这里只负责"不合规就换掉"。
  *
  * <p>排在最高优先级：任何其它过滤器、拦截器、控制器里打的日志都应该带上 traceId。
  */
@@ -43,27 +42,18 @@ import java.util.regex.Pattern;
 @Order(Ordered.HIGHEST_PRECEDENCE)
 public class TraceIdFilter extends OncePerRequestFilter {
 
-    /** 只允许这些字符 —— 挡住换行（日志伪造）与各种奇怪编码 */
-    private static final Pattern SAFE_PATTERN = Pattern.compile("^[A-Za-z0-9._-]+$");
-
-    /** 上限 64：够用，且挡住超长值灌日志 */
-    private static final int MAX_LENGTH = 64;
-
-    /** 生成的 traceId 位数：16 位十六进制 = 64 bit 随机，碰撞概率可忽略 */
-    private static final int GENERATED_LENGTH = 16;
-
     @Override
     protected void doFilterInternal(HttpServletRequest request,
                                     HttpServletResponse response,
                                     FilterChain filterChain) throws ServletException, IOException {
         String incoming = request.getHeader(TraceId.HEADER);
-        boolean trusted = isTrustworthy(incoming);
-        String traceId = trusted ? incoming.trim() : generate();
+        String trusted = TraceId.sanitize(incoming);
+        String traceId = trusted != null ? trusted : TraceId.generate();
 
         MDC.put(TraceId.MDC_KEY, traceId);
         response.setHeader(TraceId.HEADER, traceId);
 
-        if (!trusted && StringUtils.hasText(incoming)) {
+        if (trusted == null && StringUtils.hasText(incoming)) {
             // 刻意不打印原值本身，只打长度 —— 那正是可能被用来伪造日志的内容
             log.warn("上游传来的 {} 不合规（长度={}），已改用服务端生成的 traceId={}",
                     TraceId.HEADER, incoming.length(), traceId);
@@ -74,19 +64,5 @@ public class TraceIdFilter extends OncePerRequestFilter {
         } finally {
             MDC.remove(TraceId.MDC_KEY);
         }
-    }
-
-    private static boolean isTrustworthy(String raw) {
-        if (!StringUtils.hasText(raw)) {
-            return false;
-        }
-        String value = raw.trim();
-        return value.length() <= MAX_LENGTH && SAFE_PATTERN.matcher(value).matches();
-    }
-
-    private static String generate() {
-        return UUID.randomUUID().toString()
-                .replace("-", "")
-                .substring(0, GENERATED_LENGTH);
     }
 }
