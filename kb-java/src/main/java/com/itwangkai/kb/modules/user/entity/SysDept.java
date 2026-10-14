@@ -1,6 +1,8 @@
 package com.itwangkai.kb.modules.user.entity;
 
+import com.baomidou.mybatisplus.annotation.FieldStrategy;
 import com.baomidou.mybatisplus.annotation.IdType;
+import com.baomidou.mybatisplus.annotation.TableField;
 import com.baomidou.mybatisplus.annotation.TableId;
 import com.baomidou.mybatisplus.annotation.TableName;
 import lombok.Data;
@@ -36,6 +38,18 @@ public class SysDept {
 
     private LocalDateTime createdAt;
 
+    /**
+     * 最后更新时间。<b>永远不由应用写入</b>，交给数据库的 {@code ON UPDATE CURRENT_TIMESTAMP(3)}。
+     *
+     * <p>{@code updateStrategy = NEVER} 不能去掉，理由与 {@code SysUser#updatedAt} 相同：
+     * {@code updateById(entity)} 会把实体里所有非 null 字段写进 SET，而实体是从库里查出来的，
+     * 这个字段一定非 null，于是被显式写回旧值、数据库的 ON UPDATE 永远不触发。
+     *
+     * <p>部门目前**没有编辑接口**（只有新建与查询，见文档 §3.2），所以这个坑眼下踩不到 ——
+     * 但它是个潜伏位：谁哪天加上"重命名部门 / 调整排序"，就会立刻复现。
+     * 与其那时候再去查一遍，不如现在把注解写上。
+     */
+    @TableField(updateStrategy = FieldStrategy.NEVER)
     private LocalDateTime updatedAt;
 
     private Integer deleted;

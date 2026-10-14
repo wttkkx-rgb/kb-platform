@@ -1,6 +1,8 @@
 package com.itwangkai.kb.modules.kb.entity;
 
+import com.baomidou.mybatisplus.annotation.FieldStrategy;
 import com.baomidou.mybatisplus.annotation.IdType;
+import com.baomidou.mybatisplus.annotation.TableField;
 import com.baomidou.mybatisplus.annotation.TableId;
 import com.baomidou.mybatisplus.annotation.TableName;
 import lombok.Data;
@@ -53,6 +55,18 @@ public class KbGrant {
 
     private LocalDateTime createdAt;
 
+    /**
+     * 最后更新时间。<b>永远不由应用写入</b>，交给数据库的 {@code ON UPDATE CURRENT_TIMESTAMP(3)}。
+     *
+     * <p>{@code updateStrategy = NEVER} 不能去掉，理由与 {@code SysUser#updatedAt} 相同：
+     * {@code updateById(entity)} 会把实体里所有非 null 字段写进 SET，而实体是从库里查出来的，
+     * 这个字段一定非 null，于是被显式写回旧值、数据库的 ON UPDATE 永远不触发。
+     *
+     * <p>授权目前只有"插入 / 逻辑删除 / 整批 replace（= 清空后重插）"三种动作，
+     * **没有 updateById 的路径**，所以这个坑眼下踩不到。留着它防的是以后加
+     * "改授权级别"（文档 §3.4 现在要求"提权必须先撤再授"，真做成 upsert 时就会用到 UPDATE）。
+     */
+    @TableField(updateStrategy = FieldStrategy.NEVER)
     private LocalDateTime updatedAt;
 
     private Integer deleted;

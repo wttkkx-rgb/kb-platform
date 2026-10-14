@@ -75,8 +75,10 @@ public class KbInfo {
      * 显式写回**旧值**，ON UPDATE 完全不生效，表现为"改了数据但 updated_at 不动"。
      * 列表是按 updated_at 倒序排的，这个 bug 会让刚改过的库沉在列表底部。
      *
-     * <p>（这个坑在 {@code sys_user} 上很可能已经存在 —— 那边的实体没有这个注解。
-     * 属于既有行为，不在本次改动范围里动它，免得把一个新功能提交变成"顺手改一处老代码"。）
+     * <p>（同一个坑 {@code SysUser} / {@code SysDept} / {@code KbGrant} 也都补上了这个注解 ——
+     * {@code SysUser} 那边是**真的会踩**：编辑用户 / 禁用 / 重置密码 / 自助改密四条路径
+     * 都是「先查出来、改几个字段、再 updateById」；另外两个暂时踩不到，属于潜伏位。
+     * 三个实体的注释互相引用，改一处记得看一眼另外两处。）
      */
     @TableField(updateStrategy = FieldStrategy.NEVER)
     private LocalDateTime updatedAt;

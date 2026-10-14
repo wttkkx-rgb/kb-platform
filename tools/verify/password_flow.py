@@ -30,6 +30,22 @@ BCrypt 每次加盐不同，哈希串必然变，别拿哈希串去对比。
 - 「非管理员调用返回 403」时故意让**目标 ID 等于登录人自己的 ID** ——
   这样如果 `@PreAuthorize` 没生效、真跑到方法体里，会先撞上"不能改自己"的 10001，
   断言就会红。用别人的 ID 是测不出鉴权是否在方法体之前执行的。
+
+## 为什么这里还要直连数据库查 `updated_at`
+
+改密会走 `SysUser` 的 `updateById`，而这个实体曾经缺 `@TableField(updateStrategy = NEVER)`，
+导致 `updated_at` 被显式写回**旧值**、MySQL 的 `ON UPDATE CURRENT_TIMESTAMP(3)` 永远不触发
+（现象：改了密码但 `updated_at` 一动不动）。这个坑**H2 测不出来** —— H2 没有 ON UPDATE 语义，
+`UpdatedAtNotWrittenOnUpdateTest` 只能断言"拼出来的 UPDATE 语句里不含 updated_at"，
+至于"不含之后数据库是否真的会填"，只有真库能回答。所以这里补最后那一步。
+
+四条受影响的路径里这里只覆盖两条（自助改密、管理员重置他人密码），另外两条
+（编辑用户、禁用）**不给单独的断言**，理由是它们和这两条调的是同一个 `SysUser` 的
+`updateById`，H2 那条测试已经在 SQL 层面把实体本身按住了；真库这边只需要证明
+"**换了这个实体，ON UPDATE 就会生效**"这件事一次。再补两条只是把同一次往返又做一遍，
+却要多出 nickname / status 的还原逻辑 —— 还原得越多，跑挂时留下脏数据的概率越大。
+
+没装 mysql 客户端时这几条打 `SKIP` 并计入跳过数，不会伪装成 PASS。
 """
 import json
 import os
@@ -39,6 +55,7 @@ import urllib.request
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from http_matrix import brief, call  # noqa: E402  （共用同一份禁用代理的 call）
+from lib.sqlcli import scalar  # noqa: E402  （共用同一份 mysql 客户端）
 
 BACKEND = os.environ.get("KB_BACKEND", "http://127.0.0.1:8081")
 NGINX = os.environ.get("KB_NGINX", "http://127.0.0.1")
@@ -52,6 +69,7 @@ TMP_ADMIN_PW = "AdminTmp.2026#ok"
 TMP_OTHER_PW = "OtherTmp.2026#ok"
 
 _failures = []
+_skipped = []
 
 
 def check(name, ok, extra=""):
@@ -59,6 +77,31 @@ def check(name, ok, extra=""):
         _failures.append(name)
     print("%s %s%s" % ("PASS" if ok else "FAIL", name, ("  | " + extra) if extra else ""))
     return ok
+
+
+def skip(name, reason=""):
+    """没法验 ≠ 验过了。既不计失败也不计通过，单独计数（沿用 kb_crud.py 的规矩）。"""
+    _skipped.append(name)
+    print("SKIP %s%s" % (name, ("  | " + reason) if reason else ""))
+    return False
+
+
+def db_updated_at(uid):
+    """直查 `sys_user.updated_at`。拿不到 mysql 客户端 / 查不到行都返回 None。
+
+    返回的是 `mysql -N -B` 吐出来的定宽字符串（`2026-10-11 13:18:52.346`），
+    固定 3 位小数、固定宽度，所以下面可以**直接比字符串大小**：
+    格式相同的前提下，字典序与时间先后是一致的。
+    """
+    return scalar("SELECT updated_at FROM sys_user WHERE id = %s;" % uid)
+
+
+def expect_updated_at_moved(name, uid, before):
+    """`updated_at` 是否真的往前走了（不是"变了"—— 要的是"新值更大"）。"""
+    after = db_updated_at(uid)
+    if before is None or after is None:
+        return skip(name, "拿不到 mysql 客户端或查不到 sys_user.id=%s" % uid)
+    return check(name, after > before, "before=%s after=%s" % (before, after))
 
 
 def code_of(raw):
@@ -141,6 +184,11 @@ def main():
                        {"oldPassword": "x", "newPassword": "y123456"})
         expect("未登录改密", 401, 10002, st, raw)
 
+        # 下面三次校验失败的改密都在 updateById 之前抛异常，所以库里的 updated_at 一动也不该动。
+        # 顺手把它钉住：万一以后有人把校验挪到写库之后，"失败的请求也改库"这种脏事
+        # 从返回码上是看不出来的。
+        a_before = db_updated_at(a_id)
+
         st, raw = put_pw("/api/auth/password", "wrong-old-pw", TMP_ADMIN_PW, a_tok)
         expect("原密码错 → 400/10001", 400, 10001, st, raw,
                also=lambda b: b.get("message") == "原密码不正确")
@@ -154,9 +202,20 @@ def main():
         st, raw = put_pw("/api/auth/password", ADMIN[1], "12345", a_tok)
         expect("新密码过短（5 位）→ 400/10001", 400, 10001, st, raw)
 
+        a_now = db_updated_at(a_id)
+        if a_before is None or a_now is None:
+            skip("  └ 三次失败的改密都没写库", "拿不到 mysql 客户端")
+        else:
+            check("  └ 三次失败的改密都没写库（updated_at 没动）", a_now == a_before,
+                  "before=%s after=%s" % (a_before, a_now))
+
         st, raw = put_pw("/api/auth/password", ADMIN[1], TMP_ADMIN_PW, a_tok)
         expect("正确原密码 → 200/0", 200, 0, st, raw)
         touched_admin = True
+
+        # ★ 这一条是本次修 `SysUser.updatedAt` 的真库验收，H2 覆盖不到，理由见文件头。
+        expect_updated_at_moved("  └ 改密后 sys_user.updated_at 真的往前走（ON UPDATE 生效）",
+                                a_id, a_now if a_now is not None else a_before)
 
         st, raw = me(a_tok)
         expect("  └ 成功后【本次这个】token 也 401", 401, 10002, st, raw)
@@ -174,9 +233,15 @@ def main():
         st, raw = reset_pw(a_id, TMP_OTHER_PW, z_tok)
         expect("非管理员（目标=自己）→ 403/10003，证明鉴权在方法体之前", 403, 10003, st, raw)
 
+        z_before = db_updated_at(z_id)
+
         st, raw = reset_pw(z_id, TMP_OTHER_PW, a_tok)
         expect("管理员重置他人 → 200/0", 200, 0, st, raw)
         touched[z_id] = ZHANG[0]
+
+        # 第二条真库断言：这条路径走的是同一个 SysUser#updateById，
+        # 两条都验是为了防"某一条路径单独绕开了实体去写库"（比如自己拼 UPDATE）。
+        expect_updated_at_moved("  └ 重置后 sys_user.updated_at 也往前走", z_id, z_before)
 
         st, raw = me(z_tok)
         expect("  └ 目标用户旧 token 立即 401", 401, 10002, st, raw)
@@ -254,9 +319,12 @@ def main():
     if not ok_all:
         print("!! 有账号没还原成功，请手工核对 sys_user 表")
 
-    print("\n%s（失败 %d）" % ("ALL PASS" if not _failures else "HAS FAILURES", len(_failures)))
+    print("\n%s（失败 %d，跳过 %d）" % (
+        "ALL PASS" if not _failures else "HAS FAILURES", len(_failures), len(_skipped)))
     for f in _failures:
         print("  - %s" % f)
+    for s in _skipped:
+        print("  SKIP: %s" % s)
     return 1 if _failures else 0
 
 

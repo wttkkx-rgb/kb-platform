@@ -219,9 +219,9 @@ curl --noproxy '*' http://127.0.0.1/api/health
 
 ## 验证脚本
 
-自动化部分：`cd kb-java && mvn test`，147 条（含 actuator 暴露面、登录限流、客户端 IP 解析、
-改密流程、知识库 CRUD、知识库授权、内部回调闸门、异常映射、分页、MyBatis-Plus 装配），
-全部走 H2 内存库，不依赖本机 MySQL。
+自动化部分：`cd kb-java && mvn test`，151 条（含 actuator 暴露面、登录限流、客户端 IP 解析、
+改密流程、知识库 CRUD、知识库授权、内部回调闸门、更新时间字段不被写回、异常映射、分页、
+MyBatis-Plus 装配），全部走 H2 内存库，不依赖本机 MySQL。
 
 真机部分在 `tools/verify/` 下，十个零依赖脚本（HTTP 状态码矩阵、改密流程、知识库 CRUD、
 知识库授权、内部回调闸门、用户/部门管理页、知识库页、未实现接口的页面提示、401 即时跳转、
@@ -230,7 +230,7 @@ curl --noproxy '*' http://127.0.0.1/api/health
 ```bash
 python tools/verify/http_matrix.py       # 9 条契约 × 直连后端/经 nginx 两个入口
 python tools/verify/internal_gate.py     # /internal/** 闸门 17 条 × 直连后端/经 nginx
-python tools/verify/password_flow.py     # 改密 25 条，跑完自动把种子密码改回去
+python tools/verify/password_flow.py     # 改密 29 条（含真库断言 updated_at 真的往前走），跑完自动把种子密码改回去
 python tools/verify/kb_crud.py           # 知识库 CRUD 34 条，会真的往 MySQL 插/删几行
 python tools/verify/kb_authorize.py      # 授权 50 条，同样会动真库、跑完清干净
 node   tools/verify/ui_users.cjs         # 用户/部门管理页 37 条：真登录、真点、真建一个用户
@@ -381,16 +381,22 @@ python tools/verify/static_proxy.py --root kb-web/dist   # 反向回退用的静
   mtime 是旧值，Maven 增量编译会据此认为 class 没过期，于是**继续跑带旧逻辑的 class**。
   症状是"改了代码但行为没变"，或反向回退时"还原了却还是红的"。
   验证某个改动是否真的生效，最省事的办法是 `mvn -o clean test` 或先 `touch`。
-- **`updated_at` 不会自己往前走，除非你主动放它走**（2026-10-12 真库实测）：
+- **`updated_at` 不会自己往前走，除非你主动放它走**（2026-10-12 首次实测，2026-10-14 补全）：
   MySQL 的 `ON UPDATE CURRENT_TIMESTAMP` 只在**该列不出现在 UPDATE 的 SET 子句里**时才触发，
   而 MyBatis-Plus 的 `updateById(entity)` 会把实体上每个非空字段都拼进 SET ——
   于是"查出来 → 改一个字段 → 整个存回去"这个最常见写法，会把**查出来的那个陈旧的 `updatedAt`**
   一起写回去，`ON UPDATE` 永不生效。
   修法是在实体上标 `@TableField(updateStrategy = FieldStrategy.NEVER)`，
-  让 MP 不把这一列写进 SET（`modules/kb` 的 `KbInfo.updatedAt` 就是这么做的，
-  实测 `13:21:00.633 → 13:21:01.108`）。
-  **`sys_user.updatedAt` 至今仍有这个潜在缺陷**（实测改完昵称，`updated_at` 纹丝不动），
-  本轮有意没动它 —— 那是既有行为，不该混在知识库这个 feature 提交里悄悄改掉。
+  让 MP 不把这一列写进 SET。**四个有 `updatedAt` 的实体现在都标了**
+  （`KbInfo` 2026-10-12、`SysUser`/`SysDept`/`KbGrant` 2026-10-14）。
+  其中 `SysUser` 是**真的会踩**：编辑用户、禁用、管理员重置密码、自助改密四条路径
+  都是"先查出来再 `updateById`"；另外两个眼下没有 UPDATE 路径，属于潜伏位。
+  这个坑**H2 测不出来**（H2 没有 `ON UPDATE` 语义），H2 只能断言"拼出来的 SQL 里不含
+  `updated_at`"（`UpdatedAtNotWrittenOnUpdateTest`），"不含之后数据库是否真的会填"
+  必须由真库回答 —— `password_flow.py` 里那两条断言就是干这个的。
+  反面证据留档：同一份 `password_flow.py` 在**加注解之前构建**的 8081 上跑，
+  两次改密之后 `updated_at` 都还是种子值 `2026-10-11 13:18:52.346`（红）；
+  在带注解的新构建上跑同一份脚本，变成 `2026-10-14 17:43:50.558`（绿）。
 - **nginx 在 Windows 是前台进程，而且会被沙箱在两次工具调用之间回收**：
   从工具里直接跑 `nginx.exe` 会被 SIGTERM（"启动成功"只是假象），
   用普通 `subprocess.run` 也一样。可行的做法是

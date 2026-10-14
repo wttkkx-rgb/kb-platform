@@ -15,7 +15,7 @@
 - **断言落在具体元素/具体字段上**，不拿整页文本蒙。
 - 关键修复要能**反向回退**证明断言会变红（`static_proxy.py` 就是给这件事用的）。
 
-## 十个脚本 + 一个共用模块
+## 十个脚本 + 两个共用模块
 
 ### `http_matrix.py` —— HTTP 状态码 / 业务码矩阵
 
@@ -156,9 +156,12 @@ KB_APP=http://localhost/login node tools/verify/ui_kb.cjs     # 走 nginx
 改密是**有状态**的：写库、作废 token，跑完必须还原，中途失败也必须还原 ——
 两种形态混在一个文件里，还原逻辑会缠住矩阵，所以单开一个。
 
-25 条断言，覆盖 `PUT /api/auth/password`（须验原密码）与
+29 条断言（直连后端；经 nginx :80 再跑 4 条 → 33 条），覆盖
+`PUT /api/auth/password`（须验原密码）与
 `PUT /api/users/{id}/password`（管理员重置他人、**不许改自己**），
 直连 8081 与经 nginx :80 各跑一遍。
+（2026-10-14 从 26 条涨到 29 条：多了两条 `sys_user.updated_at` 真库断言
+和一条"三次失败的改密都没写库"。）
 
 ```bash
 python tools/verify/password_flow.py
@@ -168,6 +171,17 @@ KB_SKIP_NGINX=1 python tools/verify/password_flow.py
 它会在 `finally` 里把 admin / zhangsan / lisi 的密码改回 `admin123456`，
 结尾再自检三个账号都能登录。**跑完务必看结尾那段自检**，它绿了才算还原成功。
 
+**这个脚本是唯一一个不碰知识库、却需要 mysql 客户端的**（2026-10-14 起）：它直连库
+查 `sys_user.updated_at`，验"改完密码这个字段真的往前走了"。原因见
+`UpdatedAtNotWrittenOnUpdateTest` 的类注释 —— H2 没有 `ON UPDATE CURRENT_TIMESTAMP`
+语义，只能断言"拼出来的 SQL 不含 `updated_at`"，至于数据库会不会真的填上，只有真库能答。
+拿不到客户端时这几条打 `SKIP` 并计入跳过数，**不会伪装成 PASS**。
+
+> 只覆盖四条受影响路径里的两条（自助改密、管理员重置他人密码）。另外两条
+> （编辑用户、禁用）不给单独断言，因为它们和这两条调的是同一个 `SysUser#updateById`，
+> 而 H2 那条测试已经在 SQL 层面把实体本身按住了。再补只是把同一次往返重做一遍，
+> 却要多出 nickname / status 的还原逻辑 —— 还原越多，跑挂时留脏数据的概率越大。
+
 > 还原是「值」还原，不是「哈希串」还原 —— BCrypt 每次加盐不同，哈希必然变，
 > 别拿哈希串去对比。
 
@@ -175,6 +189,9 @@ KB_SKIP_NGINX=1 python tools/verify/password_flow.py
 「失败后原 token 仍可用」「成功后**本次这个** token 也 401」「管理员不能重置自己」
 「非管理员调用的目标 ID 故意取成登录人自己」（这样 `@PreAuthorize` 若没在方法体
 之前执行，会先撞上"不能改自己"的 10001 而变红）。
+还有一条顺手的：「三次失败的改密都没写库」—— 三条校验失败的请求都在 `updateById`
+之前抛异常，所以 `updated_at` 一动也不该动。没有这条的话，将来把校验挪到写库之后，
+"失败的请求也改库"这种脏事从返回码上是看不出来的。
 
 ### `kb_crud.py` —— 知识库 CRUD 与权限边界（真库）
 
@@ -200,8 +217,9 @@ KB_SKIP_NGINX=1 python tools/verify/kb_crud.py
   owner 天然有 MANAGE，"INTERNAL 只给 READ、不给 MANAGE"那条断言会永远绿（空转）。
 - 第 6 节的 DEPT 授权是**临时夹具，用完当场撤**，并顺带断言"撤掉后 admin 又读不到了"。
   不撤的话第 7 节"经反代的越权详情"会因为 admin 已经合法可读而永远 200。
-- 第 4 节的 `编辑后 updated_at 变化` 是**这个脚本在 H2 之外唯一能提供的价值** ——
+- 第 4 节的 `编辑后 updated_at 变化` 是**这个脚本在 H2 之外的核心价值** ——
   H2 没有 `ON UPDATE CURRENT_TIMESTAMP`，这条只有真库能验。
+  （`password_flow.py` 从 2026-10-14 起也有一条同类断言，验的是 `sys_user`。）
 
 ### `kb_authorize.py` —— 知识库授权（真库）
 
@@ -224,6 +242,27 @@ KB_SKIP_NGINX=1 python tools/verify/kb_authorize.py
 和 `kb_crud.py` 一样会动真库（自己建库、加授权），结尾用
 `DELETE ...?force=true` 删掉自己建的库再物理清掉测试行，并核对四张表回到 0 行。
 没装 mysql 客户端时依赖 SQL 的那几条会 `SKIP`，不会伪装成 PASS。
+
+### `lib/sqlcli.py` —— 共用的 mysql 命令行客户端
+
+`kb_crud.py` / `kb_authorize.py` / `password_flow.py` 都有一两句"直查库里那一行"的
+需求（`updated_at` 变没变、`deleted` 是 0 还是 1）。这台机器上没有装
+mysql-connector / PyMySQL，但 `D:/MySQL/Server/bin/mysql.exe` 一直在 —— 所以走
+命令行客户端 + `-N -B`（不输出列名、制表符分隔），拿回来就是好解析的纯文本。
+
+```python
+from lib.sqlcli import scalar, sql, sql_ready
+if sql_ready():
+    before = scalar("SELECT updated_at FROM kb_info WHERE id = %s;" % kb_id)
+```
+
+**规矩是"拿不到客户端就 SKIP，不许 FAIL 也不许 PASS"**：`sql_ready()` 为假时调用方
+打印 `SKIP` 并计入跳过数（三个脚本结尾都会把跳过数写出来）。理由是这类断言验的是
+**MySQL 特有行为**，换台没装客户端的机器不代表代码有问题 —— 但也绝不能算通过，
+否则"全绿"两个字的含义就被稀释了。
+
+> 2026-10-14 之前这三个函数在两个脚本里各抄了一份完全相同的实现，
+> `password_flow.py` 要用的时候才抽出来（重构与新增断言分成了两个提交）。
 
 ### `lib/cdp.js` —— 共用的 CDP 驱动
 
@@ -281,8 +320,8 @@ git checkout HEAD -- kb-web/src/api/http.js kb-web/src/router/index.js
 | `KB_GATEWAY` | internal_gate | `http://127.0.0.1` | 网关地址（验 `/internal/**` 被 nginx 挡） |
 | `KB_INTERNAL_TOKEN` | internal_gate | `application-dev.yml` 里那个公开开发默认值 | 内部共享密钥，改过 dev 配置就要跟着改 |
 | `KB_ADMIN_USER` / `KB_ADMIN_PASS` | http_matrix, ui_check, ui_users, password_flow, kb_crud, kb_authorize, internal_gate | `admin` / `admin123456` | 种子账号 |
-| `KB_MYSQL` | kb_crud, kb_authorize, ui_kb | `D:/MySQL/Server/bin/mysql.exe` | mysql 客户端路径 |
-| `KB_DB` / `KB_DB_USER` / `KB_DB_PASS` | kb_crud, kb_authorize, ui_kb | `kb_platform` / `root` / `1234` | 直连库用的凭据 |
+| `KB_MYSQL` | kb_crud, kb_authorize, password_flow, ui_kb | `D:/MySQL/Server/bin/mysql.exe` | mysql 客户端路径（`lib/sqlcli.py` 读它） |
+| `KB_DB` / `KB_DB_USER` / `KB_DB_PASS` | kb_crud, kb_authorize, password_flow, ui_kb | `kb_platform` / `root` / `1234` | 直连库用的凭据 |
 | `KB_USER2_USER` / `KB_USER2_PASS` | password_flow | `zhangsan` / `admin123456` | 被重置的目标账号 |
 | `KB_USER3_USER` / `KB_USER3_PASS` | password_flow | `lisi` / `admin123456` | 收尾自检用的第三个账号 |
 | `KB_APP` | ui_check, ui_401, ui_users, ui_kb | ui_check/ui_401: `http://localhost/login`；ui_users/ui_kb: `http://127.0.0.1:5173/login` | 应用入口 |
@@ -317,10 +356,16 @@ git checkout HEAD -- kb-web/src/api/http.js kb-web/src/router/index.js
   （脚本里那几个 `DEPT_*` 常量是写死的）；
   ③`/api/kb/{id}/authorize` 的三个路径没改。
   第 ⑨ 节会自动判 `SKIP` 而不是 FAIL。
-- `password_flow.py` 依赖三件事，任一条变了它就会在**第 0 步基线**就红：
+- `password_flow.py` 依赖四件事，前三条任一条变了它就会在**第 0 步基线**就红：
   ①V3 种子里的 `admin` / `zhangsan` / `lisi` 还在且能登录；②他们的密码仍是 `admin123456`；
-  ③`PUT /api/auth/password` 与 `PUT /api/users/{id}/password` 的路径没改。
+  ③`PUT /api/auth/password` 与 `PUT /api/users/{id}/password` 的路径没改；
+  ④本机能连 MySQL（这条**只是让 `updated_at` 那几条 SKIP**，不会变红）。
   它红在第 0 步时，先怀疑这三个前提，别急着怀疑改密逻辑 —— 逻辑的断言都在第 1、2 步。
+  > **第 0 步红在 `lisi` 上，先去看 `ui_users.cjs`。** 2026-10-13 那版 `ui_users.cjs`
+  > 在表格行按钮上点空过，把 `lisi` 的密码重置成了 `Reset654321` 且没还原；
+  > 一直留到 2026-10-14 才发现（`sys_user.updated_at` 也停在那一晚，是这次查
+  > `updated_at` 缺陷时顺带看出来的）。现在的 `ui_users.cjs` 加了"第一行必须是自己刚建的
+  > 用户"这道闸，但**历史污染不会自己消失**，只能靠 `PUT /api/users/3/password` 改回来。
 - `ui_check.cjs` 的断言在 `★ 断言集中在下面这一块` 那一段，要跟着里程碑改。
   **注意 `KB_ROUTE` 和 `KB_ENDPOINT` 必须一起换**：前者是"打开哪一页"，
   后者是"这一页依赖的、目前还没实现的接口"。只换一个会出现"页面里根本没有这个接口

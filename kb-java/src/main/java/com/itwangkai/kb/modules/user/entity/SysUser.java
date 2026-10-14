@@ -1,6 +1,8 @@
 package com.itwangkai.kb.modules.user.entity;
 
+import com.baomidou.mybatisplus.annotation.FieldStrategy;
 import com.baomidou.mybatisplus.annotation.IdType;
+import com.baomidou.mybatisplus.annotation.TableField;
 import com.baomidou.mybatisplus.annotation.TableId;
 import com.baomidou.mybatisplus.annotation.TableName;
 import lombok.Data;
@@ -15,9 +17,13 @@ import java.time.LocalDateTime;
  *   <li><b>{@code id} 用 {@link IdType#ASSIGN_ID}（雪花）</b>，与 {@code application-dev.yml}
  *       里的 {@code id-type: ASSIGN_ID} 一致。表里主键没有 AUTO_INCREMENT，
  *       所以这个注解不能省，否则插入会报 {@code Field 'id' doesn't have a default value}。</li>
- *   <li><b>{@code createdAt}/{@code updatedAt} 由数据库默认值填充</b>（{@code DEFAULT CURRENT_TIMESTAMP(3)}
- *       与 {@code ON UPDATE CURRENT_TIMESTAMP(3)}）。MyBatis-Plus 默认只把非 null 字段写进
- *       INSERT/UPDATE，这里保持 null 就会走数据库默认值，不用额外写 MetaObjectHandler。</li>
+ *   <li><b>{@code createdAt} 交给数据库默认值</b>（{@code DEFAULT CURRENT_TIMESTAMP(3)}）：
+ *       INSERT 时实体里它是 null，而 MyBatis-Plus 默认只把非 null 字段写进语句，
+ *       于是走数据库默认值，不用额外写 {@code MetaObjectHandler}。</li>
+ *   <li><b>{@code updatedAt} 相反，必须带 {@code updateStrategy = NEVER}</b> ——
+ *       理由见该字段上的注释。UPDATE 路径的实体是从库里查出来的，
+ *       {@code updatedAt} 一定非 null，不加注解就会被显式写回旧值，
+ *       数据库那边的 {@code ON UPDATE} 就永远不触发。</li>
  *   <li><b>{@code deleted} 是逻辑删除列</b>，由 {@code application-dev.yml} 里的
  *       {@code mybatis-plus.global-config.db-config.logic-delete-field: deleted} 全局接管，
  *       所以不需要 {@code @TableLogic} 注解。删库操作实际是 {@code UPDATE ... SET deleted=1}。</li>
@@ -54,6 +60,23 @@ public class SysUser {
 
     private LocalDateTime createdAt;
 
+    /**
+     * 最后更新时间。<b>这个字段永远不由应用写入</b>，交给数据库的
+     * {@code ON UPDATE CURRENT_TIMESTAMP(3)}。
+     *
+     * <p><b>{@code updateStrategy = NEVER} 不能去掉</b>，原因是 MySQL 的语义：
+     * ON UPDATE 只在「该列没有出现在 SET 子句里」时才自动填值。而
+     * {@code updateById(entity)} 会把实体里所有非 null 字段都写进 SET ——
+     * 实体是从库里查出来的，{@code updatedAt} 一定非 null，于是它被显式写回
+     * <b>旧值</b>，ON UPDATE 完全不生效，表现为"改了数据但 updated_at 不动"。
+     *
+     * <p>这不是理论风险：{@code UserServiceImpl.update / disable / resetPassword}
+     * 与 {@code AuthServiceImpl.changePassword} 四条路径都是「先 selectById 查出来、
+     * 改几个字段、再 updateById 回去」，全都会踩。
+     * （H2 测不出来 —— 它没有 ON UPDATE 语义，所以只有真库验证能证明这件事，
+     * 见 {@code tools/verify/password_flow.py} 末尾那条断言。）
+     */
+    @TableField(updateStrategy = FieldStrategy.NEVER)
     private LocalDateTime updatedAt;
 
     private Integer deleted;
