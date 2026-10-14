@@ -94,8 +94,24 @@ class Cdp {
   }
 
   async navigate(url, settleMs = 2500) {
-    await this.send('Page.navigate', { url })
+    const res = await this.send('Page.navigate', { url })
     await sleep(settleMs)
+
+    // 打开失败时必须在这里点破，别让脚本继续往下跑。
+    //
+    // 踩过（2026-10-14）：目标入口没起（比如默认的 `http://localhost/login` 走 80 端口，
+    // 而 nginx 没开），页面会停在错误页/空白页上，此时脚本里第一句
+    // `sessionStorage.clear()` 就抛 `SecurityError: Failed to read the 'sessionStorage'
+    // property from 'Window': Access is denied` —— 报错看着像前端代码坏了，其实只是
+    // 服务没起。`Page.navigate` 的返回值里带 `errorText`（如 `net::ERR_CONNECTION_REFUSED`），
+    // 用它判断最准。
+    if (res && res.errorText) {
+      throw new Error(
+        `打开 ${url} 失败：${res.errorText}\n` +
+          `        服务起来了吗？入口不对就用 KB_APP=<url> 指定（例如 ` +
+          `KB_APP=http://127.0.0.1:5173/login 走 Vite，KB_APP=http://localhost/login 走 nginx:80）`,
+      )
+    }
   }
 
   /**
