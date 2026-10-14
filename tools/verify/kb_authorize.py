@@ -38,23 +38,18 @@
 """
 import json
 import os
-import subprocess
 import sys
 import urllib.parse
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from http_matrix import brief, call  # noqa: E402  （共用同一份禁用代理的 call）
+from lib.sqlcli import scalar, sql, sql_ready  # noqa: E402  （共用同一份 mysql 客户端）
 
 BACKEND = os.environ.get("KB_BACKEND", "http://127.0.0.1:8081")
 NGINX = os.environ.get("KB_NGINX", "http://127.0.0.1")
 SKIP_NGINX = os.environ.get("KB_SKIP_NGINX") == "1"
 
 PASSWORD = os.environ.get("KB_ADMIN_PASS", "admin123456")
-
-MYSQL = os.environ.get("KB_MYSQL", "D:/MySQL/Server/bin/mysql.exe")
-DB = os.environ.get("KB_DB", "kb_platform")
-DB_USER = os.environ.get("KB_DB_USER", "root")
-DB_PASS = os.environ.get("KB_DB_PASS", "1234")
 
 DEPT_ROOT = 1000      # 总公司，admin 在这里
 DEPT_TECH = 1001      # 技术部，zhangsan 在这里
@@ -133,45 +128,6 @@ def port_open(base):
         return s.connect_ex((host, port)) == 0
     finally:
         s.close()
-
-
-# ----------------------------------------------------------------------
-# mysql 客户端
-# ----------------------------------------------------------------------
-
-_sql_ok = None
-
-
-def sql_ready():
-    global _sql_ok
-    if _sql_ok is None:
-        if not os.path.exists(MYSQL):
-            _sql_ok = False
-        else:
-            _sql_ok = sql("SELECT 1;") is not None
-    return _sql_ok
-
-
-def sql(statements, as_lines=True):
-    try:
-        r = subprocess.run(
-            [MYSQL, "-u" + DB_USER, "-p" + DB_PASS, "--default-character-set=utf8mb4",
-             "-N", "-B", DB, "-e", statements],
-            capture_output=True)
-    except Exception:  # noqa: BLE001
-        return None
-    if r.returncode != 0:
-        print("   [mysql] %s" % r.stderr.decode("utf-8", "replace").strip()[:200])
-        return None
-    out = r.stdout.decode("utf-8", "replace")
-    return [l for l in out.splitlines() if l.strip()] if as_lines else out
-
-
-def scalar(statement):
-    lines = sql(statement)
-    if not lines:
-        return None
-    return lines[0].split("\t")[0]
 
 
 # ----------------------------------------------------------------------
