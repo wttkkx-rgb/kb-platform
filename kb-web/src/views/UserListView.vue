@@ -205,7 +205,12 @@ async function onSubmitForm() {
     dialogVisible.value = false
     await load()
   } catch (e) {
-    ElMessage.error(e?.displayMessage || e?.message || '保存失败')
+    // ⚠️ 这个文件里 4 处 catch 都是同一个写法，别改回 `ElMessage.error(e?.displayMessage || ...)`：
+    // `api/http.js` 对**所有**被拒的请求已经用后端 message 弹过 toast 了，而它挂上来的
+    // `displayMessage` 就是那句中文译稿。页面再弹一次，屏幕上会同时出现两条一样的红字
+    // （实测确认过同类场景），看起来像撞了两个错误。
+    // 只有拿不到 `displayMessage`（说明不是 axios 拒绝、而是本组件自己抛的）才自己提示。
+    if (!e?.displayMessage) ElMessage.error(e?.message || '保存失败')
   } finally {
     submitting.value = false
   }
@@ -228,7 +233,7 @@ async function onDisable(row) {
     ElMessage.success('已禁用')
     await load()
   } catch (e) {
-    ElMessage.error(e?.displayMessage || e?.message || '禁用失败')
+    if (!e?.displayMessage) ElMessage.error(e?.message || '禁用失败')
   }
 }
 
@@ -239,7 +244,7 @@ async function onEnable(row) {
     ElMessage.success('已启用')
     await load()
   } catch (e) {
-    ElMessage.error(e?.displayMessage || e?.message || '启用失败')
+    if (!e?.displayMessage) ElMessage.error(e?.message || '启用失败')
   }
 }
 
@@ -283,7 +288,7 @@ async function onResetPwd() {
     pwdVisible.value = false
     ElMessage.success('密码已重置，请把新密码告知该用户')
   } catch (e) {
-    ElMessage.error(e?.displayMessage || e?.message || '重置失败')
+    if (!e?.displayMessage) ElMessage.error(e?.message || '重置失败')
   } finally {
     pwdSubmitting.value = false
   }

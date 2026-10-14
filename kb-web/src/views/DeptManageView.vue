@@ -88,7 +88,9 @@ async function onSubmit() {
     ElMessage.success('部门已创建')
     await load()
   } catch (e) {
-    ElMessage.error(e?.displayMessage || e?.message || '创建失败')
+    // http.js 已经用后端 message 弹过提示了 —— 这里再弹一次会变成两条一样的红字
+    // （同 UserListView 里的说明）
+    if (!e?.displayMessage) ElMessage.error(e?.message || '创建失败')
   } finally {
     submitting.value = false
   }

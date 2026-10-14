@@ -83,8 +83,12 @@ async function onSubmit() {
   } catch (e) {
     // 改密失败时后端刻意返回业务码 10001 + HTTP 400，**不是** 401 ——
     // 前端把 401 当"登录态失效"会清 token 把人踢回登录页，
-    // 那样打错一个原密码字母就被弹出去，体验很差。这里只需把原因显示出来。
-    ElMessage.error(e?.displayMessage || e?.message || '修改失败')
+    // 那样打错一个原密码字母就被弹出去，体验很差。
+    //
+    // 而"把原因显示出来"这件事 http.js 已经做了（它拿后端 message 弹的 toast，
+    // `displayMessage` 就是那句中文）。这里再弹一次，屏幕上会同时出现**两条
+    // 一模一样的红字**（实测确认过同类场景），看起来像撞了两个错误。
+    if (!e?.displayMessage) ElMessage.error(e?.message || '修改失败')
   } finally {
     submitting.value = false
   }
