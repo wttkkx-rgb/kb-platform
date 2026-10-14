@@ -210,7 +210,9 @@ curl --noproxy '*' http://127.0.0.1/api/health
 | 用户与部门管理接口（写操作需 `KB_ADMIN`） | ✅ |
 | 知识库接口 `/api/kb`（列表 / 详情 / 新建 / 编辑 / 删除，含可见性与 `MANAGE` 判定） | ✅ 未授权时按「owner / INTERNAL 可读 / USER 授权 / DEPT 授权（可含子部门）」四路取并集；列表项含 **`myPermLevel`**（对文档 §3.3.2 的契约补充，一次批量查询算完，不做 N+1） |
 | 知识库授权接口 `/api/kb/{id}/authorize`（批量授权 / 名单 / 取消） | ✅ 部分成功走 `failedItems`；`Idempotency-Key` **只收不生效**，见「已知环境注意事项」 |
-| 内部回调闸门 `/internal/**`（`X-Internal-Token` 共享密钥） | ✅ 密钥缺失/过短**直接启动失败**；nginx 层再封一次（一律 404）。**`#36`/`#37` 两个回调 Controller 还没实现**，密钥带对时目前是 404 + `10004` |
+| 内部回调闸门 `/internal/**`（`X-Internal-Token` 共享密钥） | ✅ 密钥缺失/过短**直接启动失败**；nginx 层再封一次（一律 404） |
+| 内部回调 `#36`（解析 / 向量化进度回调） | ✅ 密钥对了才进得来。驱动 `PENDING→PARSING→EMBEDDING→READY/FAILED` 状态机（`modules/doc/DocStatusMachine`），条件更新走手写 SQL `KbDocMapper#applyStatus`。**响应 `data` 是 `{accepted, applied, reason}`**，是对文档 §3.7.1 的契约补充 |
+| 内部回调 `#37`（检索日志上报） | ✅ 落 `ai_retrieval_log`（append-only）。**辅助字段一律降级落库、不拒收整条**（只有 `question`/`hit`/`rejected`/`latencyMs` 缺失或 `latencyMs` 为负才 `10001`）—— bad case 恰恰和异常数据高度相关，整条拒掉会丢掉最有价值的样本 |
 | Java → Python 出站调用（`ai/AiClient`：ingest / retrieve / chat SSE） | ✅ 契约按文档 §4.1~§4.4 建好并验过（真起 HTTP 桩）；出站带 `X-Trace-Id`（这一步以前是缺的）。**目前还没有调用方** —— `/api/doc`、`/api/ai` 整片接口未实现 |
 | 文档 / 问答接口（`/api/doc`、`/api/chat`） | ❌ 目前只有 `/api/health`、`/api/auth/**`、`/api/depts/**`、`/api/users/**`、`/api/kb/**` |
 | `kb-ai`（Python AI 服务） | ❌ 目录还没建 |
@@ -220,11 +222,11 @@ curl --noproxy '*' http://127.0.0.1/api/health
 
 ## 验证脚本
 
-自动化部分：`cd kb-java && mvn test`，176 条（含 actuator 暴露面、登录限流、客户端 IP 解析、
-改密流程、知识库 CRUD、知识库授权、内部回调闸门、更新时间字段不被写回、异常映射、分页、
-MyBatis-Plus 装配、调用 Python 的出站客户端与 `AiClient` 契约），全部走 H2 内存库，
-不依赖本机 MySQL。**出站契约那两条会真起 HTTP 桩**（`com.sun.net.httpserver`，
-只监听回环地址、端口由系统分配），跑完即关。
+自动化部分：`cd kb-java && mvn test`，206 条（含 actuator 暴露面、登录限流、客户端 IP 解析、
+改密流程、知识库 CRUD、知识库授权、内部回调闸门、内部回调 `#36`/`#37`（30 条）、
+更新时间字段不被写回、异常映射、分页、MyBatis-Plus 装配、调用 Python 的出站客户端与
+`AiClient` 契约），全部走 H2 内存库，不依赖本机 MySQL。**出站契约那两条会真起 HTTP 桩**
+（`com.sun.net.httpserver`，只监听回环地址、端口由系统分配），跑完即关。
 
 真机部分在 `tools/verify/` 下，十个零依赖脚本（HTTP 状态码矩阵、改密流程、知识库 CRUD、
 知识库授权、内部回调闸门、用户/部门管理页、知识库页、未实现接口的页面提示、401 即时跳转、
@@ -232,7 +234,7 @@ MyBatis-Plus 装配、调用 Python 的出站客户端与 `AiClient` 契约）�
 
 ```bash
 python tools/verify/http_matrix.py       # 9 条契约 × 直连后端/经 nginx 两个入口
-python tools/verify/internal_gate.py     # /internal/** 闸门 17 条 × 直连后端/经 nginx
+python tools/verify/internal_gate.py     # /internal/** 闸门 + #36/#37 契约，31 条通过 / 1 组跳过，× 直连后端 / 经 nginx
 python tools/verify/password_flow.py     # 改密 29 条（含真库断言 updated_at 真的往前走），跑完自动把种子密码改回去
 python tools/verify/kb_crud.py           # 知识库 CRUD 34 条，会真的往 MySQL 插/删几行
 python tools/verify/kb_authorize.py      # 授权 50 条，同样会动真库、跑完清干净
@@ -247,6 +249,11 @@ python tools/verify/static_proxy.py --root kb-web/dist   # 反向回退用的静
 > 以及 `ON UPDATE CURRENT_TIMESTAMP` 的行为），所以业务接口改动**必须**用
 > `kb_crud.py` / `kb_authorize.py` 在真库上再跑一遍 —— 前者的第 4 节就专门断言
 > "编辑后 `updated_at` 真的往前走了"，后者专门验手写 SQL 里的 `deleted = 0` 有没有漏。
+> 内部回调那两节同理：`internal_gate.py` 的 E 组（10 条）只有在能连上真库时才跑，
+> 钉的是两件 H2 给不出的事 —— **`kb_doc.updated_at` 会被手写 UPDATE 推前**
+> （`applyStatus` 的 `<set>` 里刻意不列 `updated_at`，`ON UPDATE` 这才真的生效），
+> 以及 **`ai_retrieval_log.segment_ids` 是合法 JSON**（`JSON_VALID` / `JSON_LENGTH` / `JSON_EXTRACT`
+> 三条都验）。拿不到 mysql 客户端时整组打 `SKIP`，不伪装成 PASS。
 >
 > `ui_users.cjs` 会**真的建一个用户并改他**（后端没有删除用户的接口，只有禁用），
 > 跑完要按脚本头部注释里那行 SQL 把它物理删掉。它自带一条保护：
@@ -259,10 +266,11 @@ python tools/verify/static_proxy.py --root kb-web/dist   # 反向回退用的静
 > "库里有文档"（文档模块还没实现），所以直接用 `kb_doc` 插一行夹具；
 > 拿不到 mysql 客户端时那几条会打 `SKIP`，**不会伪装成 PASS**。
 >
-> `internal_gate.py` 是唯一一个**只读**的真机脚本：它只发请求、不写库
-> （会登一次 `admin`，但登录不落任何行）。它需要一个真数据库 ——
-> 那条"合法 JWT 也不能过闸门"的断言要真的登录拿 token，
-> H2 里没有种子用户，跑不起来。
+> `internal_gate.py` 会登一次 `admin`（登录不落任何行），A~C 组**只发请求、不写库**；
+> 但 2026-10-14 起多了个 **E 组**：它必须连真库，会自建一行 `kb_doc` 靶子（id `9900000000001`）
+> 和一条 `ai_retrieval_log`，跑完自己 `DELETE` 掉并核对剩 0 行。所以它现在**不是**只读脚本了。
+> 它需要真库是因为两组证据 H2 给不出：状态机的版本 / 幂等行为要真的写进 MySQL 才看得见，
+> 以及上面那条 `ON UPDATE` 与 JSON 列。拿不到 mysql 客户端时 E 组整组打 `SKIP`。
 
 ## 已知环境注意事项
 
@@ -329,8 +337,10 @@ python tools/verify/static_proxy.py --root kb-web/dist   # 反向回退用的静
   第二层在 nginx：`location ^~ /internal/` 一律 `return 404`（落实文档 §1.1
   "网关层禁止外网暴露"），请求根本到不了后端，**即使带着正确密钥也照样 404**。
   本机联调时 Python 应直连 `http://127.0.0.1:8081/internal/...`，不要走 80 端口。
-  `#36`/`#37` 两个回调 Controller 还没实现（Step 2 的 `modules/internal`），
-  所以密钥带对时现在拿到的是 404 + `10004`。
+  `#36`/`#37` 两个回调 Controller 2026-10-14 已落地（`modules/internal`），
+  **响应体仍走统一返回体**（`{code, message, data, traceId}`）、不是裸 `{"accepted": true}` ——
+  这条在《跨服务契约待定项》的 ⑥ 里挂着，Python 联调第一次就会暴露。
+  另外 `#36` 的 `data` 除 `accepted` 外还多了 `applied` / `reason`（见下面那条）。
 - **授权接口的三条既定语义，改之前先看这里**（文档 §3.4）：
   ①**重复授权一律 `20003`，不做 upsert** —— 判定口径是"同一主体"
   （`kbId + subjectType + subjectId` 相同），**不看 `permLevel`**。
@@ -413,6 +423,25 @@ python tools/verify/static_proxy.py --root kb-web/dist   # 反向回退用的静
   反面证据留档：同一份 `password_flow.py` 在**加注解之前构建**的 8081 上跑，
   两次改密之后 `updated_at` 都还是种子值 `2026-10-11 13:18:52.346`（红）；
   在带注解的新构建上跑同一份脚本，变成 `2026-10-14 17:43:50.558`（绿）。
+  **反向也要记一笔**：不是所有表都得这么防。`kb_doc` 的更新只有一条手写 SQL
+  （`KbDocMapper#applyStatus`），`<set>` 里刻意不列 `updated_at` → `ON UPDATE` 会**真的**推进它。
+  这两件事只能在真库上分别验（`password_flow.py` 管前者、`internal_gate.py` 的 E 组管后者），
+  H2 两边都测不出来。
+- **`accepted: true` 不能证明「改了」**（2026-10-14）：`#36` 回调最初按文档只返回 `accepted`，
+  于是「幂等被吞掉」和「真的流转了」在响应里长得一模一样，联调时只能靠猜。
+  现在 `data` 多两个字段：`applied`（这次到底改没改）与 `reason`（没改的原因：
+  `DUPLICATE` / `STALE_VERSION` / `UNKNOWN_VERSION` / `ILLEGAL_TRANSITION` / `CONCURRENT_UPDATE` / `DOC_NOT_FOUND`）。
+  **踩过的坑**：给 `applied` 写的测试第一版是假绿 —— 用例只验"没传 `errorMessage` 时它没被写坏"，
+  而当时的变异（把 `errorMessage` 无条件透传）恰好不动那条路径，于是 30 条全绿、
+  看着像"修好了"。改成在一个**非 `FAILED`** 的请求里明确塞一个 `errorMessage`
+  （断言它不该被写进 `READY` 的文档），变异才如期变红、且只红那一条。
+  **代码注释描述的意图不是测试** —— 断言必须落到"能观测到的差异"上。
+- **写 H2 夹具别随手挑 ID**（2026-10-14）：测试共用一个内存库，同一个 ID 被两个测试类
+  各插一行就会 `DuplicateKey`，而且报错出现在**先写好的那个测试**里，看着像它坏了。
+  现在按用途划段（种子库 9001~9004、用例自造库 910x/920x、授权 950x、种子文档 9601~9602、
+  种子切片 9701~9703、级联用例 9801/9901、回调用例 9810~9819），每个夹具文件头都写着这张表。
+  同理，`schema-kbdemo.sql` 的建表列必须**覆盖实体映射的每一列** —— `selectById` 会 SELECT
+  全部映射列，少一列就是运行时 `Column not found`，而这条只在真跑到那条语句时才炸。
 - **前端"看不见"不是权限**（2026-10-14）：`GET /api/kb` 的列表项现在多一个
   `myPermLevel`（对文档 §3.3.2 的契约补充），前端据此隐藏「编辑 / 授权 / 删除」按钮。
   但**隐藏按钮只是界面提示** —— 谁都能直接发请求，真正的闸门是后端的

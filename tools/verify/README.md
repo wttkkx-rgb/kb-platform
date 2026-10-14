@@ -29,14 +29,15 @@ KB_SKIP_NGINX=1 python tools/verify/http_matrix.py     # 只打后端
 KB_BACKEND=http://127.0.0.1:9000 python tools/verify/http_matrix.py
 ```
 
-### `internal_gate.py` —— `/internal/**` 的共享密钥闸门（17 条）
+### `internal_gate.py` —— `/internal/**` 闸门 + `#36`/`#37` 契约（通过 31 / 跳过 1 组）
 
-也走"两个入口各跑一遍"，但两个入口的**期望结果完全不同**，这正是它单独成篇的理由：
+A~D 组走"两个入口各跑一遍"，但两个入口的**期望结果完全不同**，这正是它单独成篇的理由：
 
 | 入口 | 期望 | 为什么 |
 |-|-|-|
 | 直连后端 | 不带 `X-Internal-Token` → **401 + `10002`** | 共享密钥闸门（`security/InternalTokenFilter`） |
-| 直连后端 | 密钥正确 → **不是 401**（当前 404 + `10004`） | 过了闸门、只是 `#36`/`#37` 的 Controller 还没写 |
+| 直连后端 | 密钥正确但参数不合法 → **400 + `10001`** | 过了闸门、进了 `@Valid`（**不再是 404**） |
+| 直连后端 | 密钥正确、`docId` 查不到 → **HTTP 200 + `accepted: false` / `DOC_NOT_FOUND`** | 未知文档不当异常抛，见下 |
 | 经 nginx :80 | 一律 **404**，连 HTML 都是 nginx 自己那份 | 文档 §1.1「网关层禁止外网暴露」，请求根本到不了后端 |
 
 ```bash
@@ -44,15 +45,33 @@ python tools/verify/internal_gate.py
 KB_APP=http://127.0.0.1:8082 python tools/verify/internal_gate.py     # 后端在别的端口
 ```
 
-它额外钉了两条容易漏的：
+它额外钉了几条容易漏的：
 
 - **拿一个合法的用户 JWT 打 `/internal/**` 也必须 401** —— 文档 §1.2 说的是
   "与 JWT 体系隔离"，这条断言就是把那句话变成可执行的东西。
 - **401 的响应体必须与 `/api/**` 同构**（`code`/`message`/`data`/`traceId` 四个字段），
   否则 Python 侧拿到的是 Tomcat 的 HTML 错误页，解析直接失败。
+- **`#36` 的三条主线**：状态机正常前进（`PENDING→PARSING→EMBEDDING→READY`）、
+  非法流转被拒、版本不等即丢弃（拆 `STALE_VERSION` / `UNKNOWN_VERSION`）。
+- **`#37` 的降级落库**：非数字 `sessionId`、越界 `topScore`、空 `segmentIds` 一律存 `null`，
+  但整条日志照样落库（**不拒收**）—— bad case 恰恰和异常数据相关。
 
-⚠️ 它需要**真数据库**：为了拿 JWT 要真的登录一次（`admin`/`admin123456`），
-H2 里没有种子用户。跑完不写库，是这套脚本里唯一只读的一个。
+⚠️ 它需要**真数据库**：A~C 组是因为"拿 JWT 要真登录一次"（H2 里没有种子用户）。
+D 组要有在跑的 nginx，否则整组判 `SKIP`。**E 组必须连真库**，见下。
+
+> **E 组（真库，10 条）是 2026-10-14 加的**，钉两件 H2 给不出的事：
+> ① `kb_doc.updated_at` 会被手写 UPDATE（`KbDocMapper#applyStatus`，`<set>` 里**刻意不列**
+> `updated_at`）真的推前；② `ai_retrieval_log.segment_ids` 是合法 JSON
+> （`JSON_VALID` / `JSON_LENGTH` / `JSON_EXTRACT` 三条都验）。
+> 它**会写库**：自建一行 `kb_doc`（id `9900000000001`）与一条 `ai_retrieval_log`，
+> 跑完自己 `DELETE` 并核对剩 0 行 —— 所以这个脚本**不再是只读的**。
+>
+> ★ 写 E 组时踩过一次：`lib/sqlcli.py` 的 `scalar()` **只返回第一列**，
+> 拿它去接多列 `SELECT` 会静默只拿到一个格子（实测打印出 `['9001']`），
+> 断言就变成对着残缺数据做判断。E 组改用本地 `cells()`（把首行的 `\t` 全切开）。
+>
+> ★ nginx 那组（4 条）在沙箱里跑会拿 `SIGTERM`（`nginx.cmd start` 一类的后台动作活不过
+> 一次工具调用），所以默认 `KB_SKIP_NGINX=1`；要连着验就把"起 nginx + 跑脚本"塞进同一次调用。
 
 ⚠️ 本机联调时后端要起在一个**没被占用的**端口上（脚本默认 8081，
 如果 8081 上跑着别人的旧构建，断言会全红而且看不出为什么）。
@@ -260,10 +279,10 @@ KB_SKIP_NGINX=1 python tools/verify/kb_authorize.py
 
 ### `lib/sqlcli.py` —— 共用的 mysql 命令行客户端
 
-`kb_crud.py` / `kb_authorize.py` / `password_flow.py` 都有一两句"直查库里那一行"的
-需求（`updated_at` 变没变、`deleted` 是 0 还是 1）。这台机器上没有装
-mysql-connector / PyMySQL，但 `D:/MySQL/Server/bin/mysql.exe` 一直在 —— 所以走
-命令行客户端 + `-N -B`（不输出列名、制表符分隔），拿回来就是好解析的纯文本。
+`kb_crud.py` / `kb_authorize.py` / `password_flow.py` / `internal_gate.py`（E 组）
+都有一两句"直查库里那一行"的需求（`updated_at` 变没变、`deleted` 是 0 还是 1）。
+这台机器上没有装 mysql-connector / PyMySQL，但 `D:/MySQL/Server/bin/mysql.exe` 一直在 ——
+所以走命令行客户端 + `-N -B`（不输出列名、制表符分隔），拿回来就是好解析的纯文本。
 
 ```python
 from lib.sqlcli import scalar, sql, sql_ready
@@ -271,8 +290,13 @@ if sql_ready():
     before = scalar("SELECT updated_at FROM kb_info WHERE id = %s;" % kb_id)
 ```
 
+★ **`scalar()` 只返回第一列的第一个格子**。要一次取多列，得自己把首行按 `\t` 切开
+（`internal_gate.py` 的 E 组为此写了个本地 `cells()`）。踩过的现场：脚本对着一句
+多列 `SELECT` 用 `scalar()`，结果打印出 `['9001']`，看着像"库里只有一列"，
+实际是解析方式错了 —— 当时那两条 FAIL 全是脚本自己造的，不是代码坏了。
+
 **规矩是"拿不到客户端就 SKIP，不许 FAIL 也不许 PASS"**：`sql_ready()` 为假时调用方
-打印 `SKIP` 并计入跳过数（三个脚本结尾都会把跳过数写出来）。理由是这类断言验的是
+打印 `SKIP` 并计入跳过数（各脚本结尾都会把跳过数写出来）。理由是这类断言验的是
 **MySQL 特有行为**，换台没装客户端的机器不代表代码有问题 —— 但也绝不能算通过，
 否则"全绿"两个字的含义就被稀释了。
 
@@ -330,13 +354,13 @@ git checkout HEAD -- kb-web/src/api/http.js kb-web/src/router/index.js
 |---|---|---|---|
 | `KB_BACKEND` | http_matrix, password_flow, kb_crud, kb_authorize | `http://127.0.0.1:8081` | 后端地址 |
 | `KB_NGINX` | http_matrix, password_flow, kb_crud, kb_authorize | `http://127.0.0.1` | nginx 地址 |
-| `KB_SKIP_NGINX` | http_matrix, password_flow, kb_crud, kb_authorize | 空 | 置 `1` 只打后端 |
+| `KB_SKIP_NGINX` | http_matrix, password_flow, kb_crud, kb_authorize, internal_gate | 空 | 置 `1` 只打后端 |
 | `KB_APP` | internal_gate | `http://127.0.0.1:8081` | 后端直连地址（**不是**前端入口，同名不同义，注意区分） |
 | `KB_GATEWAY` | internal_gate | `http://127.0.0.1` | 网关地址（验 `/internal/**` 被 nginx 挡） |
 | `KB_INTERNAL_TOKEN` | internal_gate | `application-dev.yml` 里那个公开开发默认值 | 内部共享密钥，改过 dev 配置就要跟着改 |
 | `KB_ADMIN_USER` / `KB_ADMIN_PASS` | http_matrix, ui_check, ui_users, password_flow, kb_crud, kb_authorize, internal_gate | `admin` / `admin123456` | 种子账号 |
-| `KB_MYSQL` | kb_crud, kb_authorize, password_flow, ui_kb | `D:/MySQL/Server/bin/mysql.exe` | mysql 客户端路径（`lib/sqlcli.py` 读它） |
-| `KB_DB` / `KB_DB_USER` / `KB_DB_PASS` | kb_crud, kb_authorize, password_flow, ui_kb | `kb_platform` / `root` / `1234` | 直连库用的凭据 |
+| `KB_MYSQL` | kb_crud, kb_authorize, password_flow, ui_kb, internal_gate | `D:/MySQL/Server/bin/mysql.exe` | mysql 客户端路径（`lib/sqlcli.py` 读它） |
+| `KB_DB` / `KB_DB_USER` / `KB_DB_PASS` | kb_crud, kb_authorize, password_flow, ui_kb, internal_gate | `kb_platform` / `root` / `1234` | 直连库用的凭据 |
 | `KB_USER2_USER` / `KB_USER2_PASS` | password_flow | `zhangsan` / `admin123456` | 被重置的目标账号 |
 | `KB_USER3_USER` / `KB_USER3_PASS` | password_flow | `lisi` / `admin123456` | 收尾自检用的第三个账号 |
 | `KB_APP` | ui_check, ui_401, ui_users, ui_kb | ui_check/ui_401: `http://localhost/login`；ui_users/ui_kb: `http://127.0.0.1:5173/login` | 应用入口 |
@@ -359,6 +383,15 @@ git checkout HEAD -- kb-web/src/api/http.js kb-web/src/router/index.js
 - `http_matrix.py` 的 `CASES` 里还有 1 条断言写的是「`/api/doc` 是未实现的接口 → 404/10004」。
   `modules/doc` 一落地它就会一直红 —— **那时它红得对，是脚本该改，不是代码坏了**。
   （2026-10-12：`/api/kb` 已经被 `modules/kb` 实现，原来那条 404 断言已换成正面断言 200/0。）
+  （2026-10-14：`#36`/`#37` 落地后，`internal_gate.py` 里原来那两条"密钥带对 → 404/10004"
+  也已换成真实结果：参数错 → 400/10001、未知 `docId` → 200 + `accepted:false`。）
+- `internal_gate.py` 依赖四件事，任一条变了就会红：
+  ①`admin` / `admin123456` 还能登录（拿 JWT 用）；②`kb.internal.token` 还是
+  `application-dev.yml` 里那个公开默认值（改过就要同步 `KB_INTERNAL_TOKEN`）；
+  ③`#36`/`#37` 的路径与返回体字段名没改（改了要同步 A~C 组）；
+  ④E 组要真库，且 `kb_doc` / `ai_retrieval_log` 里没有 id `9900000000001` 的残留
+  （有就说明上次没收干净）。它现在**不再是只读脚本** —— E 组自建自清，
+  跑完请确认它打出"剩 0 行"。
 - `kb_crud.py` 依赖四件事，任一条变了它就会在**第 0 步基线**就红：
   ①V3 种子里的 `admin` / `zhangsan` / `lisi` 还在且密码是 `admin123456`；
   ②`/api/kb` 的五个路径与 `ResultCode` 映射没改；
@@ -465,3 +498,7 @@ rm -rf kb-web/dist-old tools/verify/.out
 
 两条 `SELECT` 都应该是 0。**不要**顺手删 `sys_dept` / `sys_user` —— 那两张是
 Flyway 的种子数据，删了之后所有脚本的第 0 步都会红。
+
+`internal_gate.py` 的 E 组是**物理** `DELETE`（`kb_doc` 里那行 `9900000000001` +
+`ai_retrieval_log` 里它自己写的那条），不留逻辑删的行；它跑完自己核对"剩 0 行"，
+看到那句就说明没给你留垃圾。`internal_gate.py` 的 D 组若跑了，记得把 nginx 停掉。
