@@ -15,7 +15,7 @@
 - **断言落在具体元素/具体字段上**，不拿整页文本蒙。
 - 关键修复要能**反向回退**证明断言会变红（`static_proxy.py` 就是给这件事用的）。
 
-## 八个脚本 + 一个共用模块
+## 九个脚本 + 一个共用模块
 
 ### `http_matrix.py` —— HTTP 状态码 / 业务码矩阵
 
@@ -90,6 +90,36 @@ KB_APP=http://localhost:5173/login node tools/verify/ui_users.cjs   # 打 Vite�
 > 第 ② 条是被真实事故逼出来的：第一版脚本在部门没选中、创建失败之后，
 > 继续点了 `.btn-row-edit` / `.btn-row-disable` —— 点空落到表格第一行，
 > 把真实用户 `lisi` 的昵称改掉、状态也禁掉了。
+
+### `ui_kb.cjs` —— 知识库页（59 条）
+
+`kb_crud.py` 已经证明了 `/api/kb` 的接口契约，所以这个脚本只测**真浏览器里才成立**的四件事：
+
+1. **两段式删除的顺序**。不带 `force` 且库内还有文档 → `20002`（**HTTP 200**，什么都不删），
+   前端这时才该弹"要不要级联"的确认框。而 `20002` 走的是 `http.js` 的
+   「HTTP 200 + 业务码非 0」分支，那里**默认会弹一条红色 toast** ——
+   所以第一段调用必须带 `silent: true`。断言方式是**数屏幕上同时有几个错误提示**：
+   这一段结束后必须是 0 条。接口层测不出这件事。
+2. **权限按钮一律显示**。列表接口不下发"我对这个库是什么权限"，所以前端故意让没权限的人
+   也看到「编辑 / 授权 / 删除」，靠后端 403 兜住。要验的是：按钮**确实在**，且点下去
+   **恰好弹一条**提示（页面自己再弹一次就会变成两条）。
+3. **编辑弹窗的切片参数不是拿列表行糊的**。列表项 `KbVO` 里没有 `chunkSize`/`chunkOverlap`
+   （后端故意的），弹窗必须自己再调一次 `GET /api/kb/{id}`。
+   断言"打开编辑框时切片长度是库里的真实值、改完重开能读回"。
+4. **前端那条跨字段校验真的拦得住**（重叠长度 ≥ 切片长度）。后端 Service 里也有，
+   但后端报错点离原因很远（会表现为 Python 侧切不出有效切片），所以前端先拦一次。
+
+```bash
+node tools/verify/ui_kb.cjs
+KB_APP=http://localhost/login node tools/verify/ui_kb.cjs     # 走 nginx
+```
+
+> ★ 它会**真的建两个知识库再删掉**。两层保护同 `ui_users.cjs`，另外收尾时还按
+> **名字前缀**（`界面验证库`）兜底强删一遍 —— 万一某一步把库改了名，精确匹配会漏。
+>
+> ★ 「库里有文档」这个前置条件**没有接口能造**（`modules/doc` 还没实现），
+> 所以直接用 `kb_doc` 插一行夹具（`id=9997001`）。拿不到 mysql 客户端时，
+> 第 F 节那几条会打 `SKIP` 并打印原因，**不会伪装成 PASS**。
 
 ### `password_flow.py` —— 改密流程（自助 + 管理员重置）
 
@@ -179,6 +209,13 @@ KB_SKIP_NGINX=1 python tools/verify/kb_authorize.py
 - `type()` 必须走 CDP 的 `Input.insertText`，**不能**用 `el.value = 'x'` 赋值
   —— Vue/React 的 v-model 依赖真实 input 事件，赋值不会触发，组件 state 还是空串。
 
+`navigate()` 会检查 `Page.navigate` 返回的 `errorText`，打开失败就直接抛错并提示用
+`KB_APP` 换入口。这是被一次真事故逼出来的（2026-10-14）：`ui_401.cjs` 的默认入口是
+`http://localhost/login`（80 端口），当时 nginx 没起，页面停在空白页上，
+脚本第一句 `sessionStorage.clear()` 就抛
+`SecurityError: Failed to read the 'sessionStorage' property ... Access is denied` ——
+**报错看着像前端代码坏了，其实只是服务没起**，白查了半天。
+
 ### `static_proxy.py` —— 静态站 + `/api` 反代
 
 反向回退验证的配套件。把**旧产物**起成本地站点，让同一个 `ui_check.cjs` / `ui_401.cjs`
@@ -212,20 +249,22 @@ git checkout HEAD -- kb-web/src/api/http.js kb-web/src/router/index.js
 | `KB_NGINX` | http_matrix, password_flow, kb_crud, kb_authorize | `http://127.0.0.1` | nginx 地址 |
 | `KB_SKIP_NGINX` | http_matrix, password_flow, kb_crud, kb_authorize | 空 | 置 `1` 只打后端 |
 | `KB_ADMIN_USER` / `KB_ADMIN_PASS` | http_matrix, ui_check, ui_users, password_flow, kb_crud, kb_authorize | `admin` / `admin123456` | 种子账号 |
-| `KB_MYSQL` | kb_crud, kb_authorize | `D:/MySQL/Server/bin/mysql.exe` | mysql 客户端路径 |
-| `KB_DB` / `KB_DB_USER` / `KB_DB_PASS` | kb_crud, kb_authorize | `kb_platform` / `root` / `1234` | 直连库用的凭据 |
+| `KB_MYSQL` | kb_crud, kb_authorize, ui_kb | `D:/MySQL/Server/bin/mysql.exe` | mysql 客户端路径 |
+| `KB_DB` / `KB_DB_USER` / `KB_DB_PASS` | kb_crud, kb_authorize, ui_kb | `kb_platform` / `root` / `1234` | 直连库用的凭据 |
 | `KB_USER2_USER` / `KB_USER2_PASS` | password_flow | `zhangsan` / `admin123456` | 被重置的目标账号 |
 | `KB_USER3_USER` / `KB_USER3_PASS` | password_flow | `lisi` / `admin123456` | 收尾自检用的第三个账号 |
-| `KB_APP` | ui_check, ui_401, ui_users | ui_check/ui_401: `http://localhost/login`；ui_users: `http://127.0.0.1:5173/login` | 应用入口 |
+| `KB_APP` | ui_check, ui_401, ui_users, ui_kb | ui_check/ui_401: `http://localhost/login`；ui_users/ui_kb: `http://127.0.0.1:5173/login` | 应用入口 |
 | `KB_CHROME` | lib/cdp | 自动搜索 | Chrome/Edge 可执行文件 |
 | `KB_CDP_PORT` | lib/cdp | `9333` | CDP 调试端口（两个脚本同时跑要错开） |
-| `KB_SHOT_DIR` | ui_check, ui_401, ui_users | `tools/verify/.out` | 截图输出目录 |
+| `KB_SHOT_DIR` | ui_check, ui_401, ui_users, ui_kb | `tools/verify/.out` | 截图输出目录 |
 | `KB_TAG` | ui_check, ui_401 | `check` / `401` | 截图文件名标签 |
 | `KB_ROUTE` | ui_check | `/chat` | 打开哪个路由（换观察对象时和 `KB_ENDPOINT` 一起换） |
 | `KB_ENDPOINT` | ui_check | `/api/ai/chat` | 该页依赖的、当前仍未实现的接口（用来取 404/10004 证据） |
 | `KB_USER` / `KB_PASS` | ui_check, ui_401 | `admin` / `admin123456` | 登录用账号 |
 | `KB_USER` / `KB_PASS` | ui_users | `zhangsan` / `admin123456` | **非管理员**账号（验"看不到写入口"那一半） |
 | `KB_NEW_USER` | ui_users | `kbui_testa` | 脚本要新建的测试账号；**跑完必须手工删掉**，见「收尾清单」 |
+| `KB_NEW_KB` / `KB_NEW_KB2` | ui_kb | `界面验证库甲` / `界面验证库乙` | 脚本要新建的两个知识库名；收尾按**前缀 `界面验证库`** 兜底强删 |
+| `KB_NEW_CODE` | ui_kb | `kbui-alpha` | 建库时填的英文标识（列表里会断言这一列） |
 
 ## 维护提醒
 
@@ -262,13 +301,31 @@ git checkout HEAD -- kb-web/src/api/http.js kb-web/src/router/index.js
   ④路由与菜单类是 `.menu-users` / `.menu-depts`，页面钩子是 `.no-perm` /
   `.btn-create-user` / `.btn-row-edit` / `.btn-row-disable` / `.btn-row-pwd` /
   `.btn-create-dept` / `.dept-add-child` —— 改名了记得同步。
+- `ui_kb.cjs` 依赖五件事：
+  ①`admin` / `zhangsan` 还在且密码是 `admin123456`；
+  ②V2 部门树里有 `1001 技术部`（授权那一步要点这个节点）；
+  ③两个 `KB_NEW_KB*` 名字**都不在库里**（在就直接退出，不写任何数据）；
+  ④`kb_info` / `kb_doc` 开头是 0 行（否则第 F 节"文档数=1"那条断言会被别处的文档搅乱）；
+  ⑤页面钩子：`.btn-create-kb` / `.btn-search-kb` / `.btn-reset-kb` / `.btn-kb-detail` /
+  `.btn-kb-auth` / `.btn-kb-edit` / `.btn-kb-delete` / `.kb-form-submit` / `.grant-submit` /
+  `.btn-revoke` / `.perm-note` / `.kb-cascade-confirm` —— 改名了记得同步。
+  第 F 节拿不到 mysql 客户端时会判 `SKIP` 而不是 FAIL。
 - **`el-tree-select` 的弹层要"等动画结束再量坐标"**（`ui_users.cjs` 踩过）：
   节点在 zoom 动画还没结束时就 `offsetParent !== null` 了，此时
   `getBoundingClientRect()` 是错位的，按它点会落在弹层外面、什么都没选中。
   正确顺序：等节点出现 → `sleep(700)` → **重新量一次**坐标 → 先 `mouseMoved` 再点。
   验证有没有点空用 `document.elementFromPoint(x, y)`。
+- **断言 toast 不能用 `offsetParent` 判可见性**（`ui_kb.cjs` 踩过，代价是三条断言空转）：
+  Element Plus 的 `.el-message` 是 `position: fixed`，而按规范 **fixed 元素的
+  `offsetParent` 恒为 `null`** —— 拿它过滤的话，"这一步不该有红色提示"这类断言
+  **永远为真**，明明弹了红字也照样 PASS。改用 `getBoundingClientRect()` 的宽高 +
+  `getComputedStyle(e).opacity`。反向回退验过：把 `silent` 透传去掉，那条断言立刻变红，
+  红色文案正是 `知识库下仍有 1 个文档，禁止删除…`。
+- **别用 `document.querySelectorAll('.el-message').forEach(e => e.remove())` 清屏**：
+  那些节点是 message 实例持有的，直接摘 DOM 会让它内部记的引用变孤儿。
+  要"确保只剩本轮弹的提示"，就轮询等它自然过期（默认 3s，见 `waitToastsGone`）。
 - `ui_401.cjs` 依赖「知识库」页上有一个写着「查询」的按钮来现场触发一次请求。
-  那一页的工具栏改了，记得回来改 `CLICK_SEARCH`。
+  那一页的工具栏改了，记得回来改 `CLICK_SEARCH`（`ui_kb.cjs` 里点的是同一个按钮）。
 
 改期望值之前先分清：是**契约变了**（改脚本），还是**代码坏了**（改代码）。
 
@@ -294,3 +351,20 @@ rm -rf kb-web/dist-old tools/verify/.out
 最后那条 `SELECT` 应该只剩 `admin` / `zhangsan` / `lisi` 三行、`status` 全为 1。
 如果多出别的行、或三人的昵称/状态不对，说明有脚本改到了真实数据 ——
 **先还原数据，再去查是哪个脚本的哪一步越界了**，别直接往下走。
+
+`ui_kb.cjs` / `kb_crud.py` / `kb_authorize.py` 跑完，`kb_info` 等表里会残留
+**逻辑删**（`deleted=1`）的行 —— 业务上已经看不见，但为了回到"干净基线"
+（下次跑脚本第 0 步会检查表是不是 0 行），还要物理删一次：
+
+```bash
+"D:/MySQL/Server/bin/mysql.exe" -uroot -p1234 --default-character-set=utf8mb4 -N -B \
+  -e "DELETE FROM kb_platform.kb_doc_segment; DELETE FROM kb_platform.kb_doc; \
+      DELETE FROM kb_platform.kb_grant; DELETE FROM kb_platform.kb_info; \
+      DELETE FROM kb_platform.ai_retrieval_log; DELETE FROM kb_platform.chat_message; \
+      DELETE FROM kb_platform.chat_session; \
+      SELECT 'kb_info', COUNT(*) FROM kb_platform.kb_info; \
+      SELECT 'kb_doc', COUNT(*) FROM kb_platform.kb_doc;"
+```
+
+两条 `SELECT` 都应该是 0。**不要**顺手删 `sys_dept` / `sys_user` —— 那两张是
+Flyway 的种子数据，删了之后所有脚本的第 0 步都会红。

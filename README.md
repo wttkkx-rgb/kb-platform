@@ -201,6 +201,7 @@ curl --noproxy '*' http://127.0.0.1/api/health
 | 前端自助改密（顶栏账号 →「修改密码」） | ✅ 成功后清本地 token 并跳登录页（后端此时已作废全部 token） |
 | 前端用户管理页（分页 / 搜索 / 按部门与状态筛选 / 新建 / 编辑 / 禁用 / 启用 / 重置他人密码） | ✅ 整页仅 `KB_ADMIN` 可用（后端 `/api/users/**` 是类级 `@PreAuthorize`，连列表都读不到）；非管理员看到说明面板且**一个请求都不发** |
 | 前端部门管理页（部门树 + 直属人数 / 新建部门 / 新建子部门） | ✅ 树是公共数据、登录即可看；**新建入口只对 `KB_ADMIN` 显示** |
+| 前端知识库页（分页 / 按名称与可见性筛选 / 新建 / 编辑 / 详情抽屉 / 授权 / 删除） | ✅ 编辑弹窗自己再拉一次详情（列表项不下发切片参数）；删除是**两段式**（先被 `20002` 拒、再问要不要级联）；编辑/授权/删除**按权限故意不隐藏**，见「已知环境注意事项」 |
 | nginx 部署配置 | ✅ |
 | 业务表 / 数据库迁移（Flyway，9 张表 + 部门/用户种子） | ✅ |
 | 鉴权（Spring Security 7 + JWT） | ✅ 退出/禁用/改角色/改密码会作废旧 token |
@@ -221,8 +222,8 @@ curl --noproxy '*' http://127.0.0.1/api/health
 改密流程、知识库 CRUD、知识库授权、异常映射、分页、MyBatis-Plus 装配），
 全部走 H2 内存库，不依赖本机 MySQL。
 
-真机部分在 `tools/verify/` 下，八个零依赖脚本（HTTP 状态码矩阵、改密流程、知识库 CRUD、
-知识库授权、用户/部门管理页、未实现接口的页面提示、401 即时跳转、
+真机部分在 `tools/verify/` 下，九个零依赖脚本（HTTP 状态码矩阵、改密流程、知识库 CRUD、
+知识库授权、用户/部门管理页、知识库页、未实现接口的页面提示、401 即时跳转、
 反向回退用的静态站+反代），用法见 `tools/verify/README.md`。
 
 ```bash
@@ -231,6 +232,7 @@ python tools/verify/password_flow.py     # 改密 25 条，跑完自动把种子
 python tools/verify/kb_crud.py           # 知识库 CRUD 34 条，会真的往 MySQL 插/删几行
 python tools/verify/kb_authorize.py      # 授权 50 条，同样会动真库、跑完清干净
 node   tools/verify/ui_users.cjs         # 用户/部门管理页 37 条：真登录、真点、真建一个用户
+node   tools/verify/ui_kb.cjs            # 知识库页 59 条：两段式删除、跨字段校验、权限按钮口径
 node   tools/verify/ui_check.cjs         # 未实现接口在页面上是否被显示成「尚未实现」
 node   tools/verify/ui_401.cjs           # token 失效时是否当场跳登录页
 python tools/verify/static_proxy.py --root kb-web/dist   # 反向回退用的静态站
@@ -246,6 +248,11 @@ python tools/verify/static_proxy.py --root kb-web/dist   # 反向回退用的静
 > 测试账号若已存在就直接退出、什么都不写；创建那一步没确认成功，
 > **后面所有"点表格行按钮"的动作全部跳过** —— 否则点空会落到别的行上，
 > 把真实用户的昵称和状态改掉（第一版脚本就这么污染过 `lisi`）。
+>
+> `ui_kb.cjs` 同样会**真的建两个知识库再删掉**，用同样的两层保护，收尾时还按
+> **名字前缀**兜底强删一遍。它有一条前置条件没法靠接口造出来 ——
+> "库里有文档"（文档模块还没实现），所以直接用 `kb_doc` 插一行夹具；
+> 拿不到 mysql 客户端时那几条会打 `SKIP`，**不会伪装成 PASS**。
 
 ## 已知环境注意事项
 
@@ -317,6 +324,37 @@ python tools/verify/static_proxy.py --root kb-web/dist   # 反向回退用的静
   同样是 `10001`，出现在 `failedItems` 里（逐条参数错，如 `subjectId` 不是数字）
   时 HTTP 是 **200**；作为整个请求被拒（如 `permLevel` 非法、`grants` 为空）
   时 HTTP 才是 **400**。这两处别混。
+- **知识库页的「编辑 / 授权 / 删除」三个按钮故意不按权限隐藏**（2026-10-14 定）：
+  `GET /api/kb` 只返回「你有权**访问**的库」，而列表项 `KbVO` 里**没有**
+  「我对这个库是什么权限」这个字段 —— 后端没下发。也不能拿 `ownerName` 去猜：
+  被授到 `MANAGE` 的人不是 owner，这么猜会把合法的管理入口藏掉。
+  两种做法只能选一个：**误藏**（真正有管理权的人看不到入口，以为功能没做，连试都试不了）
+  比**误显示**（按钮就在那儿，没权限点了被后端 403 拒）更糟。所以选了后者，
+  并把权限规则常驻写在表格下方（`.perm-note`），让"被拒"变成可预期的事。
+  这是**已知的契约缺口**：真要根治得让列表接口下发当前用户对每个库的权限级别。
+- **删除是两段式的，第一段必须静音**：`DELETE /api/kb/{id}` 不带 `force` 时，
+  若库内还有文档就返回 `20002`（**HTTP 200**，什么都不删），前端这时才问"要不要级联"。
+  `20002` 走的是 `http.js` 的「HTTP 200 + 业务码非 0」分支，那里**默认会弹一条红色 toast** ——
+  不处理的话，用户会先看到一条"禁止删除"的红字，紧接着才是询问框，像出错了。
+  做法是给这次请求挂 `silent: true`，而且**只静音这一条路径**：
+  `403/404/5xx` 走的是另一个分支、不认 `silent` —— 那些一定是异常，
+  静默会让用户以为"按钮点了没反应"。反向回退验过：去掉这个透传，只有那一条断言变红，
+  且红色文案正是 `知识库下仍有 1 个文档，禁止删除…`。
+- **别在页面上对错误"再弹一次"**：`api/http.js` 对**所有**被拒的请求已经用后端 message
+  弹过 toast 了，它挂在错误对象上的 `displayMessage` 就是那句中文。页面再
+  `ElMessage.error(e?.displayMessage || ...)` 一次，屏幕上会同时出现**两条一模一样的红字**
+  （实测确认：重名建库时真的是 2 条，一条带 traceId、一条不带）。
+  正确写法是 `if (!e?.displayMessage) ElMessage.error(e?.message || '…')` ——
+  只在"不是 axios 拒绝、而是本组件自己抛的错"时才自己提示。
+  页面真正该管的是**业务码分支**（如 `20002`），不是把后端的话再说一遍。
+- **断言 toast 不能用 `offsetParent` 判可见性**（验证脚本的坑，2026-10-14 实测）：
+  Element Plus 的 `.el-message` 是 `position: fixed`，而按规范 **fixed 元素的
+  `offsetParent` 恒为 `null`** —— 用 `e.offsetParent !== null` 过滤得到永远是 0 条，
+  于是"这一步不该有红色提示"这类断言会**静默变成空转**，明明弹了红字也照样 PASS。
+  改用 `getBoundingClientRect()` 的宽高 + `getComputedStyle(e).opacity`。
+  另外也别去 `document.querySelectorAll('.el-message').forEach(e => e.remove())` 清屏 ——
+  那些节点是 message 实例持有的，直接摘 DOM 会让它记的引用变孤儿；
+  等它自然过期（默认 3s）更稳。
 - **还原源码后要 `touch` 一下再编译**：用 `shutil.copy2` / 从压缩包解出来还原文件时
   mtime 是旧值，Maven 增量编译会据此认为 class 没过期，于是**继续跑带旧逻辑的 class**。
   症状是"改了代码但行为没变"，或反向回退时"还原了却还是红的"。
