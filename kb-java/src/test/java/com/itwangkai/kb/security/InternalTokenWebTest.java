@@ -22,11 +22,19 @@ import static org.assertj.core.api.Assertions.assertThat;
  * （{@code SecurityConfig} 里把 {@code /internal/**} 写错一处，MockMvc 的单点测试照样全绿）。
  *
  * <p>库走 H2 内存库（{@code mpdemo} profile），不依赖本机 MySQL、不碰真实数据。
+ * 这个 profile 里<b>没有 kb_doc / ai_retrieval_log</b> —— 本类刻意不碰任何业务表，
+ * 它要证的是"闸门放不放行"，不是"回调功能对不对"。回调功能有它自己的一整套
+ * （{@code modules/internal/InternalCallbackWebTest}，跑在 kbdemo profile 上）。
  *
- * <p><b>#36/#37 的 Controller 还没落地</b>（那是 Step 2 的 {@code modules/internal}）。
- * 所以"密钥正确"的用例现在期望的是 <b>404「接口不存在或尚未实现」</b> ——
- * 它证明的是「<b>穿过了安全层</b>、进入了 MVC」，而不是「接口通了」。
- * 等 Controller 落地，这几条要相应改成 200，别把现在的期望当成业务契约。
+ * <p><b>2026-10-14 更新：{@code #36/#37} 的 Controller 已落地</b>，所以"密钥正确"的用例
+ * 期望从 <b>404</b>（路由还不存在）改成了 <b>400 + 10001</b>（请求体校验失败）——
+ * 这里发的是空请求体 {@code {}}，过闸门之后必然被 Bean Validation 挡下。
+ * 两者都能证明"穿过了安全层、进入了 MVC"，但 400 更进一步：它说明请求已经走到了
+ * Controller 的参数解析。真实的 200 响应由上面那个测试类断言。
+ *
+ * <p><b>注意这个 profile 里没有业务表，所以这几条断言意外地免疫了一类问题</b>：
+ * 如果哪天有人把校验写到了服务层（先查库再校验参数），这几条会因为"表不存在"
+ * 变成 500 而不是 400，一眼能看出来。
  */
 @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT)
 @ActiveProfiles("mpdemo")
@@ -40,7 +48,13 @@ class InternalTokenWebTest {
 
     private static final String INGEST = "/internal/ai/callback/ingest";
 
-    /** 回调请求体的具体字段不在这里断言（Controller 还没实现），给个最小合法 JSON 即可。 */
+    /**
+     * 空请求体。
+     *
+     * <p>够用了：这些用例只关心"过没过闸门"。过闸门之后的结果是 10001 参数校验失败，
+     * 而**在闸门之前**的结果是 401 —— 两者一眼可分，不需要构造合法请求体
+     * （那会要求这个 profile 也建出业务表来，没必要）。
+     */
     private static final String BODY = "{}";
 
     @Autowired
@@ -102,24 +116,25 @@ class InternalTokenWebTest {
     // ---------- 放行 ----------
 
     @Test
-    @DisplayName("密钥正确：穿过安全层进入 MVC —— 现在是 404「接口不存在或尚未实现」（Controller 属 Step 2）")
+    @DisplayName("密钥正确：穿过安全层进入 MVC —— 400 + 10001（空请求体被 Bean Validation 挡下）")
     void correctInternalTokenPassesTheSecurityLayer() throws Exception {
         TestHttp.Resp resp = http.postJson(RETRIEVAL_LOG, BODY,
                 Map.of(InternalTokenFilter.HEADER, INTERNAL_TOKEN));
 
         assertThat(resp.status())
-                .as("不是 401 就说明过了闸门；404 是「路由还没实现」，不是被拒")
-                .isEqualTo(404);
-        assertThat(resp.body()).contains("\"code\":10004");
+                .as("不是 401 就说明过了闸门；400 说明请求已经走到 Controller 的参数解析")
+                .isEqualTo(400);
+        assertThat(resp.body()).contains("\"code\":10001");
     }
 
     @Test
-    @DisplayName("ingest 同样能穿过安全层（同样 404，等 Controller 落地）")
+    @DisplayName("ingest 同样能穿过安全层（同样 400，空请求体缺 docId/status/indexVersion）")
     void ingestAlsoPassesTheSecurityLayer() throws Exception {
         TestHttp.Resp resp = http.postJson(INGEST, BODY,
                 Map.of(InternalTokenFilter.HEADER, INTERNAL_TOKEN));
 
-        assertThat(resp.status()).isEqualTo(404);
+        assertThat(resp.status()).isEqualTo(400);
+        assertThat(resp.body()).contains("\"code\":10001");
     }
 
     // ---------- 不能误伤业务链路 ----------

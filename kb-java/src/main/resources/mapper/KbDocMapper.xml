@@ -1,0 +1,42 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN"
+        "http://mybatis.org/dtd/mybatis-3-mapper.dtd">
+
+<!--
+  文档元数据 KbDocMapper。
+
+  只有一条语句，但它同时踩了三个已知的坑，写在这里免得以后改坏：
+
+  1) 手写 SQL 不会自动带逻辑删除条件。
+     MyBatis-Plus 的 `logic-delete-field` 只对它自己生成的 SQL 生效，XML 原样下发。
+     所以 WHERE 里的 `deleted = 0` 必须显式写 —— 漏了会把已删除的文档"复活"成可更新。
+
+  2) `<set>` 里刻意**不写** `updated_at`。
+     MySQL 的 `ON UPDATE CURRENT_TIMESTAMP(3)` 只在"该列没有出现在 SET 子句里"时才填值。
+     写进去（哪怕写的是同一个值）都会让它彻底失效，表现是"状态变了、更新时间不动"。
+     这正是 `KbDoc#updatedAt` 上那个 `updateStrategy = NEVER` 要防的事，
+     只不过这里连实体都不经过，靠的是语句本身。**这一条在真库上验过**
+     （tools/verify/internal_gate.py 里那条"updated_at 真的被推前了"）。
+
+  3) `error_message` 无条件覆盖、`chunk_count` 用 `<if>`。
+     前者是为了在成功推进时清掉上一次的失败原因（否则 READY 的文档挂着 FAILED 的文案）；
+     后者是因为"回调没带这个字段" ≠ "切片数是 0"。
+-->
+<mapper namespace="com.itwangkai.kb.modules.doc.mapper.KbDocMapper">
+
+    <update id="applyStatus">
+        UPDATE kb_doc
+        <set>
+            status = #{status},
+            error_message = #{errorMessage},
+            <if test="chunkCount != null">
+                chunk_count = #{chunkCount},
+            </if>
+        </set>
+        WHERE id = #{id}
+          AND deleted = 0
+          AND status = #{expectStatus}
+          AND index_version = #{expectIndexVersion}
+    </update>
+
+</mapper>

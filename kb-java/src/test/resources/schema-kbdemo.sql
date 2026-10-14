@@ -1,27 +1,39 @@
 -- =============================================================================
--- schema-kbdemo.sql —— 知识库模块（modules/kb）的 H2 测试表
+-- schema-kbdemo.sql —— 知识库域（modules/kb + modules/doc + modules/internal）的 H2 测试表
 --
 -- 【这不是 V1__init_schema.sql 的副本，也别把它改成副本】
--- 它只建 modules/kb 的查询真正碰到的表与列，为的是：
---   1) 能在 `mvn test` 里跑通 mapper 的 XML（KbInfoMapper.xml / KbPermissionMapper.xml），
---      包括 `id IN (...)` 这种拼串、count 与 select 条件是否一致、级联删除的顺序；
+-- 它只建这些模块的查询真正碰到的表与列，为的是：
+--   1) 能在 `mvn test` 里跑通 mapper 的 XML（KbInfoMapper.xml / KbPermissionMapper.xml /
+--      KbDocMapper.xml），包括 `id IN (...)` 这种拼串、count 与 select 条件是否一致、
+--      条件更新（WHERE 里的乐观锁）到底命中了几行；
 --   2) 不依赖本机 MySQL 是否在跑。
 --
--- 【与真实 MySQL 的两处已知差异，不要被测试的绿色骗到】
+-- 【2026-10-14 扩过一次】原来只有 kb 模块的表。Step 2 的 modules/doc 与 modules/internal
+-- 落地后补了两处，都不是"顺手多加几列"：
+--   - kb_doc 补齐了实体映射的**全部**列（原来只有查询用到的那些）。
+--     少了任何一列，MyBatis-Plus 的 selectById（它 SELECT 所有映射列）会直接报列不存在。
+--   - 新增 ai_retrieval_log。
+--
+-- 【与真实 MySQL 的三处已知差异，不要被测试的绿色骗到】
 --   - **没有索引**。H2 的建表语法不接受 MySQL 的 `KEY name (col)`，
 --     而且这里只有几十行，索引存不存在不影响结果 —— 索引是否真的被用上，
 --     只能拿 `EXPLAIN` 在真库上看（那属于真机验证脚本的活）。
 --   - **`ON UPDATE CURRENT_TIMESTAMP` 不保证生效**（H2 对它的支持与 MySQL 不完全一致）。
---     所以"编辑之后 updated_at 有没有往前走"这条**不在本测试里断言**，
---     它由 tools/verify/kb_crud.py 在真实 MySQL 上验。
+--     "改了之后 updated_at 有没有往前走"这几条**都不在本套测试里断言**，
+--     由 tools/verify/ 下的脚本在真实 MySQL 上验（kb_crud.py、password_flow.py、
+--     internal_gate.py 各管一段）。
+--   - **JSON 列一律退化成 VARCHAR**（extra_meta / segment_ids）。原因是 H2 的 JSON
+--     类型会把值规范化后再读出来，"存进去的就是这串字符"这条断言会变松。
+--     MySQL 的 JSON 列真的收得下序列化结果，同样只能在真库上验。
 --
 -- 【与 V1 的一处刻意不同】
 --   主键不带 AUTO_INCREMENT。V1 里就是不带（主键由雪花算法生成），
---   这里保持一致，KbInfo 上的 @TableId(ASSIGN_ID) 负责生成。
---   （test 的 mpdemo profile 把全局 id-type 设成了 auto，靠实体注解覆盖回来 ——
+--   这里保持一致，实体上的 @TableId(ASSIGN_ID) 负责生成。
+--   （test 的 mpdemo/kbdemo profile 把全局 id-type 设成了 auto，靠实体注解覆盖回来 ——
 --    这也顺带验证了"实体注解优先于全局配置"这件事确实成立。）
 -- =============================================================================
 
+DROP TABLE IF EXISTS ai_retrieval_log;
 DROP TABLE IF EXISTS kb_doc_segment;
 DROP TABLE IF EXISTS kb_doc;
 DROP TABLE IF EXISTS kb_grant;
@@ -88,13 +100,50 @@ CREATE TABLE kb_doc (
     file_name   VARCHAR(255) NOT NULL,
     file_type   VARCHAR(16)  NOT NULL,
     file_size   BIGINT       NOT NULL DEFAULT 0,
+    file_md5    VARCHAR(32),
+    oss_key     VARCHAR(512),
     status      VARCHAR(16)  NOT NULL DEFAULT 'PENDING',
     chunk_count INT          NOT NULL DEFAULT 0,
+    index_version INT        NOT NULL DEFAULT 1,
+    error_message VARCHAR(512),
+    page_count  INT,
+    ocr         TINYINT      NOT NULL DEFAULT 0,
+    heading_path_count INT   NOT NULL DEFAULT 0,
+    tags        VARCHAR(255),
+    -- 真实列是 JSON（V1）。这里故意用 VARCHAR：
+    --   1) H2 的 JSON 类型会把值规范化后再读出来，断言"存进去的就是这串字符"会变得不精确；
+    --   2) 本表目前没有任何写入方（extra_meta 来自 §3.5.1 的上传表单，属 Step 3）。
+    -- MySQL 真的能收下 JSON 这件事由 tools/verify/internal_gate.py 在真库上验。
+    extra_meta  VARCHAR(2000),
     uploaded_by BIGINT       NOT NULL,
     created_at  TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
     updated_at  TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
     deleted     TINYINT      NOT NULL DEFAULT 0
 );
+
+-- ---------------------------------------------------------------------------
+-- ai_retrieval_log —— #37 检索日志上报的落点（Step 2 新增）
+--
+-- 与 V1 的两处刻意不同：
+--   * segment_ids 用 VARCHAR 而不是 JSON。理由同上面的 extra_meta ——
+--     H2 的 JSON 列会把值规范化，断言就变松了。这里要断的是**服务层序列化出来的那串字符**；
+--     "MySQL 的 JSON 列真的收得下它"由 tools/verify/internal_gate.py 在真库上验。
+--   * 没有索引。本表在测试里最多几十行，索引存不存在不影响结果（同文件头那条说明）。
+-- ---------------------------------------------------------------------------
+CREATE TABLE ai_retrieval_log (
+    id          BIGINT        NOT NULL PRIMARY KEY,
+    trace_id    VARCHAR(64)   NOT NULL,
+    session_id  BIGINT,
+    message_id  BIGINT,
+    question    VARCHAR(2000) NOT NULL,
+    hit         TINYINT       NOT NULL DEFAULT 0,
+    rejected    TINYINT       NOT NULL DEFAULT 0,
+    top_score   DECIMAL(6,5),
+    segment_ids VARCHAR(4000),
+    latency_ms  INT           NOT NULL DEFAULT 0,
+    created_at  TIMESTAMP(3)  NOT NULL DEFAULT CURRENT_TIMESTAMP(3)
+);
+
 
 CREATE TABLE kb_doc_segment (
     id            BIGINT      NOT NULL PRIMARY KEY,
