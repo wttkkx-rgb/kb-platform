@@ -5,7 +5,7 @@
 <!--
   可见性判定 SQL。
 
-  两个容易踩的点，写在这里免得以后改坏：
+  三个容易踩的点，写在这里免得以后改坏：
 
   1) 手写 SQL 不会自动带上逻辑删除条件。
      MyBatis-Plus 的 `logic-delete-field` 只对它自己生成的 SQL 生效；XML 里的 SQL 是原样下发的。
@@ -17,8 +17,37 @@
        - 授权主体是用户部门的【严格祖先部门】，且该条 include_sub_dept = 1 → 生效
        - 授权主体是用户部门的【后代部门】     → 不生效（下级部门的授权不该覆盖上级的人）
      祖先列表由 Java 侧算好传进来（部门数量少，一次全量加载即可，不必用递归 CTE）。
+
+  3) "谁被授权了"这段条件（grantSubjectMatch）**只有一处实现**，三条语句都 include 它。
+     它被抄成第二份的时候，最典型的坏结果是"列表里有这个库、点进去说无权" ——
+     两条 SQL 单独看都挺对，合起来自相矛盾。
+     需要 userId / deptId / ancestorDeptIds 三个参数，三条语句都带了。
 -->
 <mapper namespace="com.itwangkai.kb.modules.perm.mapper.KbPermissionMapper">
+
+    <!--
+      「这条授权是否覆盖到当前用户」。
+
+      从外层语句的视角看，它就是一组针对 `g`（kb_grant 别名）的条件，外面自己加括号。
+      用 include 而不是复制粘贴，理由见文件头第 3 条。
+    -->
+    <sql id="grantSubjectMatch">
+        (
+        (g.subject_type = 'USER' AND g.subject_id = #{userId})
+        <if test="deptId != null">
+            OR (g.subject_type = 'DEPT' AND g.subject_id = #{deptId})
+        </if>
+        <if test="deptId != null and ancestorDeptIds != null and ancestorDeptIds.size() > 0">
+            OR (g.subject_type = 'DEPT'
+            AND g.include_sub_dept = 1
+            AND g.subject_id IN
+            <foreach collection="ancestorDeptIds" item="aid" open="(" separator="," close=")">
+                #{aid}
+            </foreach>
+            )
+        </if>
+        )
+    </sql>
 
     <select id="selectAccessibleKbIds" resultType="java.lang.Long">
         SELECT DISTINCT kb.id
@@ -32,21 +61,7 @@
                 FROM kb_grant g
                 WHERE g.kb_id = kb.id
                   AND g.deleted = 0
-                  AND (
-                    (g.subject_type = 'USER' AND g.subject_id = #{userId})
-                    <if test="deptId != null">
-                        OR (g.subject_type = 'DEPT' AND g.subject_id = #{deptId})
-                    </if>
-                    <if test="deptId != null and ancestorDeptIds != null and ancestorDeptIds.size() > 0">
-                        OR (g.subject_type = 'DEPT'
-                            AND g.include_sub_dept = 1
-                            AND g.subject_id IN
-                            <foreach collection="ancestorDeptIds" item="aid" open="(" separator="," close=")">
-                                #{aid}
-                            </foreach>
-                            )
-                    </if>
-                  )
+                  AND <include refid="grantSubjectMatch"/>
             )
           )
         ORDER BY kb.id
@@ -84,24 +99,44 @@
                       <foreach collection="levels" item="lv" open="(" separator="," close=")">
                           #{lv}
                       </foreach>
-                      AND (
-                        (g.subject_type = 'USER' AND g.subject_id = #{userId})
-                        <if test="deptId != null">
-                            OR (g.subject_type = 'DEPT' AND g.subject_id = #{deptId})
-                        </if>
-                        <if test="deptId != null and ancestorDeptIds != null and ancestorDeptIds.size() > 0">
-                            OR (g.subject_type = 'DEPT'
-                                AND g.include_sub_dept = 1
-                                AND g.subject_id IN
-                                <foreach collection="ancestorDeptIds" item="aid" open="(" separator="," close=")">
-                                    #{aid}
-                                </foreach>
-                                )
-                        </if>
-                      )
+                      AND <include refid="grantSubjectMatch"/>
                 )
               )
         )
+    </select>
+
+    <!--
+      批量取"当前用户对这些库分别命中哪些授权级别"。列表页用它避免 N+1（原因见 Mapper 接口）。
+
+      两个刻意的写法：
+
+      1) **LEFT JOIN 而不是 EXISTS 子查询**。用 EXISTS 只能回答"有没有授权"，
+         拿不到"是哪一级"；而列表既要显示级别，又不能对每一行各问一次。
+         代价是一个库可能返回多行（用户授权 + 部门授权同时命中），
+         取最高级的事交给 Java —— 原因见 KbPermLevelRow 的类注释
+         （`MAX(perm_level)` 会把 'WRITE' 判得比 'MANAGE' 大，因为它们比的是字母序）。
+
+      2) **不带 perm_level IN (...) 过滤**。这里要的是"我到底有几级"，
+         把 READ 过滤掉就答不出来了。级别的取舍在 Java 侧。
+
+      范围由调用方收窄到当前页的 ID，别传全量可见库 —— 传全量的话，
+      一个能看见 5000 个库的用户翻第 1 页也要拉 5000 行的授权。
+    -->
+    <select id="selectPermLevels" resultType="com.itwangkai.kb.modules.perm.dto.KbPermLevelRow">
+        SELECT kb.id         AS kb_id,
+               kb.owner_id   AS owner_id,
+               kb.visibility AS visibility,
+               g.perm_level  AS perm_level
+        FROM kb_info kb
+        LEFT JOIN kb_grant g
+               ON g.kb_id = kb.id
+              AND g.deleted = 0
+              AND <include refid="grantSubjectMatch"/>
+        WHERE kb.deleted = 0
+          AND kb.id IN
+        <foreach collection="kbIds" item="kid" open="(" separator="," close=")">
+            #{kid}
+        </foreach>
     </select>
 
 </mapper>

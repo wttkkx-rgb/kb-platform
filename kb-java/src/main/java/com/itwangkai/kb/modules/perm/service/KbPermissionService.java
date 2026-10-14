@@ -4,7 +4,9 @@ import com.itwangkai.kb.common.context.LoginUser;
 import com.itwangkai.kb.common.exception.BizException;
 import com.itwangkai.kb.common.result.ResultCode;
 
+import java.util.Collection;
 import java.util.List;
+import java.util.Map;
 
 /**
  * 知识库可见性判定。文档 §5.2 把这条列为<b>全站唯一入口</b>：
@@ -59,6 +61,39 @@ public interface KbPermissionService {
      * </ul>
      */
     boolean canManage(LoginUser user, Long kbId);
+
+    /**
+     * 批量取"当前用户对这些库分别是哪一级"（{@code MANAGE} / {@code WRITE} / {@code READ}）。
+     *
+     * <p><b>给列表页用的，用于避免 N+1。</b> {@code GET /api/kb} 的每一行都要带上
+     * {@code myPermLevel}，前端据此决定「编辑 / 授权 / 删除」按钮显示不显示。
+     * 如果按行去调 {@link #canManage} / {@link #canRead}，一页 10 行至少要 10~20 次查询。
+     *
+     * <p>返回的 Map 里<b>只包含真的能访问到的库</b>。传进来的 {@code kbIds} 里某个库
+     * 谁都无权（比如刚被删了/刚被撤权）时，它不会出现在结果里 —— 调用方必须自己兜底，
+     * 不要假设"传进去几个就一定拿回来几个"。
+     *
+     * <p>判定规则与 {@link #canRead} / {@link #canManage} <b>完全同源</b>，只是把
+     * "是否达到某一级"变成了"最高是哪一级"，三者的对照关系：
+     *
+     * <table border="1">
+     *   <caption>同级判定的两种问法</caption>
+     *   <tr><th>结果</th><th>{@code canRead}</th><th>{@code canManage}</th></tr>
+     *   <tr><td>{@code MANAGE}</td><td>true</td><td>true</td></tr>
+     *   <tr><td>{@code WRITE}</td><td>true</td><td><b>false</b></td></tr>
+     *   <tr><td>{@code READ}</td><td>true</td><td><b>false</b></td></tr>
+     * </table>
+     *
+     * <p>{@code WRITE} 与 {@code READ} 在 {@code canManage} 上是一样的（都不满足），
+     * 但这<b>不代表 WRITE 没有意义</b>：它留给将来的文档上传/编辑
+     * （§3.5 的写操作要求该库 WRITE 及以上）。所以这里返回真实级别，而不是
+     * 压成"能不能管理"两档 —— 压扁之后再加文档写操作时，就得回来重写这个接口。
+     *
+     * @param user  登录人；为 {@code null} 时返回空 Map
+     * @param kbIds 要查的库；<b>调用方应传当前页的 ID</b>，不要传全量可见库
+     * @return kbId → 级别。无权限的库不在 Map 里
+     */
+    Map<Long, String> effectiveLevels(LoginUser user, Collection<Long> kbIds);
 
     /**
      * {@link #canRead} 的断言版：不满足就抛 {@code 10003}。

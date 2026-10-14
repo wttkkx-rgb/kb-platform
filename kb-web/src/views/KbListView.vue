@@ -10,22 +10,25 @@ import KbAuthorizeDialog from '@/components/KbAuthorizeDialog.vue'
  * 知识库列表（文档 §3.3.1 / §3.3.2）。接口 `GET /api/kb` 已经落地，
  * 所以这里**不再有** #23 之前那套「后端还没实现 → notImplemented」分支。
  *
- * ★ 一处必须先讲清的取舍：**权限按钮一律显示，不按权限隐藏。**
+ * ★ 权限按钮：**按后端下发的 `myPermLevel` 显示，不再一律显示。**
  *
- * `GET /api/kb` 只返回「你有权访问的库」（owner ∪ INTERNAL ∪ USER 授权 ∪ DEPT 授权），
- * 而"你有权**访问**"和"你有权**管理**"是两件事 —— 编辑/删除/授权都要该库的 MANAGE，
- * 但列表项里**根本没有**"我对这个库是什么权限"这个字段（后端 KbVO 没下发）。
+ * 这里改过一次口径，过程值得留着：
  *
- * 也别想用 `ownerName === 当前用户昵称` 去猜：被授到 MANAGE 的人**不是** owner，
- * 这么猜会把合法的管理入口藏掉。
+ *   - 之前列表项里**没有**"我对这个库是什么权限"这个字段，只有"我有权访问的库"。
+ *     「有权访问」和「有权管理」是两件事 —— 编辑/删除/授权都要该库的 MANAGE。
+ *     当时只有两个选择：按 `ownerName` 猜（会**误藏**：被授到 MANAGE 但不是创建人的人
+ *     看不到入口，连试都试不了），或者一律显示（会**误显示**：点了才被 403 拒）。
+ *     选了后者，理由写在页面底的 `.perm-note` 里。
+ *   - 现在后端在列表项里加了 `myPermLevel`（`MANAGE` / `WRITE` / `READ`），
+ *     这是个**契约补充**（文档 §3.3.2 的字段表里没有它），
+ *     于是两种误判都不用再选 —— 直接按真实权限显示。
  *
- * 所以两种做法只能选一个：
- *   - 误藏：按猜的权限隐藏按钮 → 真正有管理权的人看不到入口，
- *     会以为"这功能还没做"，这是最糟的一种（他连试都试不了）。
- *   - 误显示：按钮就放在那儿，没权限点了由后端拒（`10003` / HTTP 403），
- *     代价是"点一下、被告知不行"。
- * 这里选**误显示**，并且把权限规则写在表格下方（`.perm-note`）——
- * 让"被拒"变成可预期的事，而不是一次莫名其妙的失败。
+ * 但要注意：**隐藏按钮只是界面提示，不是安全措施。**
+ * 真正的闸门在后端（`KbPermissionService#requireManage` → 10003），
+ * 谁都能直接发请求。所以后端那侧"越权必须被拒"的断言一条都不能因为
+ * "按钮已经藏了"而删掉 —— 那会把一个真实的安全边界换成一段 UI 巧合。
+ *
+ * 另外，`myPermLevel` 为 null 时按"无管理权"处理（正常不会有，见 KbVO 的说明）。
  *
  * 注意：错误提示**不在这里再弹一遍**。`api/http.js` 对真实 HTTP 错误
  * （403/404/5xx）已经用后端返回的 message 弹过 toast 了，这里再弹就是两条一样的信息。
@@ -72,6 +75,21 @@ function openDetail(row) {
 function openAuthorize(row) {
   authKb.value = { id: String(row.id), name: row.name || '' }
   authVisible.value = true
+}
+
+/**
+ * 我对这个库有没有管理权（改配置 / 删除 / 加授权）。
+ *
+ * 只认 `MANAGE`。`WRITE` 现在和 `READ` 在管理动作上是同一档
+ * （后端 `canManage` 只放 MANAGE 过），但它不是没意义 —— 文档 §3.5 的
+ * 文档上传/编辑要求 WRITE，等那批接口落地时，这里的判断要跟着拆成两个。
+ * 所以**不要**把条件写成 `!== 'READ'` 之类"反向排除"，那种写法在加了新级别之后会静默放宽。
+ *
+ * `myPermLevel` 缺失（null/undefined）一律当无权限 —— 界面往收紧方向退，
+ * 宁可少显示一个按钮，也别给一个后端不认的入口。
+ */
+function canManage(row) {
+  return row?.myPermLevel === 'MANAGE'
 }
 
 /* ---------------- 列表 ---------------- */
@@ -241,20 +259,31 @@ onMounted(load)
         </el-table-column>
         <el-table-column prop="docCount" label="文档数" width="90" />
         <el-table-column prop="createdAt" label="创建时间" min-width="170" />
-        <el-table-column label="操作" width="240" fixed="right">
+        <el-table-column label="操作" width="230" fixed="right">
           <template #default="{ row }">
             <el-button link type="primary" class="btn-kb-detail" @click="openDetail(row)">
               详情
             </el-button>
-            <el-button link type="primary" class="btn-kb-auth" @click="openAuthorize(row)">
-              授权
-            </el-button>
-            <el-button link type="primary" class="btn-kb-edit" @click="openEdit(row)">
-              编辑
-            </el-button>
-            <el-button link type="danger" class="btn-kb-delete" @click="onDelete(row)">
-              删除
-            </el-button>
+            <template v-if="canManage(row)">
+              <el-button link type="primary" class="btn-kb-auth" @click="openAuthorize(row)">
+                授权
+              </el-button>
+              <el-button link type="primary" class="btn-kb-edit" @click="openEdit(row)">
+                编辑
+              </el-button>
+              <el-button link type="danger" class="btn-kb-delete" @click="onDelete(row)">
+                删除
+              </el-button>
+            </template>
+            <!--
+              没有管理权时给个明确的说明，而不是留一片空白。
+              空白会让人以为是"按钮没加载出来"，然后反复刷新。
+            -->
+            <span
+              v-else
+              class="perm-readonly muted"
+              :title="`你对这个库的权限是 ${row.myPermLevel || '未知'}，只有详情可看`"
+            >只读</span>
           </template>
         </el-table-column>
       </el-table>
@@ -273,8 +302,9 @@ onMounted(load)
 
       <p class="muted perm-note">
         列表只显示你有权访问的知识库。「编辑 / 授权 / 删除」需要该库的<b>管理</b>权限 ——
-        只有创建人、以及被授到「管理」的人才能操作。接口没有告诉前端"你对每个库是什么权限"，
-        所以这里**不按权限隐藏按钮**：点了被拒，说明你在这个库上只有只读权限。
+        只有创建人、以及被授到「管理」的人才会看到这三个按钮（接口下发的
+        <b>我对每个库的权限</b>决定）；其余的行显示「只读」。
+        按钮只是界面提示，真正的闸门在后端：越权请求会被拒（<code>10003</code>）。
       </p>
     </div>
 
@@ -316,6 +346,12 @@ onMounted(load)
   margin: 10px 0 0;
   font-size: 12px;
   line-height: 1.9;
+}
+
+/* 无管理权那行的占位文字。用 muted 的浅色 + 不换行，和旁边的链接按钮对得齐 */
+.perm-readonly {
+  font-size: 12px;
+  line-height: 1.5;
 }
 
 .mono {

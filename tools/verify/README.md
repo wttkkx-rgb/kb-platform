@@ -120,7 +120,7 @@ KB_APP=http://localhost:5173/login node tools/verify/ui_users.cjs   # 打 Vite�
 > 继续点了 `.btn-row-edit` / `.btn-row-disable` —— 点空落到表格第一行，
 > 把真实用户 `lisi` 的昵称改掉、状态也禁掉了。
 
-### `ui_kb.cjs` —— 知识库页（59 条）
+### `ui_kb.cjs` —— 知识库页（60 条）
 
 `kb_crud.py` 已经证明了 `/api/kb` 的接口契约，所以这个脚本只测**真浏览器里才成立**的四件事：
 
@@ -129,18 +129,33 @@ KB_APP=http://localhost:5173/login node tools/verify/ui_users.cjs   # 打 Vite�
    「HTTP 200 + 业务码非 0」分支，那里**默认会弹一条红色 toast** ——
    所以第一段调用必须带 `silent: true`。断言方式是**数屏幕上同时有几个错误提示**：
    这一段结束后必须是 0 条。接口层测不出这件事。
-2. **权限按钮一律显示**。列表接口不下发"我对这个库是什么权限"，所以前端故意让没权限的人
-   也看到「编辑 / 授权 / 删除」，靠后端 403 兜住。要验的是：按钮**确实在**，且点下去
-   **恰好弹一条**提示（页面自己再弹一次就会变成两条）。
+2. **权限按钮按后端下发的 `myPermLevel` 显示，并且"藏起来 ≠ 拦住了"**。
+   口径在 2026-10-14 翻过一次：改之前列表接口不下发"我对这个库是什么权限"，
+   前端只能让没权限的人也看到按钮、靠后端 403 兜住；现在有了这个字段，
+   没权限的行**不该出现**「编辑 / 授权 / 删除」（操作列显示「只读」占位，不留空白）。
+   **但这两条要一起验，缺一个都不算数**：
+   - UI 侧：`edit/auth/del` 三个按钮的可见性全为 false，「详情」必须还在；
+   - 后端侧：用页面内的 `fetch` **绕过按钮**直接 PUT / DELETE，
+     必须照样 `403 / 10003`，且库真的没被改动。
+     少了这一条，一个"只改前端隐藏按钮"的改动就能让整套权限断言变成装饰。
 3. **编辑弹窗的切片参数不是拿列表行糊的**。列表项 `KbVO` 里没有 `chunkSize`/`chunkOverlap`
    （后端故意的），弹窗必须自己再调一次 `GET /api/kb/{id}`。
    断言"打开编辑框时切片长度是库里的真实值、改完重开能读回"。
 4. **前端那条跨字段校验真的拦得住**（重叠长度 ≥ 切片长度）。后端 Service 里也有，
    但后端报错点离原因很远（会表现为 Python 侧切不出有效切片），所以前端先拦一次。
 
+反向回退（证明第 2 条不是空转）：把 `KbListView.vue` 还原成改前的版本另建产物
+（`npx vite build --outDir dist-old --emptyOutDir`），用 `static_proxy.py` 起在另一个端口、
+`/api` 仍指向**同一个后端**，再跑**同一份**脚本：
+
+    改前产物：57 PASS / 3 FAIL   ← 红的正是按钮可见性、只读占位、页面口径文案
+    改后产物：60 PASS / 0 FAIL
+    两次都绿的两条：绕过按钮直打接口仍被 403 ← 后端闸门没动过，所以它不该红
+
 ```bash
 node tools/verify/ui_kb.cjs
 KB_APP=http://localhost/login node tools/verify/ui_kb.cjs     # 走 nginx
+KB_APP=http://127.0.0.1:18081/ node tools/verify/ui_kb.cjs    # 走 static_proxy（本机没有 nginx 时）
 ```
 
 > ★ 它会**真的建两个知识库再删掉**。两层保护同 `ui_users.cjs`，另外收尾时还按
@@ -378,14 +393,19 @@ git checkout HEAD -- kb-web/src/api/http.js kb-web/src/router/index.js
   ④路由与菜单类是 `.menu-users` / `.menu-depts`，页面钩子是 `.no-perm` /
   `.btn-create-user` / `.btn-row-edit` / `.btn-row-disable` / `.btn-row-pwd` /
   `.btn-create-dept` / `.dept-add-child` —— 改名了记得同步。
-- `ui_kb.cjs` 依赖五件事：
+- `ui_kb.cjs` 依赖六件事：
   ①`admin` / `zhangsan` 还在且密码是 `admin123456`；
   ②V2 部门树里有 `1001 技术部`（授权那一步要点这个节点）；
   ③两个 `KB_NEW_KB*` 名字**都不在库里**（在就直接退出，不写任何数据）；
   ④`kb_info` / `kb_doc` 开头是 0 行（否则第 F 节"文档数=1"那条断言会被别处的文档搅乱）；
-  ⑤页面钩子：`.btn-create-kb` / `.btn-search-kb` / `.btn-reset-kb` / `.btn-kb-detail` /
+  ⑤后端**必须是带 `myPermLevel` 的那一版**（2026-10-14 起）—— 老后端不下发这个字段，
+   非管理员那一段会看不到按钮而"假通过"（其实是因为前端拿不到级别）。
+   验的时候注意：前端页面走哪个后端由 `KB_APP` 指向的站点决定，
+   而 Vite dev server 的 `/api` 是**写死 8081** 的，所以对着 5173 跑的时候，
+   8081 上跑的必须是新构建，否则要用 `static_proxy.py` 把 `/api` 指到新后端；
+  ⑥页面钩子：`.btn-create-kb` / `.btn-search-kb` / `.btn-reset-kb` / `.btn-kb-detail` /
   `.btn-kb-auth` / `.btn-kb-edit` / `.btn-kb-delete` / `.kb-form-submit` / `.grant-submit` /
-  `.btn-revoke` / `.perm-note` / `.kb-cascade-confirm` —— 改名了记得同步。
+  `.btn-revoke` / `.perm-note` / `.perm-readonly` / `.kb-cascade-confirm` —— 改名了记得同步。
   第 F 节拿不到 mysql 客户端时会判 `SKIP` 而不是 FAIL。
 - **`el-tree-select` 的弹层要"等动画结束再量坐标"**（`ui_users.cjs` 踩过）：
   节点在 zoom 动画还没结束时就 `offsetParent !== null` 了，此时

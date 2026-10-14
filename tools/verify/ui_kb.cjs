@@ -11,10 +11,12 @@
  *      所以第一段调用必须带 `silent: true`，否则用户先看到一条"禁止删除"的红字，
  *      紧接着才是询问框。**这条只能靠"数一数屏幕上同时有几个错误提示"来验**，
  *      接口层测不出来。
- *   2. **权限按钮一律显示**（`误藏` vs `误显示` 的取舍，见 KbListView.vue 文件头）。
- *      列表接口不下发"我对这个库是什么权限"，所以前端必须故意让没权限的人也看到按钮，
- *      再靠后端 403 兜住。要验的是：**按钮确实在**，且点下去**恰好弹一条**提示
- *      （页面自己再弹一次就会变成两条）。
+ *   2. **权限按钮按 `myPermLevel` 显示**（口径 2026-10-14 改过一次，见 KbListView.vue 文件头）。
+ *      改之前列表接口不下发"我对这个库是什么权限"，前端只能让没权限的人也看到按钮、
+ *      靠后端 403 兜住；现在有了这个字段，就该验**按钮真的不显示了**。
+ *      但"按钮藏起来了"**不等于**"越权被拒了"—— 隐藏只是界面提示，
+ *      所以这一段同时用页面内的 fetch 直打接口，断言后端照样 403（这条不能删）。
+ *      另外还要验：点下去时**恰好弹一条**提示（页面自己再弹一次就会变成两条）。
  *   3. **编辑弹窗的切片参数不是拿列表行糊的**。列表项 `KbVO` 里没有
  *      `chunkSize`/`chunkOverlap`（后端故意的），弹窗必须自己再调一次 `GET /api/kb/{id}`。
  *      "打开编辑框时切片长度是库里的真实值"就是在验这件事。
@@ -301,6 +303,16 @@ async function apiDelete(cdp, url) {
     `fetch(${q(url)}, { method: 'DELETE', headers: ${authHeader} }).then(async (r) => ({ status: r.status, body: await r.json() }))`,
   )
 }
+/**
+ * 页面内 PUT。用来验"按钮藏起来了，但后端照样拒"——
+ * 这是**当前登录用户**发出去的请求（带他自己的 token），不是脚本伪造身份。
+ */
+async function apiPut(cdp, url, payload) {
+  return cdp.eval(
+    `fetch(${q(url)}, { method: 'PUT', headers: Object.assign({ 'Content-Type': 'application/json' }, ${authHeader}), body: ${q(JSON.stringify(payload))} })`
+      + `.then(async (r) => ({ status: r.status, body: await r.json() }))`,
+  )
+}
 
 /** 按名字找库；顺带返回全部可见库，方便排查 */
 async function findKb(cdp, name) {
@@ -358,8 +370,9 @@ async function main() {
       const e = document.querySelector('.perm-note')
       return e ? (e.innerText || '').replace(/\\s+/g, ' ').trim() : null
     })()`)
-    check('页面写明了"按钮不按权限隐藏"的口径', Boolean(note) && String(note).includes('只读权限'),
-      note ? note.slice(0, 60) : 'null')
+    check('页面写明了"按权限显示按钮、后端才是闸门"的口径',
+      Boolean(note) && String(note).includes('只读') && String(note).includes('10003'),
+      note ? note.slice(0, 80) : 'null')
 
     /* ---- 开跑前的自我保护：测试库不能已经存在 ---- */
     const pre1 = await findKb(cdp, KB_NAME)
@@ -576,7 +589,7 @@ async function main() {
           `kb_info/kb_doc deleted = ${docGone}`)
       }
 
-      /* ================= G. 非管理员：按钮不隐藏，但点了会被明确拒绝 ================= */
+      /* ============ G. 非管理员：按钮不显示；绕过按钮直打接口仍被拒 ============ */
 
       await cdp.navigate(ORIGIN + '/kb', 2000)
       await cdp.click('.btn-create-kb')
@@ -606,39 +619,51 @@ async function main() {
           (await cdp.eval(cellExpr(KB_NAME2, '可见性'))) === '全员可读',
           String(await cdp.eval(cellExpr(KB_NAME2, '可见性'))))
 
-        check('★ 他照样能看到「编辑」按钮（故意的：误藏比误显示更糟）',
-          (await cdp.eval(`(() => {
-            const r = ${rowExpr(KB_NAME2)}
-            if (!r) return false
-            const b = r.querySelector('.btn-kb-edit')
+        // ---- 里程碑推进（2026-10-14）：口径从「一律显示」改成「按 myPermLevel 显示」----
+        // 之前这几条断言写的是"他照样能看到编辑按钮（故意的：误藏比误显示更糟）"。
+        // 现在列表接口下发了 myPermLevel，误藏的根因没了，所以断言要翻过来 ——
+        // 不是删掉，是换成新口径。三个写操作按钮都不该出现，而「详情」必须还在。
+        const btnState = await cdp.eval(`(() => {
+          const r = ${rowExpr(KB_NAME2)}
+          if (!r) return { row: false }
+          const vis = (sel) => {
+            const b = r.querySelector(sel)
             return !!b && b.offsetParent !== null
-          })()`)) === true)
+          }
+          return {
+            row: true,
+            detail: vis('.btn-kb-detail'),
+            edit: vis('.btn-kb-edit'),
+            auth: vis('.btn-kb-auth'),
+            del: vis('.btn-kb-delete'),
+            readonly: vis('.perm-readonly'),
+          }
+        })()`)
+        check('★ 非管理员看不到「编辑 / 授权 / 删除」三个按钮（后端下发的 myPermLevel 不是 MANAGE）',
+          btnState.row && !btnState.edit && !btnState.auth && !btnState.del,
+          JSON.stringify(btnState))
+        check('  └ 但「详情」还在（READ 也要能看内容）', btnState.detail === true,
+          JSON.stringify(btnState))
+        check('  └ 操作列显示「只读」占位，而不是留一片空白', btnState.readonly === true,
+          JSON.stringify(btnState))
 
-        // 打开编辑框改描述再提交 —— 后端才该拒绝（列表里没有"我的权限"字段）
-        await clickRowBtn(cdp, KB_NAME2, '.btn-kb-edit')
-        await waitFor(cdp, `!!(${dialogByTitle('编辑知识库')})`, 6000, '编辑弹窗')
-        await retype(cdp, '[data-test="kb-desc"]', 'zhangsan 想改但改不动')
-        await waitToastsGone(cdp)
-        await cdp.click('.kb-form-submit')
-        await sleep(2000)
+        // ★ 按钮藏起来**不是**安全措施 —— 直接打接口，后端必须照样拒。
+        //   少了这一条，一个"只改前端隐藏按钮"的改动会让整套权限断言变成装饰。
+        const kb2Id = String(kb2.id)
+        const descBefore = kb2.description ?? null
+        const putResp = await apiPut(cdp, `/api/kb/${kb2Id}`, { description: 'zhangsan 绕过按钮直接改' })
+        check('★ 绕过按钮直打接口 → 后端照样 403 / 10003（隐藏按钮只是界面提示）',
+          putResp.status === 403 && putResp.body && putResp.body.code === 10003,
+          `status=${putResp.status} code=${putResp.body && putResp.body.code}`)
+        check('  库没被改（描述与改之前一致）',
+          ((await findKb(cdp, KB_NAME2)).hit || {}).description === descBefore,
+          `before=${JSON.stringify(descBefore)} after=${JSON.stringify(((await findKb(cdp, KB_NAME2)).hit || {}).description)}`)
 
-        check('★ 提交被后端拒（弹窗仍然开着）',
-          (await cdp.eval(`!!(${dialogByTitle('编辑知识库')})`)) === true)
-        const texts = await cdp.eval(allErrorToastTexts())
-        check('  错误提示是中文、且指名是权限问题',
-          texts.length > 0 && String(texts[0]).includes('无权'), JSON.stringify(texts))
-        check('★ 恰好弹一条提示（http.js 弹过之后，页面不该再弹一遍）', texts.length === 1,
-          `实际 ${texts.length} 条：${JSON.stringify(texts)}`)
-
-        await closeDialog(cdp, dialogByTitle('编辑知识库'))
-
-        // 删除按钮同样"看得见但不奏效"
-        await cdp.navigate(ORIGIN + '/kb', 2500)
-        await waitToastsGone(cdp)
-        await clickRowBtn(cdp, KB_NAME2, '.btn-kb-delete')
-        await sleep(2000)
-        check('★ 删除同样被拒，且没有出现级联确认框（403 不该走进 20002 的分支）',
-          (await cdp.eval(`!!document.querySelector('.kb-cascade-confirm')`)) === false)
+        // 删除同理：直接打接口也必须被拒，且不能走进"级联确认"分支
+        const delResp = await apiDelete(cdp, `/api/kb/${kb2Id}?force=true`)
+        check('★ 绕过按钮直打删除接口 → 同样被拒（403，不是 20002）',
+          delResp.status === 403 && delResp.body && delResp.body.code === 10003,
+          `status=${delResp.status} code=${delResp.body && delResp.body.code}`)
         check('  库还在', Boolean((await findKb(cdp, KB_NAME2)).hit))
 
         await cdp.screenshot(path.join(SHOT_DIR, 'ui-kb-noperm.png'))

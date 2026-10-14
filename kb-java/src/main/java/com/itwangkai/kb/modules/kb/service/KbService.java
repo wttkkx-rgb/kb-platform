@@ -30,6 +30,12 @@ public interface KbService {
     /**
      * 列表（§3.3.2）。<b>只返回当前用户有权访问的库</b>
      * （部门授权 ∪ 用户授权 ∪ INTERNAL ∪ 自己建的），过滤逻辑全在 KbPermissionService。
+     *
+     * <p>每个返回项带 {@code myPermLevel}（§3.3.2 的补充字段）：列表页需要它才能决定
+     * 「编辑/删除/授权」能不能点 —— READ-only 的库同样出现在列表里，而 {@code ownerName}
+     * 替代不了这个判断（被授 MANAGE ≠ 是创建人）。级别由
+     * {@link com.itwangkai.kb.modules.perm.service.KbPermissionService#effectiveLevels}
+     * 批量算，<b>只传当前页的 id</b>，避免 N+1。
      */
     PageResult<KbVO> page(KbQuery query);
 

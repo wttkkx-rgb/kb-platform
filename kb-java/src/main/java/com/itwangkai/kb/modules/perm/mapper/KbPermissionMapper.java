@@ -1,5 +1,6 @@
 package com.itwangkai.kb.modules.perm.mapper;
 
+import com.itwangkai.kb.modules.perm.dto.KbPermLevelRow;
 import org.apache.ibatis.annotations.Mapper;
 import org.apache.ibatis.annotations.Param;
 
@@ -71,4 +72,29 @@ public interface KbPermissionMapper {
                           @Param("ancestorDeptIds") List<Long> ancestorDeptIds,
                           @Param("levels") List<String> levels,
                           @Param("includeInternal") boolean includeInternal);
+
+    /**
+     * 批量取「当前用户对这些库分别命中哪些授权级别」。
+     *
+     * <p><b>存在的理由是列表页不能 N+1</b>：{@code GET /api/kb} 的每一行都要告诉前端
+     * "我对这个库是什么权限"（好决定编辑/删除/授权按钮显示不显示），
+     * 一页 10 行就是 10 次 {@link #hasPermission} —— 还不能只用一次，
+     * 因为"最高级别"要按 MANAGE→WRITE→READ 依次问下去。
+     *
+     * <p>返回的是**原始行**而不是"最终级别"，一个库可能有多行（用户授权 + 部门授权同时命中）。
+     * 级别的高低比较由 {@code KbPermissionServiceImpl} 做，理由见
+     * {@code KbPermLevelRow} 的类注释（一句话：{@code MAX(perm_level)}
+     * 会把 {@code 'WRITE'} 判成比 {@code 'MANAGE'} 大）。
+     *
+     * <p>查询范围<b>必须由调用方收窄到"当前这一页的 ID"</b>，不要传全量可见库 ——
+     * 传全量的话，一个能看见 5000 个库的用户翻到第 1 页也要拉 5000 行的授权。
+     *
+     * @param kbIds 要查的知识库 ID（空集合时调用方应当提前返回，别进来 ——
+     *              空集合会拼出 {@code IN ()}，MySQL 语法错误）
+     * @return 每个 kb 至少一行；没有任何授权命中的库也会有一行（{@code permLevel} 为 null）
+     */
+    List<KbPermLevelRow> selectPermLevels(@Param("userId") Long userId,
+                                          @Param("deptId") Long deptId,
+                                          @Param("ancestorDeptIds") List<Long> ancestorDeptIds,
+                                          @Param("kbIds") List<Long> kbIds);
 }

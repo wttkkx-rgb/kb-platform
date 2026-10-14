@@ -27,6 +27,7 @@ import org.springframework.transaction.annotation.Transactional;
 import org.springframework.util.StringUtils;
 
 import java.util.List;
+import java.util.Map;
 
 /**
  * 知识库服务实现（文档 §3.3.1 ~ §3.3.5）。
@@ -132,7 +133,19 @@ public class KbServiceImpl implements KbService {
         List<KbListRow> rows = kbInfoMapper.selectList(
                 accessible, keyword, visibility, pageSize, (pageNum - 1) * pageSize);
 
-        List<KbVO> list = rows.stream().map(KbConverter::toVO).toList();
+        // 只查**这一页**的权限级别，不是全部 accessible 的。
+        // 差别不是一点点：一个能看见 5000 个库的用户翻到第 1 页时，
+        // 传全量就要拉 5000 行的授权回来，而真正要用的只有 10 行。
+        List<Long> pageKbIds = rows.stream().map(KbListRow::getId).toList();
+        Map<Long, String> levels = permissionService.effectiveLevels(current, pageKbIds);
+
+        // levels 里查不到就交给 KbVO 留 null，前端按"无权限"处理（隐藏写操作按钮）。
+        // 不在这里兜底成 READ：凭空补一个级别，等于替后端对用户做了一个权限承诺。
+        List<KbVO> list = rows.stream()
+                .map(row -> KbConverter.toVO(row, levels.get(row.getId())))
+                .toList();
+        log.debug("知识库列表 userId={} 可见={} 本页={} 带级别={}",
+                current.id(), accessible.size(), rows.size(), levels.size());
         return PageResult.of(list, total, pageNum, pageSize);
     }
 

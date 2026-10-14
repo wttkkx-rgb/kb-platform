@@ -28,8 +28,19 @@ public final class KbConverter {
     private KbConverter() {
     }
 
-    /** 行 → 列表项。见 KbVO 里关于 ID 用 String 的说明 */
-    public static KbVO toVO(KbListRow row) {
+    /**
+     * 行 → 列表项。见 KbVO 里关于 ID 用 String 的说明。
+     *
+     * <p>{@code myPermLevel} <b>必须由调用方传进来</b>（来自
+     * {@code KbPermissionService#effectiveLevels} 的批量结果），不在这里查：
+     * 转换器不碰 Service（同一个文件里 {@link #toGrantVO} 也是这个规矩），
+     * 而且"当前用户是谁"它也不知道 —— 那是 {@code UserContext} 的事。
+     *
+     * <p>所以这个签名里<b>没有</b>单参数的 {@code toVO(KbListRow)} 重载：
+     * 留一个不带权限的重载，早晚会有人图省事调它，结果列表里那个字段恒为 null，
+     * 表现是"编辑按钮全都不见了"，却没有任何报错。
+     */
+    public static KbVO toVO(KbListRow row, String myPermLevel) {
         if (row == null) {
             return null;
         }
@@ -43,7 +54,8 @@ public final class KbConverter {
                 nullToZero(row.getReadyCount()),
                 nullToZero(row.getChunkCount()),
                 row.getOwnerName(),
-                TimeFormat.iso(row.getUpdatedAt()));
+                TimeFormat.iso(row.getUpdatedAt()),
+                myPermLevel);
     }
 
     /** 行 → 详情。比列表项多出切片参数与创建时间 */

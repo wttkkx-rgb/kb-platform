@@ -453,6 +453,73 @@ class KbCrudWebTest {
     }
 
     // ==================================================================
+    // 8) 列表下发 myPermLevel（对文档 §3.3.2 的契约补充）
+    // ==================================================================
+
+    @Test
+    @DisplayName("创建人的库 → myPermLevel = MANAGE")
+    void myPermLevelOfOwnerIsManage() throws Exception {
+        TestHttp.Resp r = http.get("/api/kb?pageSize=100", zhangsan);
+        assertThat(permLevelOf(r.body(), KB_RD_PRIVATE))
+                .as("zhangsan 是 9002 的创建人：" + r.body())
+                .isEqualTo("MANAGE");
+    }
+
+    @Test
+    @DisplayName("两种只读来源都给 READ：部门 READ 授权、INTERNAL 可见性")
+    void myPermLevelOfReadOnlySourcesIsRead() throws Exception {
+        String adminBody = http.get("/api/kb?pageSize=100", admin).body();
+        // 9004 是 PRIVATE，admin 能看见它**只因为**有一条授给 1000 部门的 READ
+        assertThat(permLevelOf(adminBody, KB_DEPT_GRANTED))
+                .as("部门授权只授了 READ：" + adminBody).isEqualTo("READ");
+        // 9001 是 INTERNAL（全公司可读），owner 是 lisi
+        assertThat(permLevelOf(adminBody, KB_INTERNAL))
+                .as("INTERNAL 只给 READ：" + adminBody).isEqualTo("READ");
+
+        // 而 lisi 是 9001 的创建人，同一个库他是 MANAGE —— 同一个库、不同人、不同级别
+        assertThat(permLevelOf(http.get("/api/kb?pageSize=100", lisi).body(), KB_INTERNAL))
+                .as("创建人看自己建的 INTERNAL 库应当是 MANAGE").isEqualTo("MANAGE");
+    }
+
+    @Test
+    @DisplayName("★ 被授到 MANAGE 但不是创建人 → 同样是 MANAGE（这正是加这个字段的理由）")
+    void grantedManageIsManageEvenIfNotOwner() throws Exception {
+        long kbId = 9102L;
+        insertKb(kbId, "授了管理权的库", "granted_manage", "PRIVATE", 2L);   // owner = zhangsan
+        insertGrant(9201L, kbId, "USER", 4L, "MANAGE");                      // 授给 wangwu
+
+        assertThat(permLevelOf(http.get("/api/kb?pageSize=100", wangwu).body(), kbId))
+                .as("wangwu 不是创建人，但拿到的是 MANAGE —— 按 ownerName 猜权限会在这里猜错")
+                .isEqualTo("MANAGE");
+        assertThat(permLevelOf(http.get("/api/kb?pageSize=100", zhangsan).body(), kbId))
+                .as("创建人 zhangsan").isEqualTo("MANAGE");
+        assertThat(http.get("/api/kb?pageSize=100", admin).body())
+                .as("admin 既不是创建人也没被授权，压根看不到它")
+                .doesNotContain("\"id\":\"" + kbId + "\"");
+    }
+
+    @Test
+    @DisplayName("库里的 perm_level 认不出来 → 不下发、不 500（权限判定往收紧方向走）")
+    void unknownPermLevelIsNotLeaked() throws Exception {
+        long kbId = 9103L;
+        insertKb(kbId, "级别写错的库", "bad_level", "PRIVATE", 2L);
+        // perm_level 在 DDL 里是 VARCHAR(8) 不是 ENUM，写得进来错值（手工改库 / 写入路径出 bug）
+        insertGrant(9202L, kbId, "USER", 4L, "SUPER");
+
+        TestHttp.Resp r = http.get("/api/kb?pageSize=100", wangwu);
+        assertThat(r.status()).as("遇到脏数据也不能 500：" + r.body()).isEqualTo(200);
+        assertThat(itemOf(r.body(), kbId))
+                .as("这个库还是要出现在列表里（可见性按「有没有命中主体的记录」算，不看级别）")
+                .isNotNull();
+        assertThat(itemOf(r.body(), kbId))
+                .as("字段在、值是 JSON null —— 前端据此隐藏写操作按钮")
+                .contains("\"myPermLevel\":null");
+        assertThat(permLevelOf(r.body(), kbId))
+                .as("未知级别不能原样透给前端 —— 前端会拿它当权限用").isNull();
+        assertThat(r.body()).as("整个响应里都不该出现这个值").doesNotContain("SUPER");
+    }
+
+    // ==================================================================
     // 工具
     // ==================================================================
 
@@ -496,6 +563,55 @@ class KbCrudWebTest {
     private void insertKb(long id, String name, String code, String visibility, long ownerId) {
         jdbc.update("INSERT INTO kb_info (id, name, code, visibility, chunk_size, chunk_overlap, owner_id)"
                 + " VALUES (?,?,?,?,?,?,?)", id, name, code, visibility, 500, 75, ownerId);
+    }
+
+    private void insertGrant(long id, long kbId, String subjectType, long subjectId, String permLevel) {
+        jdbc.update("INSERT INTO kb_grant (id, kb_id, subject_type, subject_id, perm_level,"
+                + " include_sub_dept, granted_by) VALUES (?,?,?,?,?,?,?)",
+                id, kbId, subjectType, subjectId, permLevel, 1, 1L);
+    }
+
+    /**
+     * 取列表里某个知识库那一条的原始 JSON 片段（不解析）。
+     *
+     * <p>做法：先定位 {@code "id":"9001"}，再切到下一个 {@code "id":"} 之前。
+     * 用 {@code "id":"} 当边界是安全的 —— 列表项的 JSON 里只有 {@code id} 这一个
+     * 以 {@code "id":"} 开头的键（{@code ownerName} 里的 "Id" 前面是字母，不匹配）。
+     *
+     * <p>切片段这件事不能省：字段是按 record 参数顺序输出的，
+     * 直接在整段 body 上找第一个 {@code myPermLevel} 会跨条目命中别人的值 ——
+     * 而且只在"本条目的值是 null"时才会错，是最容易漏掉的那种错
+     * （这个 helper 的第一版就这么错过：本项目实际跑出 expected null but was "READ"）。
+     *
+     * @return 该库那一条的片段；这个库不在列表里时返回 {@code null}
+     */
+    private static String itemOf(String body, long kbId) {
+        int at = body.indexOf("\"id\":\"" + kbId + "\"");
+        if (at < 0) {
+            return null;
+        }
+        int next = body.indexOf("\"id\":\"", at + 1);
+        return next < 0 ? body.substring(at) : body.substring(at, next);
+    }
+
+    /** {@code "myPermLevel":"X"} 或 {@code "myPermLevel":null}，两种都要认出来 */
+    private static final Pattern PERM_LEVEL =
+            Pattern.compile("\"myPermLevel\"\\s*:\\s*(?:\"([^\"]*)\"|null)");
+
+    /**
+     * 取某个知识库的 {@code myPermLevel}。
+     *
+     * <p>返回 {@code null} 有两种可能：这个库不在列表里、或字段的值就是 JSON {@code null}。
+     * 对前端来说这两种的处理是一样的（都按"没有写权限"处理），所以断言里不必区分；
+     * 需要区分时用 {@link #itemOf} 直接看那一段。
+     */
+    private static String permLevelOf(String body, long kbId) {
+        String item = itemOf(body, kbId);
+        if (item == null) {
+            return null;
+        }
+        Matcher m = PERM_LEVEL.matcher(item);
+        return m.find() ? m.group(1) : null;
     }
 
     private int countKbByName(String name) {
