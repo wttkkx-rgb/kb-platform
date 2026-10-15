@@ -58,6 +58,15 @@ public class KbPermissionServiceImpl implements KbPermissionService {
     private static final List<String> LEVELS_MANAGE = List.of(LEVEL_MANAGE);
 
     /**
+     * 「WRITE 及以上」：WRITE 与 MANAGE 两档，<b>INTERNAL 不算</b>。
+     *
+     * <p>为什么 INTERNAL 被排除：它给的是"全公司可读"，而这一档管的是写操作
+     * （传文档 / 删文档 / 重建索引）。让它算进来的话，任何登录用户都能往 INTERNAL 库里
+     * 塞文件、把别人传的文档删掉 —— 那已经不是权限放宽，是权限失效。
+     */
+    private static final List<String> LEVELS_AT_LEAST_WRITE = List.of(LEVEL_WRITE, LEVEL_MANAGE);
+
+    /**
      * 三级的大小关系，数字越大越宽。**这是全项目唯一一处给级别排序的地方。**
      *
      * <p>为什么不直接比字符串：字母序里 {@code 'W'} &gt; {@code 'M'}，
@@ -99,6 +108,12 @@ public class KbPermissionServiceImpl implements KbPermissionService {
     public boolean canManage(LoginUser user, Long kbId) {
         // INTERNAL **不算** MANAGE，见接口注释
         return hasPermission(user, kbId, LEVELS_MANAGE, false);
+    }
+
+    @Override
+    public boolean canWrite(LoginUser user, Long kbId) {
+        // INTERNAL **不算** WRITE，见 LEVELS_AT_LEAST_WRITE 的注释
+        return hasPermission(user, kbId, LEVELS_AT_LEAST_WRITE, false);
     }
 
     @Override

@@ -63,6 +63,35 @@ public interface KbPermissionService {
     boolean canManage(LoginUser user, Long kbId);
 
     /**
+     * 对某个库是否有 <b>WRITE 及以上</b>权限（往库里传/删文档、重建索引）。
+     *
+     * <p>命中条件：创建人本人，或存在一条 {@code WRITE} / {@code MANAGE} 的授权。
+     *
+     * <p><b>{@code INTERNAL} 不算 WRITE。</b> 它的语义是"全公司可读"，如果它也满足 WRITE，
+     * 全公司每个人都能往公共库里传文档、删别人的文档、触发全库重建索引 ——
+     * 那是写操作。READ 与 WRITE 的分界线就在这里：能看 ≠ 能改。
+     *
+     * <p>这是三级里最后被真正用到的一级。§3.5.8（删文档）与 §3.5.9（重建索引）要求
+     * "需所属库 {@code WRITE} 权限"，而 §3.3 改知识库配置要的是 {@code MANAGE}。
+     * 两者的差别是刻意的：**能改库里的内容 ≠ 能改库本身的配置、更 ≠ 能把库删掉**。
+     * {@link #effectiveLevels} 之所以返回真实级别而不是压成两档，就是为了这一刻。
+     */
+    boolean canWrite(LoginUser user, Long kbId);
+
+    /**
+     * {@link #canWrite} 的断言版：不满足就抛 {@code 10003}。
+     *
+     * <p>文案刻意与 {@link #requireManage} 不同（"无权修改该知识库的<b>内容</b>"），
+     * 因为这两条会被同一个用户在同一页上撞到：有 WRITE 没 MANAGE 的人点「删文档」能过、
+     * 点「删知识库」被拒。文案不说清是哪一档，用户会以为权限系统坏了。
+     */
+    default void requireWrite(LoginUser user, Long kbId) {
+        if (!canWrite(user, kbId)) {
+            throw new BizException(ResultCode.FORBIDDEN, "无权修改该知识库的内容：" + kbId);
+        }
+    }
+
+    /**
      * 批量取"当前用户对这些库分别是哪一级"（{@code MANAGE} / {@code WRITE} / {@code READ}）。
      *
      * <p><b>给列表页用的，用于避免 N+1。</b> {@code GET /api/kb} 的每一行都要带上
