@@ -5,6 +5,7 @@ import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
 import java.time.Duration;
+import java.util.LinkedHashMap;
 import java.util.Map;
 
 /**
@@ -23,11 +24,33 @@ import java.util.Map;
  */
 public final class TestHttp {
 
-    /** 一次响应。{@code status} 原样保留，body 不做任何解析（断言直接搜字符串）。 */
-    public record Resp(int status, String body) {
+    /**
+     * 一次响应。{@code status} 原样保留，body 不做任何解析（断言直接搜字符串）。
+     *
+     * <p>{@code headers} 是 2026-10-15 加的，为了 {@code GET /api/doc/{id}/status} 那两条
+     * ETag / 304 断言 —— 那两条**必须**能看到服务端真的发了个 {@code ETag} 回来：
+     * 只断言"304 分支能命中"的话，一个把 ETag 算错、却恰好和请求头对上的实现也会通过。
+     */
+    public record Resp(int status, String body, Map<String, String> headers) {
 
         public boolean has(String needle) {
             return body.contains(needle);
+        }
+
+        /**
+         * 取响应头（大小写不敏感，取第一个值）。
+         *
+         * <p>不直接用 {@code headers.get("ETag")}：JDK 的 {@code HttpHeaders#map()} 把键
+         * 统一成小写，照 HTTP 的写法去取会拿到 null。这里大小写不敏感地扫一遍，
+         * 免得每个调用方都要自己记住"要写小写"。
+         */
+        public String header(String name) {
+            for (Map.Entry<String, String> entry : headers.entrySet()) {
+                if (entry.getKey().equalsIgnoreCase(name)) {
+                    return entry.getValue();
+                }
+            }
+            return null;
         }
     }
 
@@ -47,7 +70,17 @@ public final class TestHttp {
     }
 
     public Resp get(String path, String token) throws Exception {
-        return send(HttpRequest.newBuilder(URI.create(base + path)).GET(), token, Map.of());
+        return get(path, token, Map.of());
+    }
+
+    /**
+     * 带登录态 + 自定义请求头发 GET。
+     *
+     * <p>用来发条件请求（{@code If-None-Match}）验 304：那条判断只有在**客户端主动带上
+     * 校验器**时才会被触发，普通 GET 永远走不到。
+     */
+    public Resp get(String path, String token, Map<String, String> headers) throws Exception {
+        return send(HttpRequest.newBuilder(URI.create(base + path)).GET(), token, headers);
     }
 
     /**
@@ -101,6 +134,23 @@ public final class TestHttp {
         headers.forEach(builder::header);
 
         HttpResponse<String> response = client.send(builder.build(), HttpResponse.BodyHandlers.ofString());
-        return new Resp(response.statusCode(), response.body());
+        return new Resp(response.statusCode(), response.body(), firstValues(response));
+    }
+
+    /**
+     * 把 JDK 的 {@code HttpHeaders} 拍平成"单值 Map"。
+     *
+     * <p>测试只关心第一个值（{@code ETag} / {@code Cache-Control} 都是单值头），
+     * 多值的场景（{@code Set-Cookie}）这套断言里用不到。
+     * 键保留服务端发来的原样大小写，取值时由 {@link Resp#header} 做大小写不敏感匹配。
+     */
+    private static Map<String, String> firstValues(HttpResponse<String> response) {
+        Map<String, String> flat = new LinkedHashMap<>();
+        response.headers().map().forEach((name, values) -> {
+            if (!values.isEmpty()) {
+                flat.put(name, values.get(0));
+            }
+        });
+        return flat;
     }
 }
