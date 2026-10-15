@@ -34,6 +34,32 @@ public interface KbPermissionService {
     List<Long> accessibleKbIds(LoginUser user);
 
     /**
+     * 当前用户**用于向量层过滤**的部门集合 = 自身部门 + 全部严格祖先。
+     *
+     * <p>这是 §4.2「权限过滤必须落在向量检索层（{@code dept_id in [...]}）」在 Java 侧的输入。
+     * 它<b>不是</b>朴素意义上的"我能看到哪些部门的文档"，而是"哪些部门上的授权会覆盖到我"。
+     *
+     * <p><b>为什么是"自身 + 祖先"而不是"自身 + 后代"</b>：{@code kb_grant.include_sub_dept}
+     * 的语义（已在 {@code KbPermissionMapper.xml#grantSubjectMatch} 里实现并有测试）是
+     * 「挂在<b>祖先</b>部门上的授权，{@code include_sub_dept = 1} 时覆盖到下级部门的用户」。
+     * 授权挂在 X 上时，可读范围是 X 的整棵子树；子树里的用户 Y 要判"这条授权覆盖不覆盖我"，
+     * 问的就是"X 在不在我的祖先链上"。方向反了的话，子部门用户的检索会被**整体过滤成空**，
+     * 表现为"知识库看得见、问什么都答不出依据"——比报错更难查。
+     *
+     * <p><b>它是"粗粒度第二层"，精确闸门仍是 {@link #accessibleKbIds}。</b>
+     * {@code kbIds} 逐库判定，能表达 USER 级授权、{@code include_sub_dept = 0} 这类精细规则，
+     * 是权威；本方法只做部门维度粗筛，对 USER 级授权是<b>盲的</b>（直接授给某人的库，
+     * 这里找不到对应部门）。所以两个集合必须**同时**传给 Python，且那边的过滤要取并集口径。
+     *
+     * <p><b>空集合不是"不过滤"</b>：调用方拿到空列表必须直接短路返回空结果，
+     * 不能把它当"没有限制"传下去 —— 那等于放开全部部门。
+     *
+     * @param user 登录人；为 {@code null} 或没有部门时返回空列表
+     * @return 部门 ID 列表，<b>自身在前</b>，祖先由近到远；无部门时为空列表
+     */
+    List<Long> accessibleDeptIds(LoginUser user);
+
+    /**
      * 对某个库是否有 <b>READ 及以上</b>权限（能看详情、能检索里面的内容）。
      *
      * <p>命中条件：创建人本人，或该库 {@code visibility = INTERNAL}，

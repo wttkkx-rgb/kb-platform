@@ -9,6 +9,7 @@ import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
 
+import java.util.ArrayList;
 import java.util.Collection;
 import java.util.HashMap;
 import java.util.List;
@@ -96,6 +97,21 @@ public class KbPermissionServiceImpl implements KbPermissionService {
         log.debug("可见库判定 userId={} deptId={} ancestorDepts={} -> {} 个库",
                 user.id(), user.deptId(), ancestorDeptIds, kbIds.size());
         return kbIds;
+    }
+
+    @Override
+    public List<Long> accessibleDeptIds(LoginUser user) {
+        if (user == null || user.deptId() == null) {
+            // 没有部门的用户：部门维度没有任何依据可给。返回空集合而不是"全部"，
+            // 调用方必须据此短路（见接口注释）。
+            return List.of();
+        }
+        List<Long> scope = new ArrayList<>();
+        scope.add(user.deptId());                                   // 自身在前
+        scope.addAll(deptService.ancestorIdsOf(user.deptId()));     // 祖先由近到远
+
+        log.debug("可见部门判定 userId={} deptId={} -> {}", user.id(), user.deptId(), scope);
+        return List.copyOf(scope);
     }
 
     @Override
