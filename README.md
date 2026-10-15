@@ -213,8 +213,10 @@ curl --noproxy '*' http://127.0.0.1/api/health
 | 内部回调闸门 `/internal/**`（`X-Internal-Token` 共享密钥） | ✅ 密钥缺失/过短**直接启动失败**；nginx 层再封一次（一律 404） |
 | 内部回调 `#36`（解析 / 向量化进度回调） | ✅ 密钥对了才进得来。驱动 `PENDING→PARSING→EMBEDDING→READY/FAILED` 状态机（`modules/doc/DocStatusMachine`），条件更新走手写 SQL `KbDocMapper#applyStatus`。**响应 `data` 是 `{accepted, applied, reason}`**，是对文档 §3.7.1 的契约补充 |
 | 内部回调 `#37`（检索日志上报） | ✅ 落 `ai_retrieval_log`（append-only）。**辅助字段一律降级落库、不拒收整条**（只有 `question`/`hit`/`rejected`/`latencyMs` 缺失或 `latencyMs` 为负才 `10001`）—— bad case 恰恰和异常数据高度相关，整条拒掉会丢掉最有价值的样本 |
-| Java → Python 出站调用（`ai/AiClient`：ingest / retrieve / chat SSE） | ✅ 契约按文档 §4.1~§4.4 建好并验过（真起 HTTP 桩）；出站带 `X-Trace-Id`（这一步以前是缺的）。**目前还没有调用方** —— `/api/doc`、`/api/ai` 整片接口未实现 |
-| 文档 / 问答接口（`/api/doc`、`/api/chat`） | ❌ 目前只有 `/api/health`、`/api/auth/**`、`/api/depts/**`、`/api/users/**`、`/api/kb/**` |
+| Java → Python 出站调用（`ai/AiClient`：ingest / retrieve / chat SSE） | ✅ 契约按文档 §4.1~§4.4 建好并验过（真起 HTTP 桩）；出站带 `X-Trace-Id`。调用方**部分落地**：`/api/doc` 的读/写接口已接上，`/api/ai` 整片未实现 |
+| 文档元数据接口 `/api/doc`（列表 / 详情 / 状态 / 删除 / 重建索引） | ✅ 五个。列表按 `accessibleKbIds` 过滤 + `status`/`keyword` + 三种排序（`ORDER BY ..., id DESC` 兜底）；详情**不下发 `ossKey`**；状态接口带 ETag/304；删除需库 `WRITE` 且非终态拒（`30003`）；重建走 `status + index_version` 乐观锁。**`/api/doc` 的另外六个（上传 4 个、下载地址、切片原文）卡在 `infra/oss` 与 `kb-ai`，不占位也不返回假数据** |
+| 新增 `KbPermissionService` 的 **WRITE 档** | ✅ `canWrite` / `requireWrite`。与 `canRead`/`canManage` 共用同一份 `hasPermission`，不另写 SQL。**INTERNAL 库满足 READ 但不满足 WRITE**（公共库人人可读、不该人人可写） |
+| 问答接口 `/api/chat`、`/api/ai/**` | ❌ 目前对外只有 `/api/health`、`/api/auth/**`、`/api/depts/**`、`/api/users/**`、`/api/kb/**`、`/api/doc`（5 个） |
 | `kb-ai`（Python AI 服务） | ❌ 目录还没建 |
 
 未实现的 `/api/**` 路径会返回 **404 + `code=10004`**（不是 500）——
@@ -222,19 +224,21 @@ curl --noproxy '*' http://127.0.0.1/api/health
 
 ## 验证脚本
 
-自动化部分：`cd kb-java && mvn test`，206 条（含 actuator 暴露面、登录限流、客户端 IP 解析、
+自动化部分：`cd kb-java && mvn test`，254 条（含 actuator 暴露面、登录限流、客户端 IP 解析、
 改密流程、知识库 CRUD、知识库授权、内部回调闸门、内部回调 `#36`/`#37`（30 条）、
+文档接口 `/api/doc`（41 条真 HTTP + 7 条桩）、
 更新时间字段不被写回、异常映射、分页、MyBatis-Plus 装配、调用 Python 的出站客户端与
 `AiClient` 契约），全部走 H2 内存库，不依赖本机 MySQL。**出站契约那两条会真起 HTTP 桩**
 （`com.sun.net.httpserver`，只监听回环地址、端口由系统分配），跑完即关。
 
-真机部分在 `tools/verify/` 下，十个零依赖脚本（HTTP 状态码矩阵、改密流程、知识库 CRUD、
-知识库授权、内部回调闸门、用户/部门管理页、知识库页、未实现接口的页面提示、401 即时跳转、
-反向回退用的静态站+反代），用法见 `tools/verify/README.md`。
+真机部分在 `tools/verify/` 下，十一个零依赖脚本（HTTP 状态码矩阵、改密流程、知识库 CRUD、
+知识库授权、内部回调闸门、文档元数据接口、用户/部门管理页、知识库页、未实现接口的页面提示、
+401 即时跳转、反向回退用的静态站+反代），用法见 `tools/verify/README.md`。
 
 ```bash
 python tools/verify/http_matrix.py       # 9 条契约 × 直连后端/经 nginx 两个入口
 python tools/verify/internal_gate.py     # /internal/** 闸门 + #36/#37 契约，31 条通过 / 1 组跳过，× 直连后端 / 经 nginx
+python tools/verify/doc_api.py           # /api/doc 五个接口 40 条（含真库的 ON UPDATE 与 JSON 列），自建自清
 python tools/verify/password_flow.py     # 改密 29 条（含真库断言 updated_at 真的往前走），跑完自动把种子密码改回去
 python tools/verify/kb_crud.py           # 知识库 CRUD 34 条，会真的往 MySQL 插/删几行
 python tools/verify/kb_authorize.py      # 授权 50 条，同样会动真库、跑完清干净
@@ -254,6 +258,13 @@ python tools/verify/static_proxy.py --root kb-web/dist   # 反向回退用的静
 > （`applyStatus` 的 `<set>` 里刻意不列 `updated_at`，`ON UPDATE` 这才真的生效），
 > 以及 **`ai_retrieval_log.segment_ids` 是合法 JSON**（`JSON_VALID` / `JSON_LENGTH` / `JSON_EXTRACT`
 > 三条都验）。拿不到 mysql 客户端时整组打 `SKIP`，不伪装成 PASS。
+>
+> 2026-10-15 起同样的话适用于 **`doc_api.py`**：它跑的是 `/api/doc` 的五个接口，
+> 40 条里有三条只有真库能给 —— `extra_meta` 是真 `JSON` 列（MySQL 取回来是
+> 规范化后的 `{"k": 1}`，H2 里那列是 `VARCHAR`，给的是原样 `{"k":1}`）、
+> `resetForReindex` 之后 `updated_at` 真的被推前（`2026-02-06 10:00:00.000 -> 2026-10-15 20:16:22.287`）、
+> 以及 `ORDER BY ..., id DESC` 兜底在真库上确实生效。它自建 2 个知识库 + 6 行文档 +
+> 3 行切片 + 1 条授权，跑完按 id 段清干净并核对四张表都回到 0 行。
 >
 > `ui_users.cjs` 会**真的建一个用户并改他**（后端没有删除用户的接口，只有禁用），
 > 跑完要按脚本头部注释里那行 SQL 把它物理删掉。它自带一条保护：
