@@ -213,10 +213,13 @@ curl --noproxy '*' http://127.0.0.1/api/health
 | 内部回调闸门 `/internal/**`（`X-Internal-Token` 共享密钥） | ✅ 密钥缺失/过短**直接启动失败**；nginx 层再封一次（一律 404） |
 | 内部回调 `#36`（解析 / 向量化进度回调） | ✅ 密钥对了才进得来。驱动 `PENDING→PARSING→EMBEDDING→READY/FAILED` 状态机（`modules/doc/DocStatusMachine`），条件更新走手写 SQL `KbDocMapper#applyStatus`。**响应 `data` 是 `{accepted, applied, reason}`**，是对文档 §3.7.1 的契约补充 |
 | 内部回调 `#37`（检索日志上报） | ✅ 落 `ai_retrieval_log`（append-only）。**辅助字段一律降级落库、不拒收整条**（只有 `question`/`hit`/`rejected`/`latencyMs` 缺失或 `latencyMs` 为负才 `10001`）—— bad case 恰恰和异常数据高度相关，整条拒掉会丢掉最有价值的样本 |
-| Java → Python 出站调用（`ai/AiClient`：ingest / retrieve / chat SSE） | ✅ 契约按文档 §4.1~§4.4 建好并验过（真起 HTTP 桩）；出站带 `X-Trace-Id`。调用方**部分落地**：`/api/doc` 的读/写接口已接上，`/api/ai` 整片未实现 |
+| Java → Python 出站调用（`ai/AiClient`：ingest / retrieve / chat SSE） | ✅ 契约按文档 §4.1~§4.4 建好并验过（真起 HTTP 桩）；出站带 `X-Trace-Id`。调用方：`/api/doc` 的读/写接口、`/api/ai/retrieve` 已接上；**`/api/ai/chat`（SSE）仍未实现**，`AiClient.chat` 目前没有调用方 |
 | 文档元数据接口 `/api/doc`（列表 / 详情 / 状态 / 删除 / 重建索引） | ✅ 五个。列表按 `accessibleKbIds` 过滤 + `status`/`keyword` + 三种排序（`ORDER BY ..., id DESC` 兜底）；详情**不下发 `ossKey`**；状态接口带 ETag/304；删除需库 `WRITE` 且非终态拒（`30003`）；重建走 `status + index_version` 乐观锁。**`/api/doc` 的另外六个（上传 4 个、下载地址、切片原文）卡在 `infra/oss` 与 `kb-ai`，不占位也不返回假数据** |
 | 新增 `KbPermissionService` 的 **WRITE 档** | ✅ `canWrite` / `requireWrite`。与 `canRead`/`canManage` 共用同一份 `hasPermission`，不另写 SQL。**INTERNAL 库满足 READ 但不满足 WRITE**（公共库人人可读、不该人人可写） |
-| 问答接口 `/api/chat`、`/api/ai/**` | ❌ 目前对外只有 `/api/health`、`/api/auth/**`、`/api/depts/**`、`/api/users/**`、`/api/kb/**`、`/api/doc`（5 个） |
+| 会话接口 `/api/chat/sessions`（创建 / 列表 / 历史消息 / 删除） | ✅ 四个。列表 `ORDER BY COALESCE(last_message_at, created_at) DESC, id DESC`（裸用 `last_message_at` 会让没提问过的会话因 `NULL` 沉底）；`messageCount` 用标量子查询且排除软删消息；归属校验拆 `10004`（不存在）/ `10003`（别人的）两段；删除先软删消息、再软删会话 |
+| 检索调试接口 `POST /api/ai/retrieve` | ✅ 把"谁能看什么"翻译成两个集合下发给 Python：`deptIds`（自身 + 严格祖先）、`kbIds`（与可见集合求交集、保序）。**空集合短路、不调 Python**（fail-closed）；越权 `kbId` **静默忽略**（200 + 空列表，不是 403）；`retrievalMode` 白名单只有 `vector`/`hybrid`，**不收 §3.6.5 的 `auto`** |
+| 权限层新增 `KbPermissionService#accessibleDeptIds` | ✅ 当前用户的**自身部门 + 全部严格祖先**。方向写反（取后代）会让子部门用户的检索被整体过滤成空 —— 测试用 `never()` 钉住调的是 `ancestorIdsOf` 而不是 `selfAndDescendantIds` |
+| 问答接口 `POST /api/ai/chat`（SSE 流式，§3.6.5） | ❌ 要调 Python `/ai/chat` 并把 SSE 事件流透传前端，而 `kb-ai` 目录还没建。**不占位**，现在打它是 404 + `10004` |
 | `kb-ai`（Python AI 服务） | ❌ 目录还没建 |
 
 未实现的 `/api/**` 路径会返回 **404 + `code=10004`**（不是 500）——
@@ -224,21 +227,24 @@ curl --noproxy '*' http://127.0.0.1/api/health
 
 ## 验证脚本
 
-自动化部分：`cd kb-java && mvn test`，254 条（含 actuator 暴露面、登录限流、客户端 IP 解析、
+自动化部分：`cd kb-java && mvn test`，**310 条**（含 actuator 暴露面、登录限流、客户端 IP 解析、
 改密流程、知识库 CRUD、知识库授权、内部回调闸门、内部回调 `#36`/`#37`（30 条）、
 文档接口 `/api/doc`（41 条真 HTTP + 7 条桩）、
+会话与检索调试 `/api/chat/sessions*`、`POST /api/ai/retrieve`（36 条真 HTTP + 6 条 JSON 编解码 +
+10 条代理短路/请求拼装 + 4 条权限方向）、
 更新时间字段不被写回、异常映射、分页、MyBatis-Plus 装配、调用 Python 的出站客户端与
-`AiClient` 契约），全部走 H2 内存库，不依赖本机 MySQL。**出站契约那两条会真起 HTTP 桩**
+`AiClient` 契约），全部走 H2 内存库，不依赖本机 MySQL。**出站契约与会话那两组会真起 HTTP 桩**
 （`com.sun.net.httpserver`，只监听回环地址、端口由系统分配），跑完即关。
 
-真机部分在 `tools/verify/` 下，十一个零依赖脚本（HTTP 状态码矩阵、改密流程、知识库 CRUD、
-知识库授权、内部回调闸门、文档元数据接口、用户/部门管理页、知识库页、未实现接口的页面提示、
-401 即时跳转、反向回退用的静态站+反代），用法见 `tools/verify/README.md`。
+真机部分在 `tools/verify/` 下，十二个零依赖脚本（HTTP 状态码矩阵、改密流程、知识库 CRUD、
+知识库授权、内部回调闸门、文档元数据接口、会话与检索调试、用户/部门管理页、知识库页、
+未实现接口的页面提示、401 即时跳转、反向回退用的静态站+反代），用法见 `tools/verify/README.md`。
 
 ```bash
 python tools/verify/http_matrix.py       # 9 条契约 × 直连后端/经 nginx 两个入口
 python tools/verify/internal_gate.py     # /internal/** 闸门 + #36/#37 契约，31 条通过 / 1 组跳过，× 直连后端 / 经 nginx
 python tools/verify/doc_api.py           # /api/doc 五个接口 40 条（含真库的 ON UPDATE 与 JSON 列），自建自清
+python tools/verify/chat_api.py          # /api/chat/sessions 四件套 + /api/ai/retrieve，39 条通过 / 1 条 SKIP（真库的 JSON 列与 ON UPDATE 在这验）
 python tools/verify/password_flow.py     # 改密 29 条（含真库断言 updated_at 真的往前走），跑完自动把种子密码改回去
 python tools/verify/kb_crud.py           # 知识库 CRUD 34 条，会真的往 MySQL 插/删几行
 python tools/verify/kb_authorize.py      # 授权 50 条，同样会动真库、跑完清干净
@@ -265,6 +271,23 @@ python tools/verify/static_proxy.py --root kb-web/dist   # 反向回退用的静
 > `resetForReindex` 之后 `updated_at` 真的被推前（`2026-02-06 10:00:00.000 -> 2026-10-15 20:16:22.287`）、
 > 以及 `ORDER BY ..., id DESC` 兜底在真库上确实生效。它自建 2 个知识库 + 6 行文档 +
 > 3 行切片 + 1 条授权，跑完按 id 段清干净并核对四张表都回到 0 行。
+>
+> 2026-10-15 起同样适用于 **`chat_api.py`**：跑 `/api/chat/sessions*` 四件套与
+> `POST /api/ai/retrieve`，39 条通过 / 1 条 SKIP。SKIP 的那条是"下发到 Python 的
+> `kbIds` / `deptIds` 内容" —— `kb-ai` 没建，真机上没有对象可断言，这条由 H2 的桩测试覆盖
+> （`ChatApiWebTest` 断言下发的是 `deptIds=["1001","1000"]`、`kbIds=["9001","9002","9004"]`）。
+> 真库独有、H2 给不出的三件事：① `chat_session.kb_ids` 是真 `JSON` 列（写进去
+> `["9002","9004"]`，取回来是 MySQL **规范化后**的文本 `["9002", "9004"]` —— 逗号后多一个空格，
+> H2 里那列退化成 `VARCHAR`，给的是原样）；② 删会话时 `chat_session.updated_at` 真的被推前
+> （逻辑删除是 `UPDATE ... SET deleted = 1`，语句里**不含** `updated_at`，所以
+> `ON UPDATE CURRENT_TIMESTAMP(3)` 生效 —— 注意这与 `chat_message` 那张表**根本没有**
+> `updated_at` 是两件事）；③ `ORDER BY COALESCE(...)` 在真库上确实把"没有消息但创建时间很新"
+> 的会话排在**有消息**的会话之上。
+> 它的判据是**拿 SQL 自己算一遍再和接口比**，不写死"列表应该就是这几条" —— 会话表是应用
+> 自己的表，真机上随时有别的会话（第一版就撞上了自己上一次留下的 2 条，把硬编码的 `total=4`
+> 打翻）。失败信息里会并排打出"裸用 `last_message_at` 会得到什么顺序"当对照组。
+> 它自建 1 个知识库 + 6 个会话 + 4 条消息（id 都在 `992*` 段），中途经 HTTP 建的会话按 id
+> 记下来逐一删掉，跑完核对 `chat_session` / `chat_message` / `kb_info` 三张表都回到 0 行。
 >
 > `ui_users.cjs` 会**真的建一个用户并改他**（后端没有删除用户的接口，只有禁用），
 > 跑完要按脚本头部注释里那行 SQL 把它物理删掉。它自带一条保护：
