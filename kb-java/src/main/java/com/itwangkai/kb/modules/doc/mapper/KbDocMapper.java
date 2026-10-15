@@ -1,18 +1,95 @@
 package com.itwangkai.kb.modules.doc.mapper;
 
 import com.baomidou.mybatisplus.core.mapper.BaseMapper;
+import com.itwangkai.kb.modules.doc.dto.DocDetailRow;
+import com.itwangkai.kb.modules.doc.dto.DocListRow;
+import com.itwangkai.kb.modules.doc.dto.DocStatusRow;
 import com.itwangkai.kb.modules.doc.entity.KbDoc;
 import org.apache.ibatis.annotations.Mapper;
 import org.apache.ibatis.annotations.Param;
+
+import java.util.List;
 
 /**
  * 文档元数据 Mapper（{@code kb_doc}）。
  *
  * <p>简单 CRUD 走 MyBatis-Plus 自带的（它们会自动带 {@code deleted = 0} 的逻辑删除条件）；
- * <b>只有那一条"条件更新状态"值得手写</b>，理由见 {@link #applyStatus}。
+ * 需要 <b>join / 条件更新 / 手写 where</b> 的写在 {@code resources/mapper/KbDocMapper.xml}
+ * 与这里的方法上。
+ *
+ * <p>XML 里的每一段手写 SQL 都要自己写 {@code deleted = 0} —— MyBatis-Plus 的
+ * {@code logic-delete-field} 只对它自己生成的语句生效，XML 是原样下发的。
+ * 这条已经在 {@code KbInfoMapper.xml} 里踩过一次，这里重复一遍是因为它太容易漏。
  */
 @Mapper
 public interface KbDocMapper extends BaseMapper<KbDoc> {
+
+    // ------------------------------------------------------------------
+    // 读：列表 / 详情 / 状态
+    // ------------------------------------------------------------------
+
+    /**
+     * 按条件统计文档数。与 {@link #selectList} 共用同一段 where，
+     * 保证"翻出来的行数"和"总数"永远对得上。
+     *
+     * <p><b>{@code kbIds} 不能是空集合</b>：会拼出 {@code IN ()} 这种非法 SQL。
+     * 调用方（Service）必须先判空并直接返回空页 —— 与 {@code KbInfoMapper.countList} 同一条规矩。
+     *
+     * @param kbIds   可见知识库 ID 白名单，<b>不可为空</b>
+     * @param status  状态过滤，可空
+     * @param keyword 标题模糊，可空
+     */
+    long countList(@Param("kbIds") List<Long> kbIds,
+                   @Param("status") String status,
+                   @Param("keyword") String keyword);
+
+    /**
+     * 分页查询文档列表行（含所属知识库名）。
+     *
+     * <p>和 {@code KbInfoMapper.selectList} 一样用显式 {@code LIMIT/OFFSET}，
+     * 不让 MyBatis-Plus 的拦截器改写：它的 count 优化依赖 JSqlParser 把 select 列表
+     * 替换成 {@code COUNT(*)}，而这里带 join，改写结果不一定还是想要的那条。
+     * 与其赌它，不如两条 SQL 都自己写清楚（count 见 {@link #countList}）。
+     *
+     * <p><b>{@code sortBy} / {@code order} 的安全边界在 XML 的 {@code <choose>} 里，
+     * 不是靠 {@code ${}} 拼字符串。</b> 这两个值在 Service 已经过白名单校验，
+     * 但 XML 那边仍然用 {@code <choose>} 逐值列举、绝不做字符串拼接 ——
+     * 这样即使将来有人绕开 Service 直接调 Mapper，也拼不出注入。
+     *
+     * @param kbIds   可见知识库 ID 白名单，<b>不可为空</b>
+     * @param status  状态过滤，可空
+     * @param keyword 标题模糊，可空
+     * @param sortBy  排序字段字面量：{@code createdAt} / {@code fileSize} / {@code updatedAt}
+     * @param order   {@code ASC} / {@code DESC}（已由 Service 归一成大写）
+     * @param limit   每页条数
+     * @param offset  偏移量 = (pageNum - 1) * pageSize
+     */
+    List<DocListRow> selectList(@Param("kbIds") List<Long> kbIds,
+                                @Param("status") String status,
+                                @Param("keyword") String keyword,
+                                @Param("sortBy") String sortBy,
+                                @Param("order") String order,
+                                @Param("limit") int limit,
+                                @Param("offset") int offset);
+
+    /**
+     * 按 ID 查详情行（含所属知识库名与详情独有列）。
+     * 不存在或已逻辑删除时返回 {@code null}。
+     *
+     * <p><b>刻意不查 {@code oss_key}</b> —— §3.5.6 说它"不下发"，
+     * 不查比"查回来再记得别放出去"安全一个量级。
+     */
+    DocDetailRow selectDetailById(@Param("id") Long id);
+
+    /**
+     * 按 ID 查状态行（窄视图，给轮询接口和两个写操作复用）。
+     * 不存在或已逻辑删除时返回 {@code null}。
+     */
+    DocStatusRow selectStatusById(@Param("id") Long id);
+
+    // ------------------------------------------------------------------
+    // 写
+    // ------------------------------------------------------------------
 
     /**
      * 状态机的唯一落库语句：把文档从 {@code expectStatus} 推到 {@code status}。
@@ -55,4 +132,50 @@ public interface KbDocMapper extends BaseMapper<KbDoc> {
                     @Param("status") String status,
                     @Param("chunkCount") Integer chunkCount,
                     @Param("errorMessage") String errorMessage);
+
+    /**
+     * 重建索引：把文档推回 {@code PENDING} 并递增版本号（§3.5.9）。
+     *
+     * <p>与 {@link #applyStatus} 同一套思路：条件更新（{@code status} + {@code index_version}
+     * 做乐观锁）、{@code deleted = 0} 显式写、<b>{@code <set>} 里不列 {@code updated_at}</b>
+     * 让数据库的 {@code ON UPDATE} 真的推进它。返回 0 行必须当失败处理 ——
+     * 那种情况的含义是"在我读出来到我写回去之间，状态已经被别人改走了"，
+     * 而对方很可能就是另一个并发到达的重建请求或回调。
+     *
+     * <p><b>为什么 {@code chunk_count} 和 {@code error_message} 一定是重置而不是保留</b>：
+     * 它们描述的是"上一版处理的结果"。版本号都换了，还挂着旧版的切片数和旧版的失败原因，
+     * 前端会看到"PENDING 但已经有 86 个切片"。新版本一开始必然是 0 个切片、没有失败原因。
+     *
+     * @param id                 文档 ID
+     * @param expectStatus       期望的当前状态（乐观锁）
+     * @param expectIndexVersion 期望的当前索引版本（乐观锁）
+     * @param newIndexVersion    递增之后的索引版本（由 Service 算好传入，不在 SQL 里做 +1）
+     * @param targetStatus       目标状态，由 Service 传 {@code DocStatus.PENDING.name()} ——
+     *                           枚举是状态名的唯一真源，SQL 里不再抄一份 {@code 'PENDING'} 字面量
+     * @return 实际更新行数；<b>0 表示没更新成功</b>
+     */
+    int resetForReindex(@Param("id") Long id,
+                        @Param("expectStatus") String expectStatus,
+                        @Param("expectIndexVersion") Integer expectIndexVersion,
+                        @Param("newIndexVersion") Integer newIndexVersion,
+                        @Param("targetStatus") String targetStatus);
+
+    /**
+     * 按 {@code doc_id} <b>物理</b>删除切片元数据行。删除文档（§3.5.8）与重建索引（§3.5.9）都用它。
+     *
+     * <p><b>物理删除而不是逻辑删除</b>，理由和 {@code KbInfoMapper#deleteSegmentsByKbId} 一样：
+     * 切片行是这几张表里唯一会长到十万级的，而"某个旧版本的切片元数据"留着没有任何用途 ——
+     * 向量已经不在了，正文本来也不在这张表里。软删只会让它一直堆着，
+     * 还要让所有查询都记得带 {@code deleted = 0}。审计需要的是 {@code kb_doc} 那一行。
+     *
+     * <p><b>按 {@code doc_id} 全删，不是按 {@code index_version} 只删旧的</b>：
+     * 重建的语义是"这一版的切片全部作废"，把旧版本的行留在表里，
+     * 会让 §3.5.11 的引用溯源指向一批已经不存在的向量 —— 那是比"查不到"更糟的结果。
+     *
+     * <p>走 {@code idx_doc_version_chunk} 的最左列 {@code doc_id}。
+     *
+     * @param docId 文档 ID
+     * @return 删掉的行数（可能是 0：文档还没走到 EMBEDDING 就被删了，本来就没有切片行）
+     */
+    int deleteSegmentsByDocId(@Param("docId") Long docId);
 }

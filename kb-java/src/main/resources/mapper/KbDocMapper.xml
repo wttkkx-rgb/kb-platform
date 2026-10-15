@@ -5,24 +5,154 @@
 <!--
   文档元数据 KbDocMapper。
 
-  只有一条语句，但它同时踩了三个已知的坑，写在这里免得以后改坏：
+  几条已知的坑，写在这里免得以后改坏：
 
   1) 手写 SQL 不会自动带逻辑删除条件。
      MyBatis-Plus 的 `logic-delete-field` 只对它自己生成的 SQL 生效，XML 原样下发。
-     所以 WHERE 里的 `deleted = 0` 必须显式写 —— 漏了会把已删除的文档"复活"成可更新。
+     所以每条语句的 `deleted = 0` 都必须显式写 —— 漏了会把已删除的文档"复活"成可更新。
+     全文件唯一**故意不写**它的地方是 deleteSegmentsByDocId，因为那条是物理删除
+     （切片表没有"留着做审计"的价值，见 KbDocMapper#deleteSegmentsByDocId 的注释）。
 
-  2) `<set>` 里刻意**不写** `updated_at`。
+  2) 两条 UPDATE 的 `<set>` 里都刻意**不写** `updated_at`。
      MySQL 的 `ON UPDATE CURRENT_TIMESTAMP(3)` 只在"该列没有出现在 SET 子句里"时才填值。
      写进去（哪怕写的是同一个值）都会让它彻底失效，表现是"状态变了、更新时间不动"。
      这正是 `KbDoc#updatedAt` 上那个 `updateStrategy = NEVER` 要防的事，
      只不过这里连实体都不经过，靠的是语句本身。**这一条在真库上验过**
      （tools/verify/internal_gate.py 里那条"updated_at 真的被推前了"）。
 
-  3) `error_message` 无条件覆盖、`chunk_count` 用 `<if>`。
+  3) applyStatus 的 `error_message` 无条件覆盖、`chunk_count` 用 `<if>`。
      前者是为了在成功推进时清掉上一次的失败原因（否则 READY 的文档挂着 FAILED 的文案）；
      后者是因为"回调没带这个字段" ≠ "切片数是 0"。
+     resetForReindex 相反：两列都是**无条件重置**，因为版本号换了，
+     旧版的切片数和失败原因描述的已经不是同一件事了。
+
+  4) ORDER BY 的两个字段**绝不用 `${}` 拼接**，全部走 `<choose>` 逐值列举。
+     值在 Service 已经过白名单，但这里再收一道：只要拼不出用户输入，
+     将来有人绕开 Service 直接调 Mapper 也注入不了。
 -->
 <mapper namespace="com.itwangkai.kb.modules.doc.mapper.KbDocMapper">
+
+    <!--
+      列表列。`selectDetailById` 通过 detailColumns 复用它 —— 列表和详情必须取自同一批列，
+      否则会出现"列表里有的字段详情里没有"这种要对着两份清单才能发现的不一致。
+    -->
+    <sql id="listColumns">
+        d.id,
+        d.kb_id,
+        kb.name AS kb_name,
+        d.title,
+        d.file_name,
+        d.file_type,
+        d.file_size,
+        d.status,
+        d.chunk_count,
+        d.error_message,
+        d.uploaded_by,
+        d.created_at,
+        d.updated_at
+    </sql>
+
+    <!--
+      详情独有列。**没有 oss_key** —— §3.5.6 说 ossUrl "不下发"。
+      不查回来比"查回来再记得别放出去"安全一个量级：前者是结构上不可能泄漏，
+      后者靠的是每个人每次都记得。
+      extra_meta 是 JSON 列，在这里按**字符串**取回（MyBatis 把它读成 String），
+      理由见 DocDetailVO。
+    -->
+    <sql id="detailColumns">
+        <include refid="listColumns"/>,
+        d.index_version,
+        d.page_count,
+        d.ocr,
+        d.heading_path_count,
+        d.tags,
+        d.extra_meta
+    </sql>
+
+    <!--
+      列表的 where。count 与 select 共用，保证"总数"和"翻出来的行"永远一致。
+      只引用 d 别名，所以 count 语句可以不写 JOIN。
+    -->
+    <sql id="listWhere">
+        d.deleted = 0
+        AND d.kb_id IN
+        <foreach collection="kbIds" item="kbId" open="(" separator="," close=")">
+            #{kbId}
+        </foreach>
+        <if test="status != null and status != ''">
+            AND d.status = #{status}
+        </if>
+        <!--
+          keyword 只匹配 title，不含 file_name —— §3.5.5 的字段说明写的是"标题模糊"。
+          不改宽也不改窄：多加一列会改变"搜文件名的预期"，而这是产品决定不是实现细节。
+        -->
+        <if test="keyword != null and keyword != ''">
+            AND d.title LIKE CONCAT('%', #{keyword}, '%')
+        </if>
+    </sql>
+
+    <select id="countList" resultType="long">
+        SELECT COUNT(*)
+        FROM kb_doc d
+        WHERE
+        <include refid="listWhere"/>
+    </select>
+
+    <select id="selectList" resultType="com.itwangkai.kb.modules.doc.dto.DocListRow">
+        SELECT
+        <include refid="listColumns"/>
+        FROM kb_doc d
+        <!--
+          LEFT JOIN 而不是 INNER JOIN：所属知识库被删（但文档行还在）时，
+          这条文档仍然应当出现在结果里、kbName 为 null。
+          INNER JOIN 会让它凭空消失，而"文档存在但库没了"是一件需要被看见的事。
+        -->
+        LEFT JOIN kb_info kb ON kb.id = d.kb_id AND kb.deleted = 0
+        WHERE
+        <include refid="listWhere"/>
+        ORDER BY
+        <choose>
+            <when test="sortBy == 'fileSize'">d.file_size</when>
+            <when test="sortBy == 'updatedAt'">d.updated_at</when>
+            <!-- 默认与兜底都走 created_at：传了没见过的值时降级成有意义的排序，而不是报错 -->
+            <otherwise>d.created_at</otherwise>
+        </choose>
+        <choose>
+            <when test="order == 'ASC'">ASC</when>
+            <otherwise>DESC</otherwise>
+        </choose>
+        <!--
+          id 兜底必需。只按时间/大小排的话，取值相同的两行（同一毫秒上传、同样字节数）
+          在两次查询之间顺序可能不同，表现为"翻页时某一行出现两次、另一行不见了"。
+          兜底列恒为 DESC：它只需要"稳定"，方向与主排序一致与否不影响正确性。
+        -->
+        , d.id DESC
+        LIMIT #{limit} OFFSET #{offset}
+    </select>
+
+    <select id="selectDetailById" resultType="com.itwangkai.kb.modules.doc.dto.DocDetailRow">
+        SELECT
+        <include refid="detailColumns"/>
+        FROM kb_doc d
+        LEFT JOIN kb_info kb ON kb.id = d.kb_id AND kb.deleted = 0
+        WHERE d.id = #{id} AND d.deleted = 0
+    </select>
+
+    <!--
+      状态行的窄视图。不 join kb_info：判权限要的是 kb_id（本表就有），
+      而这个接口每 2 秒被轮询一次，没必要为它多带一次 join 和一行 kb_name。
+    -->
+    <select id="selectStatusById" resultType="com.itwangkai.kb.modules.doc.dto.DocStatusRow">
+        SELECT
+        d.id,
+        d.kb_id,
+        d.status,
+        d.chunk_count,
+        d.error_message,
+        d.index_version
+        FROM kb_doc d
+        WHERE d.id = #{id} AND d.deleted = 0
+    </select>
 
     <update id="applyStatus">
         UPDATE kb_doc
@@ -38,5 +168,34 @@
           AND status = #{expectStatus}
           AND index_version = #{expectIndexVersion}
     </update>
+
+    <!--
+      重建索引（§3.5.9）。三列一起重置：
+      - status 由 Service 传 DocStatus.PENDING.name()，不在这里写死字面量 ——
+        枚举是状态名的唯一真源，SQL 里再抄一份 'PENDING' 就多了一个可能漂移的地方。
+      - chunk_count / error_message 必须清空：它们描述的是"上一版的结果"，
+        版本号都换了还留着，前端会看到"PENDING 但已经有 86 个切片"。
+    -->
+    <update id="resetForReindex">
+        UPDATE kb_doc
+        <set>
+            status = #{targetStatus},
+            index_version = #{newIndexVersion},
+            chunk_count = 0,
+            error_message = NULL,
+        </set>
+        WHERE id = #{id}
+          AND deleted = 0
+          AND status = #{expectStatus}
+          AND index_version = #{expectIndexVersion}
+    </update>
+
+    <!--
+      物理删除切片元数据。故意不带 deleted 条件，也不写 deleted = 1，
+      理由见 KbDocMapper#deleteSegmentsByDocId 的注释。走 idx_doc_version_chunk 的最左列。
+    -->
+    <delete id="deleteSegmentsByDocId">
+        DELETE FROM kb_doc_segment WHERE doc_id = #{docId}
+    </delete>
 
 </mapper>

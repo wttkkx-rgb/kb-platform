@@ -1,0 +1,165 @@
+package com.itwangkai.kb.modules.doc.controller;
+
+import com.itwangkai.kb.common.result.PageResult;
+import com.itwangkai.kb.common.result.Result;
+import com.itwangkai.kb.common.util.IdUtils;
+import com.itwangkai.kb.modules.doc.dto.DocDetailVO;
+import com.itwangkai.kb.modules.doc.dto.DocQuery;
+import com.itwangkai.kb.modules.doc.dto.DocStatusSnapshot;
+import com.itwangkai.kb.modules.doc.dto.DocStatusVO;
+import com.itwangkai.kb.modules.doc.dto.DocVO;
+import com.itwangkai.kb.modules.doc.dto.ReindexVO;
+import com.itwangkai.kb.modules.doc.service.DocService;
+import jakarta.validation.Valid;
+import lombok.RequiredArgsConstructor;
+import org.springframework.http.HttpHeaders;
+import org.springframework.http.HttpStatus;
+import org.springframework.http.ResponseEntity;
+import org.springframework.util.StringUtils;
+import org.springframework.web.bind.annotation.DeleteMapping;
+import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.PathVariable;
+import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.RequestHeader;
+import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RestController;
+
+/**
+ * 文档接口（文档 §3.5.5 ~ §3.5.9）。
+ *
+ * <p><b>类上没有 {@code @PreAuthorize}</b>，与 {@code KbController} 同样的理由：
+ * 这几个接口只要求"已登录"，再往下是<b>按库</b>判权限（读要 READ、写要 WRITE），
+ * 不是按角色。写成注解就会出现两套权限来源。
+ *
+ * <p><b>§3.5 另外六个接口没有实现</b>：§3.5.1~3.5.4（上传）与 §3.5.10（下载地址）
+ * 需要对象存储（{@code infra/oss} 未建，本机也没有 MinIO）；§3.5.11（切片原文）
+ * 需要调 Python。这里不占位、不返回假数据 —— 一个"永远返回空"的上传接口
+ * 比 404 更容易误导人。
+ */
+@RestController
+@RequestMapping("/api/doc")
+@RequiredArgsConstructor
+public class DocController {
+
+    private final DocService docService;
+
+    /** 文档列表（§3.5.5）。只返回当前用户有权访问的知识库下的文档 */
+    @GetMapping
+    public Result<PageResult<DocVO>> page(@Valid DocQuery query) {
+        return Result.ok(docService.page(query));
+    }
+
+    /** 文档详情（§3.5.6）。需所属库 READ 权限；<b>不下发 {@code ossKey}</b> */
+    @GetMapping("/{id}")
+    public Result<DocDetailVO> detail(@PathVariable String id) {
+        return Result.ok(docService.detail(IdUtils.parseLong(id, "文档 ID")));
+    }
+
+    /**
+     * 解析/向量化状态（§3.5.7）。需所属库 READ 权限。前端建议 2 秒一次，
+     * 拿到 {@code finished = true} 后停止。
+     *
+     * <p><b>为什么这个方法返回 {@code ResponseEntity} 而不是 {@code Result}</b>：
+     * 它多了一个 304 分支，而 304 <b>按 HTTP 规范不能带响应体</b> ——
+     * 统一返回体在这里必须让路，否则就成了"304 还带 JSON"的非法响应。
+     * 业务失败（10004 / 10003）仍然是正常的统一返回体，因为那条路径是抛异常出去的，
+     * 根本不经过这里。
+     *
+     * <p><b>⚠️ 前端不要自己往这个请求上挂 {@code If-None-Match}。</b>
+     * 304 落在 axios 的 {@code validateStatus}（默认只认 2xx）之外，会被当成错误弹提示。
+     * 正确做法是**什么都不做**：把 {@code ETag} 交给浏览器，浏览器的 HTTP 缓存
+     * 会自动带上条件请求、并在命中 304 时透明地把缓存的 200 交给 JS。
+     * 带宽一样省下来了，而 JS 永远看不到 304。
+     * 服务端之所以还是实现 304，是因为"命中条件返回 304"是协议要求 ——
+     * 任何走 HTTP 缓存的客户端（浏览器、代理、curl）都依赖它。
+     *
+     * <p>响应带 {@code Cache-Control: no-cache}：不是"不缓存"，而是
+     * "每次使用前必须回来校验"。这正是 ETag 想表达的语义。
+     */
+    @GetMapping("/{id}/status")
+    public ResponseEntity<Result<DocStatusVO>> status(
+            @PathVariable String id,
+            @RequestHeader(name = HttpHeaders.IF_NONE_MATCH, required = false) String ifNoneMatch) {
+
+        DocStatusSnapshot snapshot = docService.status(IdUtils.parseLong(id, "文档 ID"));
+
+        if (etagMatches(ifNoneMatch, snapshot.etag())) {
+            return ResponseEntity.status(HttpStatus.NOT_MODIFIED)
+                    .header(HttpHeaders.ETAG, snapshot.etag())
+                    .build();
+        }
+        return ResponseEntity.ok()
+                .header(HttpHeaders.ETAG, snapshot.etag())
+                .header(HttpHeaders.CACHE_CONTROL, "no-cache")
+                .body(Result.ok(snapshot.status()));
+    }
+
+    /**
+     * 删除文档（§3.5.8）。需所属库 WRITE 权限。
+     *
+     * <p>文档处于 {@code PENDING / PARSING / EMBEDDING} 时返回 {@code 30003}，不删。
+     * 没有 force 旁路，理由见 {@code DocServiceImpl#guardNotBusy}。
+     * <b>提醒：对象存储文件与 Python 侧向量目前都不会被清理</b>，见该方法的 WARN。
+     */
+    @DeleteMapping("/{id}")
+    public Result<Void> delete(@PathVariable String id) {
+        docService.delete(IdUtils.parseLong(id, "文档 ID"));
+        return Result.ok();
+    }
+
+    /**
+     * 重建索引 / 重试（§3.5.9）。需所属库 WRITE 权限。
+     *
+     * <p>文档处于非终态时返回 {@code 30003}（同一 docId 只允许一个进行中的任务）。
+     * <b>本轮只实现了元数据侧</b>：状态推回 {@code PENDING}、版本 +1、旧的切片元数据清空，
+     * 但**不会投递解析任务**（{@code infra/mq} 与 {@code infra/oss} 未接入）。
+     */
+    @PostMapping("/{id}/reindex")
+    public Result<ReindexVO> reindex(@PathVariable String id) {
+        return Result.ok(docService.reindex(IdUtils.parseLong(id, "文档 ID")));
+    }
+
+    /**
+     * {@code If-None-Match} 与本地 ETag 的比对。
+     *
+     * <p>三件事都不能少，少一件这条判断就会静默失效（永远匹配不上 → 304 分支形同虚设，
+     * 或者永远匹配上 → 状态变了也返回 304）：
+     * <ol>
+     *   <li><b>两边的弱校验前缀 {@code W/} 都要剥掉再比。</b> 我们是弱 ETag（{@code W/"..."}），
+     *       而客户端回传时可能带、也可能不带；按字面比字符串就会永远不等。</li>
+     *   <li><b>两边的引号都要剥掉。</b> 我们发出去的是 {@code W/"a-b-c"}，
+     *       客户端可能回 {@code W/"a-b-c"}，也可能（不规范地）回 {@code W/a-b-c}。</li>
+     *   <li><b>{@code *} 单独处理。</b> RFC 9110 规定 {@code If-None-Match: *}
+     *       表示"只要资源存在就算命中"，不是"匹配一个字面量为星号的 ETag"。</li>
+     * </ol>
+     * 头里还可能是一个逗号分隔的列表（多份缓存的校验器），所以逐个比。
+     */
+    private static boolean etagMatches(String ifNoneMatch, String localEtag) {
+        if (!StringUtils.hasText(ifNoneMatch)) {
+            return false;
+        }
+        String header = ifNoneMatch.trim();
+        if ("*".equals(header)) {
+            return true;
+        }
+        String local = stripWeakAndQuotes(localEtag);
+        for (String candidate : header.split(",")) {
+            if (local.equals(stripWeakAndQuotes(candidate))) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /** 剥掉 {@code W/} 前缀与首尾引号，返回可用于内容比较的裸值 */
+    private static String stripWeakAndQuotes(String raw) {
+        String value = raw == null ? "" : raw.trim();
+        if (value.regionMatches(true, 0, "W/", 0, 2)) {
+            value = value.substring(2).trim();
+        }
+        if (value.length() >= 2 && value.startsWith("\"") && value.endsWith("\"")) {
+            value = value.substring(1, value.length() - 1);
+        }
+        return value;
+    }
+}
