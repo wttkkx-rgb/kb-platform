@@ -14,6 +14,11 @@
 --     少了任何一列，MyBatis-Plus 的 selectById（它 SELECT 所有映射列）会直接报列不存在。
 --   - 新增 ai_retrieval_log。
 --
+-- 【2026-10-15 再扩一次】modules/chat 落地（§3.6.1~3.6.4 会话四件套 + §3.6.6 检索调试）
+-- 后新增 chat_session / chat_message。同样按"实体映射的全部列"建 —— 这两张表里
+-- chat_message 没有 updated_at（V1 就没有），chat_session 有，别顺手给两者写成一样。
+-- citations 在真实表里是 JSON，这里退化成 VARCHAR，理由与 extra_meta / segment_ids 相同。
+--
 -- 【与真实 MySQL 的三处已知差异，不要被测试的绿色骗到】
 --   - **没有索引**。H2 的建表语法不接受 MySQL 的 `KEY name (col)`，
 --     而且这里只有几十行，索引存不存在不影响结果 —— 索引是否真的被用上，
@@ -33,6 +38,8 @@
 --    这也顺带验证了"实体注解优先于全局配置"这件事确实成立。）
 -- =============================================================================
 
+DROP TABLE IF EXISTS chat_message;
+DROP TABLE IF EXISTS chat_session;
 DROP TABLE IF EXISTS ai_retrieval_log;
 DROP TABLE IF EXISTS kb_doc_segment;
 DROP TABLE IF EXISTS kb_doc;
@@ -157,6 +164,43 @@ CREATE TABLE kb_doc_segment (
     index_version INT         NOT NULL DEFAULT 1,
     created_at    TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
     deleted       TINYINT     NOT NULL DEFAULT 0
+);
+
+-- ---------------------------------------------------------------------------
+-- chat_session / chat_message —— §3.6.1~3.6.4 会话四件套的落点（2026-10-15 新增）
+--
+-- 与 V1 的三处刻意不同：
+--   * kb_ids / citations 用 VARCHAR 而不是 JSON。理由同 extra_meta /
+--     segment_ids —— H2 的 JSON 列会把值规范化后读出来，"服务层序列化出来的
+--     就是这串字符"这条断言会变松。MySQL 那边真的收得下 JSON 由
+--     tools/verify/chat_api.py 在真库上验。
+--   * 没有索引（同本文件头那条说明）。
+--   * 注意 chat_message **没有 updated_at 列**，V1 里就没有 —— 别顺手补上，
+--     补了反而会让"软删消息有没有顺带写 updated_at"变成一个假问题。
+-- ---------------------------------------------------------------------------
+CREATE TABLE chat_session (
+    id              BIGINT       NOT NULL PRIMARY KEY,
+    user_id         BIGINT       NOT NULL,
+    title           VARCHAR(128) NOT NULL DEFAULT '新会话',
+    kb_ids          VARCHAR(2000),
+    last_message_at TIMESTAMP(3),
+    created_at      TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
+    -- V1 里这一列带 ON UPDATE CURRENT_TIMESTAMP(3)。H2 对它的支持与 MySQL 不一致，
+    -- 这里**故意不加** —— 加了会给人"H2 也验过"的错觉，而实际验不了。
+    updated_at      TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
+    deleted         TINYINT      NOT NULL DEFAULT 0
+);
+
+CREATE TABLE chat_message (
+    id         BIGINT       NOT NULL PRIMARY KEY,
+    session_id BIGINT       NOT NULL,
+    role       VARCHAR(16)  NOT NULL,
+    content    VARCHAR(8000) NOT NULL,
+    citations  VARCHAR(4000),
+    latency_ms INT,
+    rejected   TINYINT      NOT NULL DEFAULT 0,
+    created_at TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
+    deleted    TINYINT      NOT NULL DEFAULT 0
 );
 
 -- ===== 种子：部门树 =====
