@@ -1,0 +1,40 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN"
+        "http://mybatis.org/dtd/mybatis-3-mapper.dtd">
+
+<!--
+  会话消息 ChatMessageMapper。
+
+  两条：
+
+  1) `deleted = 0` 必须显式写（手写 SQL 不带逻辑删除，同 ChatSessionMapper.xml 第 1 条）。
+     漏了它，一个被删掉的会话翻开还是一整段对话 —— 而删会话时我们是把消息
+     逐行置 deleted = 1 的，"恢复读得到"等于删除整个失效。
+
+  2) `role` 是保留字（V1 里 DDL 用反引号包着）。这里**不加引号**：
+     MySQL 8 里 ROLE 是非保留关键字，反引号只是为了读起来清楚；
+     而 MyBatis-Plus 生成语句时也不会加，两边保持一致免得出现"这条 SQL 能跑、那条不能"。
+     真接 MySQL 之前如果遇到语法报错，第一处要看的就是这个列名。
+
+  3) 排序 `created_at ASC, id ASC`：正序（对话要按时间读），id 兜底方向与主排序一致。
+     与 ChatSessionMapper 的 DESC 相反是刻意的 —— 那边是"最新的会话在最前"，
+     这边是"最早的消息在最前"，同一个 id 兜底列在两个场景里都只要"稳定"。
+-->
+<mapper namespace="com.itwangkai.kb.modules.chat.mapper.ChatMessageMapper">
+
+    <select id="selectBySession" resultType="com.itwangkai.kb.modules.chat.dto.ChatMessageRow">
+        SELECT id,
+               session_id,
+               role,
+               content,
+               citations,
+               latency_ms,
+               rejected,
+               created_at
+        FROM chat_message
+        WHERE session_id = #{sessionId}
+          AND deleted = 0
+        ORDER BY created_at ASC, id ASC
+    </select>
+
+</mapper>

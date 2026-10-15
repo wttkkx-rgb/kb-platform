@@ -1,0 +1,55 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN"
+        "http://mybatis.org/dtd/mybatis-3-mapper.dtd">
+
+<!--
+  会话列表 ChatSessionMapper。
+
+  三条在这个文件里必须记住的事：
+
+  1) 手写 SQL 不会自动带逻辑删除条件。
+     MyBatis-Plus 的 `logic-delete-field` 只对它自己生成的 SQL 生效，XML 是原样下发的。
+     这里两条语句都显式写了 `deleted = 0` —— 内层子查询里的那一份**最容易漏**，
+     漏了的表现是"删掉的消息还计入 messageCount"，而列表本身看起来完全正常。
+
+  2) ORDER BY 用 `COALESCE(s.last_message_at, s.created_at)`，不是 `s.last_message_at`。
+     刚建、还没提问的会话 `last_message_at` 是 NULL，而 NULL 在 `ORDER BY ... DESC`
+     里排最后 —— 建完会话切到列表会发现它在最底部，像没建成功。
+     注意这与返回给前端的 `lastMessageAt` 字段**不是一回事**：那个字段如实回传 NULL，
+     前端据此显示「还没有消息」。排序要的是一个永不为 NULL 的键，展示要的是事实。
+
+  3) 末尾 `, s.id DESC` 是兜底，不能去掉。
+     同一毫秒建的两个会话（COALESCE 之后键相同）在 MySQL 里没有保证的先后顺序，
+     表现为翻页时某一行出现两次、另一行不见了。这条在 KbDocMapper.xml 里踩过一次。
+
+  message_count 是**标量子查询**而不是 JOIN + GROUP BY：JOIN 版本在会话没有任何消息时
+  会整行消失（GROUP BY 之后没有组可出），除非写成 LEFT JOIN 再 COUNT(m.id) —— 
+  能写对，但把一个"取一列数字"的需求写成了三段式的联表，没必要。
+  会话数 × 每会话一条 COUNT，走的都是 idx_session_created 的最左列。
+-->
+<mapper namespace="com.itwangkai.kb.modules.chat.mapper.ChatSessionMapper">
+
+    <select id="countByUser" resultType="long">
+        SELECT COUNT(*)
+        FROM chat_session
+        WHERE user_id = #{userId}
+          AND deleted = 0
+    </select>
+
+    <select id="selectPage" resultType="com.itwangkai.kb.modules.chat.dto.ChatSessionRow">
+        SELECT s.id,
+               s.title,
+               s.last_message_at,
+               s.created_at,
+               (SELECT COUNT(*)
+                  FROM chat_message m
+                 WHERE m.session_id = s.id
+                   AND m.deleted = 0) AS message_count
+        FROM chat_session s
+        WHERE s.user_id = #{userId}
+          AND s.deleted = 0
+        ORDER BY COALESCE(s.last_message_at, s.created_at) DESC, s.id DESC
+        LIMIT #{limit} OFFSET #{offset}
+    </select>
+
+</mapper>
