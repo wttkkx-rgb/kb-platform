@@ -1,11 +1,15 @@
 # kb-ai —— 文档解析、切片与检索（Python 侧）
 
 Java 管**业务与权限**，这里管**AI 计算**。两边通过 HTTP 说话，没有共享数据库：
-Java 出站调 `/ai/ingest`、`/ai/retrieve`；这里回调 Java 的 `/internal/ai/**`。
+Java 出站调 `/ai/ingest`、`/ai/retrieve`、`/ai/chat`；这里回调 Java 的 `/internal/ai/**`。
 
-- 现在能真跑通的是：**解析 → 切片 → 落 SQLite → bm25 检索 → 回调 Java**。
-- 向量检索是**插槽**：`embedding_provider=none` 时 `vector` / `hybrid` 明确返回 **503**，
-  而不是悄悄用 BM25 顶替（理由见下）。
+- 现在能真跑通的是：**解析 → 切片 → 落 SQLite → bm25 检索 → 回调 Java**，
+  以及 `/ai/chat` 里**不需要模型**的那半条链路（`start`/`stage`/`retrieval`/拒答）。
+- 两个**插槽**（都不降级、都在开流前报错）：
+  `embedding_provider=none` 时 `vector` / `hybrid` 返回 **503**；
+  **没有任何 LLM 实现类**，所以 `/ai/chat` 的**生成**路径返回 **503**（`llm_not_configured`），
+  而**拒答路径照常可用**（它不需要模型）。
+- 插槽存在的理由见 `docs/跨服务契约待定项.md` 的 ⑬（"kb-ai 怎么拿到每用户的 Key"）。
 
 ## 快速开始
 
@@ -37,6 +41,8 @@ curl -X POST http://127.0.0.1:8000/ai/retrieve -H 'Content-Type: application/jso
 | `KB_AI_INTERNAL_TOKEN` | 无 | **必填，≥16 字节**，与 Java 的 `kb.internal.token` 必须逐字相同 |
 | `KB_AI_CALLBACK_TIMEOUT` | 10 | 单次回调超时（秒），连接超时固定 3s |
 | `KB_AI_EMBEDDING_PROVIDER` | `none` | 目前只认 `none`；非 `none` 时必须同时给 model / base_url / api_key |
+| `KB_AI_LLM_PROVIDER` | `none` | 目前只认 `none`；非 `none` 时必须同时给 model / base_url / api_key。**没有实现类** → 生成路径 503 |
+| `KB_AI_LLM_MODEL` / `KB_AI_LLM_BASE_URL` / `KB_AI_LLM_API_KEY` | 无 | 系统级 LLM 凭据（全站一把）。它与"Java 在请求头里传的每用户凭据"是**两条路**，规则见下 |
 | `KB_AI_CHUNK_SIZE` / `KB_AI_CHUNK_OVERLAP` | 500 / 80 | 切片默认值，Java 侧每篇文档可以覆盖 |
 | `KB_AI_MAX_DOCUMENT_CHARS` | 5000000 | 单文档正文上限，超了拒收（422） |
 | `KB_AI_BM25_K1` / `KB_AI_BM25_B` | 1.5 / 0.75 | BM25 打分参数（原论文口径） |
@@ -48,14 +54,22 @@ app/
   config.py         Settings（dataclass）+ 启动即校验；配置不对就起不来
   tracing.py        traceId：contextvars 存，白名单/长度与 Java 侧同一套规则
   errors.py         ApiError + 三个异常处理器；错误响应是 {error, message, traceId}
-  schemas.py        两个接口的报文（字段名与 Java 的 DTO 逐字一致）
+  sse.py            SSE 帧化 —— 唯一一处把事件变成字节；那两条"错了不报错"的规则在这里 assert
+  schemas.py        三个接口的报文（字段名与 Java 的 DTO 逐字一致）
+  retrieval.py      检索核心（search / dedupe）—— /ai/retrieve 与 /ai/chat **共用这一份**
   embedding/        provider 插槽：base.py 抽象 + null_provider.py（唯一实现，负责报 503）
+  llm/              provider 插槽 + 凭据：base.py 抽象 / credentials.py（X-Ai-* 头）/ null_provider.py
   store/            db.py（SQLite：chunk 表 + visible_rows）+ bm25.py（打分本体）
   ingest/           parse.py（pdf/docx/md/txt）→ chunk.py（切片）→ service.py（编排 + 回调）
-  api/              ingest.py / retrieve.py 两个 router
+  chat/             pipeline.py：产出 (事件名, payload) 二元组，**不碰字节**（帧化归 sse.py）
+  api/              ingest.py / retrieve.py / chat.py 三个 router
   main.py           create_app()：日志、traceId 中间件、建表、挂路由、/health
-tests/              52 条单测（见「测试」）
+tests/              93 条单测（见「测试」）
 ```
+
+> `retrieval.py` 是单独抽出来的一层，理由很具体：抄第二份的代价不是"多几个字"，
+> 而是两份会漂移 → **直连 kb-ai 检索得到一个结果、经 Java 打问答得到另一个结果**，
+> 而这类不一致不会有任何报错。
 
 ## 接口
 
@@ -89,10 +103,51 @@ tests/              52 条单测（见「测试」）
 `enableRerank=true` 只记一条 WARN、`rerankScore` 保持 `null`：精排是可选增强，
 报错会让检索调试页一勾选就失败。
 
+### `POST /ai/chat`（§4.3 → §3.6.5 的 SSE 事件流）
+
+请求 `{question, deptIds[], kbIds[], sessionId, messageId, history[], topK, retrievalMode, enableRerank, temperature}`。
+响应是 `text/event-stream`，事件与 §3.6.5 一致：
+
+```
+event: start      data: {"sessionId":"...","messageId":"...","traceId":"..."}
+event: stage      data: {"stage":"retrieving","text":"正在检索知识库…"}
+event: retrieval  data: {"segments":[{segmentId,docId,docTitle,headingPath,pageNo,score}]}
+event: delta      data: {"text":"..."}          ← 多个
+event: citation   data: {"citations":[...]}     ← 在 delta 之后（编号要等生成完才确定）
+event: done       data: {"messageId":"...","latencyMs":12,"rejected":false,"finishReason":"stop"}
+```
+
+**顺序是刻意的：校验 → 检索 → 检查能力 → 才开流。** SSE 一旦开始发，HTTP 状态码就固定成 `200`，
+之后任何失败都只能变成流里的 `error` 事件 —— 而"本服务没有模型"应该体现在**状态码**上。
+代价是 `stage: retrieving` 出现在流里时检索其实已完成（它成了过程提示）。
+
+| 情形 | 结果 |
+|-|-|
+| 空 `kbIds` / 权限过滤后没命中 | **`200` + 拒答流**：`delta:"未找到相关依据"` + `done.rejected=true` + **`code=40003`** |
+| 有召回，但没配模型 | **`503` + `llm_not_configured`**，连流都不开 |
+| 生成中途上游失败 | 流内 `error` 事件（`40001` 超时 / `40002` 不可用），**保留已输出的 delta** |
+
+几条口径：
+
+- **`40003` 一个字都不能改**：统计看板的 `rejectRate` 拿它算，改错了不报错、只让那个指标静默变成 0。
+- **拒答是确定性判断，不是模型判的**：当下 `grade` 被简化成"一个片段都没召回 → 依据不足"。
+  语义级 `grade`（召回了但答不上来）**未实现** —— 把"拒答率"读成"模型判定依据不足的比例"会高估它。
+- **`retrieval` 事件刻意不带 `content`**：§3.6.5 的结构里没有它。带上等于每次问答都把每段切片正文
+  塞进流，而且把"检索命中什么"和"答案依据什么"混成一件。
+- **`citation` 只列答案真正引用到的**片段（按 `[n]` 标记去重）。越界编号（`[9]` 而只召回 5 条）
+  **安静丢弃**：模型会编编号，为它抛错会把一次可用回答变成失败。
+- **`retrieval` 的片段结构里没有 `content`，`citation` 有 `snippet`**（截断 200 字）——
+  两者用途不同：前者是"命中了什么"，后者是"答案依据了哪一小段"。
+
+> 直接调它调试：`curl -N -X POST http://127.0.0.1:8000/ai/chat -H 'Content-Type: application/json' -d '{...}'`
+> （`-N` 关掉 curl 自己的缓冲，否则你会以为"不流式"）。
+
 ### `GET /health`
 
-带 `embedding.provider / configured`、`store`（切片/文档/知识库数）、`bm25TokenCache`。
-能力状态放在健康检查里，是为了让"现在到底能不能用 vector"一眼可查，而不是靠猜。
+带 `embedding.provider / configured`、`llm.provider / configured`、`store`（切片/文档/知识库数）、`bm25TokenCache`。
+能力状态放在健康检查里，是为了让"现在到底能不能用 vector / 能不能生成答案"一眼可查，而不是靠猜 ——
+`embedding` 与 `llm` 是**两件独立的事**（前者影响检索模式，后者影响"要不要生成"），合成一个字段会让
+"为什么检索能用但问答不行"变成要翻代码才知道的问题。
 
 ## 三件容易被做错的事
 
@@ -146,11 +201,62 @@ embedding 没接就报 503，不悄悄用 BM25 顶替：后者会让"我要的�
 5. `hybrid` 的融合用 **RRF**（`1/(60+rank)`），不直接相加分数：BM25 分无上界、随语料漂移，
    余弦相似度在 0~1，相加等于让量纲大的通道说话。
 
+## 接入大模型（LLM）
+
+**现状：`KNOWN_LLM_PROVIDERS` 里只有 `none`，没有任何实现类。** 所以 `/ai/chat` 只在
+"有召回、要生成"时返回 `503 + llm_not_configured`；拒答路径、检索、ingest 全不受影响。
+插槽放在 `app/llm/`，形状与 `app/embedding/` 一致：`base.py` 抽象 + `null_provider.py`（负责报 503）。
+
+### 凭据从哪来 —— 两条路，谁优先写死在一处
+
+| 路 | 来源 | 形态 |
+|-|-|-|
+| ① 每用户（**优先**） | Java 在出站请求头里代传 | `X-Ai-Api-Key` / `X-Ai-Base-Url` / `X-Ai-Model` |
+| ② 系统级（兜底） | kb-ai 进程环境变量 | `KB_AI_LLM_API_KEY` / `KB_AI_LLM_BASE_URL` / `KB_AI_LLM_MODEL` |
+
+规则在 `app/api/chat.py` 的 `_resolve_credential`：**请求头优先，系统级兜底**。
+请求头只带了一部分（比如给了 Key 没给 base-url）时**整体回落**到系统级，并记一条 WARNING ——
+"用户的 Key + 系统级的 base_url"这种混用会得到一个没人能解释的失败。
+
+这条规则就是**待定项 ⑬ 的方案 A**，而整个"凭据从哪来"被隔离在 `app/llm/credentials.py`：
+换方案 B（kb-ai 拿 `userId` 反查 Java）**只需要改这一个文件的 `from_headers`**，
+`chat/pipeline.py` 与 `llm/base.py` 一行不动。
+
+### 加一个实现类要动什么
+
+1. 在 `app/llm/` 新建一个类继承 `LlmProvider`，实现 `configured` 与 `stream_answer`。
+   `stream_answer` 是**生成器**，逐块 `yield` 文本；失败时抛 `ApiError`
+   （`upstream_failed(...)` 或超时那个），`chat/pipeline.py` 会把它翻成 `error` 事件的
+   `40002` / `40001` 并**保留已输出的内容**。
+2. 在 `build_provider()` 里按 `settings.llm_provider` 挂上，并把取值加进
+   `config.py` 的 `KNOWN_LLM_PROVIDERS`（不加的话 `validate()` 会拒绝启动 —— 这是故意的）。
+3. 如果它要求 Key，就在 `config.py` 的 `validate()` 里加"非 `none` 时必须给哪些配置"。
+   **注意 `LlmCredential.configured` 只要求 `base_url` + `model`**：
+   本地推理服务（vLLM / Ollama 的 OpenAI 兼容口）通常不要 Key，要求 Key 必填会把
+   这条合法路径判成"未配置"，症状是"配了还是 503"。
+4. 打一个真机上能看的证据：**带齐三个头时 503 的文案要从"没凭据"变成"缺实现类"**
+   （`tools/verify/kb_ai_live.py` 的 E 组已经钉住这一点，加实现类后要跟着改成真流）。
+
+### 不许泄露明文 Key（三处，少一个等于没管）
+
+1. `LlmCredential.__repr__` 被显式覆写成只打码的值 —— 默认 `repr` 会打出 `api_key`，
+   只要它出现在任何一次 `logger.warning` / `logger.exception` 的堆栈里，Key 就落盘了。
+2. 打码口径 **前 3 后 4**（短于 12 字符整体隐去），与 Java 侧 §3.8.4 一致 ——
+   不一致的代价是排查时要记两套规则（"Java 日志里那 7 个字符是同一把 Key 吗"）。
+3. `app/llm/` 下**不打任何日志**。"收到凭据了"这种日志收益极低，而它一旦写成
+   `logger.debug("key=%s", key)` 就永久留在代码里了。要判断"有没有收到"看 `source` 字段即可。
+
 ## 已验收 / 已知缺口
 
-**验收**（2026-10-16，`tools/verify/kb_ai_live.py`，起真 Java 后端跑）：真 md/docx/pdf 进 →
-真切片落库 → 真 `#36` 回调（对真 Java 用不存在的 docId → 200 + `accepted:false` / `DOC_NOT_FOUND`，
-一行都不写库；错误密钥 → 401）。
+**验收**（2026-10-16，`tools/verify/kb_ai_live.py`）：**42 通过 / 0 失败 / 1 跳过**。
+
+- B 组（ingest）：真 md/docx/pdf 进 → 真切片落库 → 真 `#36` 回调。
+- C 组（检索）：bm25 命中、**换部门查不到**、空 `kbIds` 200 + 空列表、`vector`/`hybrid` 503、`auto` 400。
+- E 组（`/ai/chat` 真 SSE）：帧被客户端解析器还原、**帧以空行结束且每帧只有一行 `data:`**、
+  **中文非 `\uXXXX` 转义**、拒答 `done.rejected=true` + `code=40003`、
+  **有召回时 503（不是一条坏掉的流）**、**换个 `deptIds` 就拒答**（权限过滤在 chat 里同样生效）、
+  带齐 `X-Ai-*` 三个头时 503 文案变成"缺 LLM 实现类"且**响应体不含明文 Key**。
+- 跳过的那 1 条是 D 组（要真 Java 后端）—— 那次 8081 没起，**如实 SKIP 而不是 PASS**。
 
 **缺口，都不藏着：**
 
@@ -160,19 +266,29 @@ embedding 没接就报 503，不悄悄用 BM25 顶替：后者会让"我要的�
 | 没有 OCR | 扫描件解析出 0 正文 → 422 而不是"就绪却搜不到" | 需要扫描件时 |
 | 没有 embedding / 向量检索 | `vector` / `hybrid` 503 | 下一个迭代 |
 | 没有精排 | `enableRerank=true` 时 `rerankScore` 恒为 `null` | 需要精排时 |
+| **没有任何 LLM 实现类** | `/ai/chat` 的生成路径一律 503；`delta` / `citation` / 流内 `error` 在真机上跑不到 | 定下 ⑬（凭据怎么传）之后 |
+| **语义级 `grade` 未实现** | "召回了但答不上来"不会被判成拒答，只会让模型自由发挥；**拒答率会被高估** | 接入 LLM 后 |
+| **没有 `route` 节点** | 永远走检索（与 §3.6.5 的默认一致，但"闲聊类问题也要检索一轮"） | 需要省这份开销时 |
+| **`ApiError`（400 / 503 等）不打日志** | 拿 traceId 去 grep kb-ai 日志**一无所获**，只能看 Java 侧 `AiFallbackHandler` 记的片断 | 待定 —— 它会同时影响已提交的 `retrieve` 路径，所以不在这轮顺手改 |
+| SSE 读超时只覆盖"等到开始响应" | **流中途卡死不设防**（Java 侧 120s 只管到响应头） | 需要时加心跳（`sse.comment()` 已经写好） |
 | SQLite 单文件、单进程写 | 多实例部署会互抢 | 上生产前换 PG/MySQL |
-| `/ai/chat`（§3.6.5 的 SSE 问答）未实现 | Java 侧那条路径 404 | 下一块工作 |
 | 切片没有删除接口 | 只能靠 `purge_document`（内部函数）或换库目录 | 补一个删除/重建的入口 |
 
 **待定**（与 Java 侧一并定，见工作区 `docs/跨服务契约待定项.md`）：
-`aclDeptIds` 到底怎么算（现在只存不用于过滤，按 §4.2 原文用 `dept_id in [...]`）、
-segments 的 `segmentId` 归属（现在是 Python 生成的确定性 `docId-版本-序号`）、
-`#36` 的 `costMs` 落点（Java 的 `kb_doc` 没有对应列）。
+
+- ⑬ **kb-ai 怎么拿到每用户的 Key** —— Python 侧已按方案 A（Java 出站代传 `X-Ai-*` 头）落地了接缝，
+  等 Java 侧点头。**这条不定，"生成"就一直是 503**。
+- ⑭ **`§3.6.5` 的 `start.messageId` 没有下来的通道** —— kb-ai 已按"可选 `messageId`"实现
+  （传了就回显、不传才自己造一个并记 WARNING），等 `§4.3` 补这个字段。同类的还有 `temperature`。
+- `aclDeptIds` 到底怎么算（现在只存不用于过滤，按 §4.2 原文用 `dept_id in [...]`）。
+- segments 的 `segmentId` 归属（现在是 Python 生成的确定性 `docId-版本-序号`）。
+- `#36` 的 `costMs` 落点（Java 的 `kb_doc` 没有对应列）。
+- `#36` 要不要回传 `segmentId` 列表（取决于① `kb_doc_segment` 由谁写）。
 
 ## 测试
 
 ```bash
-# 单测（52 条，走真实 FastAPI TestClient + 本地桩 Java，不 mock 被测代码）
+# 单测（93 条，走真实 FastAPI TestClient + 本地桩 Java，不 mock 被测代码）
 C:\Users\ASUS\.workbuddy\binaries\python\envs\default\Scripts\python.exe -m pytest -q
 
 # 真机验收（要 kb-ai 已起；D 组要真 Java 后端，缺了就 SKIP 不算失败）
@@ -183,7 +299,17 @@ python tools/verify/kb_ai_live.py
 
 - **断言要能变红**。每条关键断言都配了一个"把实现改坏一处"的变异，改坏后它必须红。
   写新断言时先问"改成什么它会红"——答不上来就说明它只是一句注释。
+  `/ai/chat` 那一轮一共造了 **15 个变异**，每个都有对应用例变红、还原后 93/93 全绿。
 - **别只断言结果，要断言机制**。例如 fail-closed 有 api 与存储两层，
   变异验证发现"只破坏一层时端到端断言照样绿"（SQLite 容忍 `IN ()`，自己就返回 0 行），
   所以两层各自有一条直接断言（`test_empty_kb_ids_does_not_even_touch_the_store`、
   `test_visible_rows_does_not_query_when_scope_is_empty`）。
+
+**SSE 那块的变异，记两条最容易写错的**：
+
+- **`ensure_ascii=False` 必须单独钉一条断言**：round-trip 的用例在 `ensure_ascii=True` 时**也是绿的**
+  （`\u5e74\u5047` 照样能解回"年假"），所以"能解回来"**不能**证明"发出去的中文可读"。
+- **`traceId` 必须每轮 `next()` 重新 bind**：`StreamingResponse` 拿的是**同步**生成器、由线程池逐块推进，
+  `contextvars` 的绑定**不跨 `next()` 保留**，而在别的 Context 里 reset 会直接抛
+  `ValueError: <Token ...> was created in a different Context`。所以绑定、推进、解绑三步在同一轮里
+  （`api/chat.py` 的 `_sse_stream`），并有一条机制断言 `test_trace_id_is_bound_inside_the_stream`。
