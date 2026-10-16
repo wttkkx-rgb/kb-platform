@@ -140,6 +140,11 @@ CREATE TABLE kb_doc (
 CREATE TABLE ai_retrieval_log (
     id          BIGINT        NOT NULL PRIMARY KEY,
     trace_id    VARCHAR(64)   NOT NULL,
+    -- 真实库这列由 V4 迁移加上（kb_id BIGINT NULL + idx_kb_created）。
+    -- H2 这边模拟不了索引（见文件头的"没有索引"那段），只补列。
+    -- 注意**允许 NULL**：V4 之前的历史行没有归属，测试里也刻意留了 kb_id 为 NULL 的行，
+    -- 用来钉住"NULL 不计入任何按库统计"这条行为。
+    kb_id       BIGINT,
     session_id  BIGINT,
     message_id  BIGINT,
     question    VARCHAR(2000) NOT NULL,
