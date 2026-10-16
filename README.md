@@ -203,7 +203,7 @@ curl --noproxy '*' http://127.0.0.1/api/health
 | 前端部门管理页（部门树 + 直属人数 / 新建部门 / 新建子部门） | ✅ 树是公共数据、登录即可看；**新建入口只对 `KB_ADMIN` 显示** |
 | 前端知识库页（分页 / 按名称与可见性筛选 / 新建 / 编辑 / 详情抽屉 / 授权 / 删除） | ✅ 编辑弹窗自己再拉一次详情（列表项不下发切片参数）；删除是**两段式**（先被 `20002` 拒、再问要不要级联）；编辑/授权/删除**按后端下发的 `myPermLevel` 显示**，没权限的行显示「只读」 |
 | nginx 部署配置 | ✅ |
-| 业务表 / 数据库迁移（Flyway，9 张表 + 部门/用户种子） | ✅ |
+| 业务表 / 数据库迁移（Flyway，9 张表 + 部门/用户种子 + `V4` 加列） | ✅ `V1` 建 9 表、`V2` 部门种子、`V3` 用户种子、`V4` 给 `ai_retrieval_log` 加 `kb_id` 与 `idx_kb_created` |
 | 鉴权（Spring Security 7 + JWT） | ✅ 退出/禁用/改角色/改密码会作废旧 token |
 | 改密码（自助需验原密码 / 管理员重置他人 / **不许改自己**） | ✅ 成功后本人全部 token 作废，须重新登录 |
 | 登录限流（`10005`，账号 + IP 双维度滑动窗口） | ✅ 但只在**单实例**下成立，见「已知环境注意事项」 |
@@ -212,13 +212,15 @@ curl --noproxy '*' http://127.0.0.1/api/health
 | 知识库授权接口 `/api/kb/{id}/authorize`（批量授权 / 名单 / 取消） | ✅ 部分成功走 `failedItems`；`Idempotency-Key` **只收不生效**，见「已知环境注意事项」 |
 | 内部回调闸门 `/internal/**`（`X-Internal-Token` 共享密钥） | ✅ 密钥缺失/过短**直接启动失败**；nginx 层再封一次（一律 404） |
 | 内部回调 `#36`（解析 / 向量化进度回调） | ✅ 密钥对了才进得来。驱动 `PENDING→PARSING→EMBEDDING→READY/FAILED` 状态机（`modules/doc/DocStatusMachine`），条件更新走手写 SQL `KbDocMapper#applyStatus`。**响应 `data` 是 `{accepted, applied, reason}`**，是对文档 §3.7.1 的契约补充 |
-| 内部回调 `#37`（检索日志上报） | ✅ 落 `ai_retrieval_log`（append-only）。**辅助字段一律降级落库、不拒收整条**（只有 `question`/`hit`/`rejected`/`latencyMs` 缺失或 `latencyMs` 为负才 `10001`）—— bad case 恰恰和异常数据高度相关，整条拒掉会丢掉最有价值的样本 |
+| 内部回调 `#37`（检索日志上报） | ✅ 落 `ai_retrieval_log`（append-only）。**辅助字段一律降级落库、不拒收整条**（只有 `question`/`hit`/`rejected`/`latencyMs` 缺失或 `latencyMs` 为负才 `10001`）—— bad case 恰恰和异常数据高度相关，整条拒掉会丢掉最有价值的样本。V4 起多收一个可选 `kbId`（落 `ai_retrieval_log.kb_id`），它是 `§3.3.6` 按库统计的唯一依据 |
 | Java → Python 出站调用（`ai/AiClient`：ingest / retrieve / chat SSE） | ✅ 契约按文档 §4.1~§4.4 建好并验过（真起 HTTP 桩）；出站带 `X-Trace-Id`。调用方：`/api/doc` 的读/写接口、`/api/ai/retrieve` 已接上；**`/api/ai/chat`（SSE）仍未实现**，`AiClient.chat` 目前没有调用方 |
 | 文档元数据接口 `/api/doc`（列表 / 详情 / 状态 / 删除 / 重建索引） | ✅ 五个。列表按 `accessibleKbIds` 过滤 + `status`/`keyword` + 三种排序（`ORDER BY ..., id DESC` 兜底）；详情**不下发 `ossKey`**；状态接口带 ETag/304；删除需库 `WRITE` 且非终态拒（`30003`）；重建走 `status + index_version` 乐观锁。**`/api/doc` 的另外六个（上传 4 个、下载地址、切片原文）卡在 `infra/oss` 与 `kb-ai`，不占位也不返回假数据** |
 | 新增 `KbPermissionService` 的 **WRITE 档** | ✅ `canWrite` / `requireWrite`。与 `canRead`/`canManage` 共用同一份 `hasPermission`，不另写 SQL。**INTERNAL 库满足 READ 但不满足 WRITE**（公共库人人可读、不该人人可写） |
 | 会话接口 `/api/chat/sessions`（创建 / 列表 / 历史消息 / 删除） | ✅ 四个。列表 `ORDER BY COALESCE(last_message_at, created_at) DESC, id DESC`（裸用 `last_message_at` 会让没提问过的会话因 `NULL` 沉底）；`messageCount` 用标量子查询且排除软删消息；归属校验拆 `10004`（不存在）/ `10003`（别人的）两段；删除先软删消息、再软删会话 |
 | 检索调试接口 `POST /api/ai/retrieve` | ✅ 把"谁能看什么"翻译成两个集合下发给 Python：`deptIds`（自身 + 严格祖先）、`kbIds`（与可见集合求交集、保序）。**空集合短路、不调 Python**（fail-closed）；越权 `kbId` **静默忽略**（200 + 空列表，不是 403）；`retrievalMode` 白名单只有 `vector`/`hybrid`，**不收 §3.6.5 的 `auto`** |
 | 权限层新增 `KbPermissionService#accessibleDeptIds` | ✅ 当前用户的**自身部门 + 全部严格祖先**。方向写反（取后代）会让子部门用户的检索被整体过滤成空 —— 测试用 `never()` 钉住调的是 `ancestorIdsOf` 而不是 `selfAndDescendantIds` |
+| 统计看板 `GET /api/kb/stats`（§3.3.6） | ✅ 七个字段全实现：`docCoverage` / `hitRate` / `rejectRate` / `avgLatencyMs` / `p95LatencyMs` / `trend` / `topQueries`。范围走 `accessibleKbIds` **唯一入口**（有断言钉着"统计的范围必须等于 `GET /api/kb` 返回的范围"）；**空范围短路、一次库都不查**（`kb_id IN ()` 是语法错误）；时间窗口是**半开区间**、默认近 7 天、上限 366 天；`trend` **按天补零**；`p95` 是 **nearest-rank 的真实观测值**（不插值，名次用整数算）；比率**四舍五入到 4 位小数**且分母为 0 时返回 `0`（不是 `NaN`）；`kbId` 无权与不存在**都给 `10003`**；`/stats` 与 `GET /api/kb/{id}` 的路由不冲突（有断言钉着） |
+| 迁移 `V4`——`ai_retrieval_log.kb_id` | ✅ `kb_id BIGINT NULL` + 复合索引 `idx_kb_created (kb_id, created_at)`。**按库统计的前置**：不能拿 `segment_ids` 反查代替（`hit = 0` 的行 `segment_ids` 是 `NULL`，而拒答率恰恰拿这些算 → 系统性低估）。`#37` 请求体同步加**可选**字段 `kbId`（string，宽容降级：解析不了落 `NULL` 不拒收）。**`kb_id` 为 `NULL` 的行不计入任何按库统计** —— 宁可漏统计也不猜一个库名 |
 | 问答接口 `POST /api/ai/chat`（SSE 流式，§3.6.5） | ❌ 要调 Python `/ai/chat` 并把 SSE 事件流透传前端，而 `kb-ai` 目录还没建。**不占位**，现在打它是 404 + `10004` |
 | `kb-ai`（Python AI 服务） | ❌ 目录还没建 |
 
@@ -227,17 +229,18 @@ curl --noproxy '*' http://127.0.0.1/api/health
 
 ## 验证脚本
 
-自动化部分：`cd kb-java && mvn test`，**310 条**（含 actuator 暴露面、登录限流、客户端 IP 解析、
+自动化部分：`cd kb-java && mvn test`，**345 条**（含 actuator 暴露面、登录限流、客户端 IP 解析、
 改密流程、知识库 CRUD、知识库授权、内部回调闸门、内部回调 `#36`/`#37`（30 条）、
 文档接口 `/api/doc`（41 条真 HTTP + 7 条桩）、
 会话与检索调试 `/api/chat/sessions*`、`POST /api/ai/retrieve`（36 条真 HTTP + 6 条 JSON 编解码 +
 10 条代理短路/请求拼装 + 4 条权限方向）、
+统计看板 `/api/kb/stats`（20 条真 HTTP + 15 条纯单测）、
 更新时间字段不被写回、异常映射、分页、MyBatis-Plus 装配、调用 Python 的出站客户端与
 `AiClient` 契约），全部走 H2 内存库，不依赖本机 MySQL。**出站契约与会话那两组会真起 HTTP 桩**
 （`com.sun.net.httpserver`，只监听回环地址、端口由系统分配），跑完即关。
 
-真机部分在 `tools/verify/` 下，十二个零依赖脚本（HTTP 状态码矩阵、改密流程、知识库 CRUD、
-知识库授权、内部回调闸门、文档元数据接口、会话与检索调试、用户/部门管理页、知识库页、
+真机部分在 `tools/verify/` 下，十三个零依赖脚本（HTTP 状态码矩阵、改密流程、知识库 CRUD、
+知识库授权、内部回调闸门、文档元数据接口、会话与检索调试、统计看板、用户/部门管理页、知识库页、
 未实现接口的页面提示、401 即时跳转、反向回退用的静态站+反代），用法见 `tools/verify/README.md`。
 
 ```bash
@@ -245,6 +248,7 @@ python tools/verify/http_matrix.py       # 9 条契约 × 直连后端/经 nginx
 python tools/verify/internal_gate.py     # /internal/** 闸门 + #36/#37 契约，31 条通过 / 1 组跳过，× 直连后端 / 经 nginx
 python tools/verify/doc_api.py           # /api/doc 五个接口 40 条（含真库的 ON UPDATE 与 JSON 列），自建自清
 python tools/verify/chat_api.py          # /api/chat/sessions 四件套 + /api/ai/retrieve，39 条通过 / 1 条 SKIP（真库的 JSON 列与 ON UPDATE 在这验）
+python tools/verify/kb_stats.py           # §3.3.6 统计看板 + V4 迁移，48 条全通过，自建自清
 python tools/verify/password_flow.py     # 改密 29 条（含真库断言 updated_at 真的往前走），跑完自动把种子密码改回去
 python tools/verify/kb_crud.py           # 知识库 CRUD 34 条，会真的往 MySQL 插/删几行
 python tools/verify/kb_authorize.py      # 授权 50 条，同样会动真库、跑完清干净
@@ -271,6 +275,17 @@ python tools/verify/static_proxy.py --root kb-web/dist   # 反向回退用的静
 > `resetForReindex` 之后 `updated_at` 真的被推前（`2026-02-06 10:00:00.000 -> 2026-10-15 20:16:22.287`）、
 > 以及 `ORDER BY ..., id DESC` 兜底在真库上确实生效。它自建 2 个知识库 + 6 行文档 +
 > 3 行切片 + 1 条授权，跑完按 id 段清干净并核对四张表都回到 0 行。
+>
+> 2026-10-16 起同样适用于 **`kb_stats.py`**：它验 `GET /api/kb/stats` 与 `V4` 迁移，
+> 48 条全通过。真库独有、H2 给不出的四件事：① `V4` 真的落了地（`kb_id` 是 `bigint` 且可空、
+> 复合索引 `idx_kb_created` 列序是 `(kb_id, created_at)`、`flyway_schema_history` 到 4）——
+> H2 的 `schema-kbdemo.sql` 是按最终形态直接建表的，既不跑 Flyway 也不认 MySQL 的
+> `KEY name (col)` 语法；② `created_at` 是 `DATETIME(3)`，**毫秒真的存得住**
+> （夹具里那条 `2023-05-03 23:59:59.999` 取回来还是 `.999`），且 `CAST(created_at AS DATE)`
+> 把同一天里毫秒不同的行归到一组；③ 真库 `utf8mb4_0900_ai_ci` 下 `ORDER BY question ASC`
+> 的实际顺序 —— 期望值由 SQL 自己算，所以中文怎么排都对得上；④ MySQL 的 `AVG(int)` 返回
+> `DECIMAL` 时的取整与 Java 的 `Math.round` 一致。另外它的 B/C 两组是
+> "拿 SQL 独立重算一遍再比"，C 组还额外断言**统计的范围必须等于 `GET /api/kb` 返回的范围**。
 >
 > 2026-10-15 起同样适用于 **`chat_api.py`**：跑 `/api/chat/sessions*` 四件套与
 > `POST /api/ai/retrieve`，39 条通过 / 1 条 SKIP。SKIP 的那条是"下发到 Python 的

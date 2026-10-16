@@ -15,7 +15,7 @@
 - **断言落在具体元素/具体字段上**，不拿整页文本蒙。
 - 关键修复要能**反向回退**证明断言会变红（`static_proxy.py` 就是给这件事用的）。
 
-## 十二个脚本 + 两个共用模块
+## 十三个脚本 + 两个共用模块
 
 ### `http_matrix.py` —— HTTP 状态码 / 业务码矩阵
 
@@ -170,6 +170,69 @@ KB_APP=http://127.0.0.1:8083 python tools/verify/chat_api.py     # 后端在别�
 > 唯一一条 **SKIP** 是"下发到 Python 的 `kbIds` / `deptIds` 内容" —— `kb-ai` 目录还没建，
 > 真机上没有对象可断言。这条由 H2 的桩测试覆盖（`ChatApiWebTest` 断言下发的是
 > `deptIds=["1001","1000"]`、`kbIds=["9001","9002","9004"]`）。
+
+### `kb_stats.py` —— 统计看板 `GET /api/kb/stats`（真库 + V4 迁移产物）（通过 48 / 0 跳过）
+
+**2026-10-16 新增。** 它跟前面几个的差别在于：**它验的一半是"迁移做对了没有"、
+另一半才是"接口算对了没有"**。看板的数字都是从 `ai_retrieval_log` 聚合出来的，
+而"按知识库聚合"这件事在前置迁移 V4 之前**根本写不出来**（那张表原先是 `kb_id` 无、只能靠
+`segment_ids` 反查，且反查会漏掉 `hit=0` 的行 → `rejectRate` 系统性偏低）。
+所以 A 组第一件事是去 `information_schema` 里确认那个列和那个索引**真的在真库上**。
+
+```bash
+python tools/verify/kb_stats.py
+KB_APP=http://127.0.0.1:8091 python tools/verify/kb_stats.py     # 后端在别的端口
+```
+
+六组 + 一次清理复查：
+
+| 组 | 验什么 |
+|-|-|
+| **A** | V4 产物：`ai_retrieval_log.kb_id` 存在且**允许 NULL**、`idx_kb_created (kb_id, created_at)` 存在、`flyway_schema_history` 里 V4 已 success |
+| **B** | 单库七字段逐一对账（`totalRequests` / `hitRate` / `rejectRate` / `avgLatencyMs` / `p95LatencyMs` / `docCoverage` / `trend` / `topQueries`），**期望值全拿 SQL 现算** |
+| **C** | 统计的范围**等于** `GET /api/kb` 返回的范围（同一个用户，两个接口必须给同一批库） |
+| **D** | 默认窗口（不传 `from`/`to`）与显式窗口一致；窗口外 / `kb_id` 为 NULL 的行**都不计** |
+| **E** | `#37` 回调带 `kbId` 落库后**立刻**能在 `/api/kb/stats` 里查到（端到端，实测 7ms） |
+| **F** | 失败码：无权 / 不存在的 `kbId` 都是 `10003`；`from > to` 与超 366 天都是 `10001` |
+| **尾** | 按 id 段 `DELETE` 后核对 `ai_retrieval_log` 剩 0 行 |
+
+真库独有、H2 给不出来的四件（前三件是"只有真库能验"，第四件是"H2 会给出**错的**答案"）：
+
+- **★ V4 那个列与索引真的建出来了。** H2 用的是 `schema-kbdemo.sql` 手工加列，
+  **模拟不了索引**；"迁移文件写对了"与"真库上真的多了这一列"是两件事。
+- **★ `created_at` 是 `DATETIME(3)`，毫秒真的留下了。** 夹具刻意放了
+  `... 23:59:59.999` 与次日 `00:00:00.000` 两条 —— 它们必须分属两天；
+  同秒不同毫秒的两条必须归同一天。半开区间 `[from 00:00, to+1天 00:00)` 这条口径
+  只有在这种数据上才验得出来。
+- **★ `CAST(created_at AS DATE)` 在真库上按天归组是对的**（H2 2.x 已经删掉了 MySQL 的
+  `DATE()` 函数，所以聚合只能写 `CAST`；这里的价值是确认它在真库上不是"能跑但分组错"）。
+- **★ `utf8mb4` 下 `topQueries` 的排序与 SQL 一致。** 夹具里刻意放了两组**同频次**、
+  且**中文顺序与二进制顺序不一致**的问题文本 —— 少了 `ORDER BY count DESC, question ASC`
+  的第二排序键，刷新一次换一个顺序。这条断言就是钉那个第二键的。
+
+> ★ **期望值一律拿 SQL 自己算**（`exp_scalars` / `exp_trend` / `exp_top` / `exp_doc_coverage`），
+> 脚本内部独立实现了 `rnd4()`（4 位小数 half-up）与 `nearest_rank()`（升序第 `ceil(95n/100)` 个，
+> 不插值），而不是照抄应用里的算法 —— 两边算法都错了才会绿，所以这两份是**独立实现**。
+> 这一条沿用了 `chat_api.py` 的教训：写死"列表就该是这几条"在真库上一定会被别处的数据打翻。
+>
+> ★ 排序键里的 `id` 兜底在这里也要验：P95 走的是 `ORDER BY latency_ms, id LIMIT 1 OFFSET n`，
+> 同分行的先后若由数据库决定，同一个数据集能算出两个 P95。
+
+⚠️ **会写库，但自建自清**：3 个知识库 + 5 篇文档 + 11 条检索日志，id 段 `993000000x1`；
+经 HTTP 建的东西按返回的 id 记下来逐一删；问题文本统一前缀 `真机统计`，
+**雪花号 id 的回调行也按这个前缀清**（`#37` 那条是 E 组自己发出去的）。跑完核对剩 0 行。
+
+> ★ **`EXPLAIN` 只留档、不当断言。** 表里只有 8 行，优化器选不选 `idx_kb_created`
+> 由统计信息决定，不是契约。这次实测选中了（`key=idx_kb_created` + `Using index`），
+> 如实记在文件头。**硬断言的是列序**（`(kb_id, created_at)`：等值在前、范围在后），
+> 因为列序写反了索引就用不上，而这件事与环境无关。
+
+> ★ 跑它要**起一个后端**，而沙箱会在两次工具调用之间回收游离进程 ——
+> **"起服务"和"跑脚本"必须塞进同一次调用**。这次用一个 Python driver 干完整条链：
+> `netstat` 排端口（`Bound` 也算占，见 `chat_api.py` 那段的说明）→ 起 jar
+> （`--server.port` 顶掉配置文件里的 8081）→ 轮询 `/actuator/health` →
+> 跑脚本 → `taskkill /F /T` → 复查端口已释放。
+> **全程没碰 8081**（用户自己的后端跑在那里），用的是 8091/8092。
 
 ### `ui_check.cjs` —— 未实现接口的页面提示
 
@@ -373,8 +436,8 @@ KB_SKIP_NGINX=1 python tools/verify/kb_authorize.py
 
 ### `lib/sqlcli.py` —— 共用的 mysql 命令行客户端
 
-`kb_crud.py` / `kb_authorize.py` / `password_flow.py` / `internal_gate.py`（E 组）
-都有一两句"直查库里那一行"的需求（`updated_at` 变没变、`deleted` 是 0 还是 1）。
+`kb_crud.py` / `kb_authorize.py` / `password_flow.py` / `internal_gate.py`（E 组）/
+`kb_stats.py` 都有一两句"直查库里那一行"的需求（`updated_at` 变没变、`deleted` 是 0 还是 1）。
 这台机器上没有装 mysql-connector / PyMySQL，但 `D:/MySQL/Server/bin/mysql.exe` 一直在 ——
 所以走命令行客户端 + `-N -B`（不输出列名、制表符分隔），拿回来就是好解析的纯文本。
 
@@ -449,12 +512,12 @@ git checkout HEAD -- kb-web/src/api/http.js kb-web/src/router/index.js
 | `KB_BACKEND` | http_matrix, password_flow, kb_crud, kb_authorize | `http://127.0.0.1:8081` | 后端地址 |
 | `KB_NGINX` | http_matrix, password_flow, kb_crud, kb_authorize | `http://127.0.0.1` | nginx 地址 |
 | `KB_SKIP_NGINX` | http_matrix, password_flow, kb_crud, kb_authorize, internal_gate | 空 | 置 `1` 只打后端 |
-| `KB_APP` | internal_gate | `http://127.0.0.1:8081` | 后端直连地址（**不是**前端入口，同名不同义，注意区分） |
+| `KB_APP` | internal_gate, kb_stats | `http://127.0.0.1:8081` | 后端直连地址（**不是**前端入口，同名不同义，注意区分） |
 | `KB_GATEWAY` | internal_gate | `http://127.0.0.1` | 网关地址（验 `/internal/**` 被 nginx 挡） |
-| `KB_INTERNAL_TOKEN` | internal_gate | `application-dev.yml` 里那个公开开发默认值 | 内部共享密钥，改过 dev 配置就要跟着改 |
+| `KB_INTERNAL_TOKEN` | internal_gate, kb_stats | `application-dev.yml` 里那个公开开发默认值 | 内部共享密钥，改过 dev 配置就要跟着改 |
 | `KB_ADMIN_USER` / `KB_ADMIN_PASS` | http_matrix, ui_check, ui_users, password_flow, kb_crud, kb_authorize, internal_gate | `admin` / `admin123456` | 种子账号 |
-| `KB_MYSQL` | kb_crud, kb_authorize, password_flow, ui_kb, internal_gate | `D:/MySQL/Server/bin/mysql.exe` | mysql 客户端路径（`lib/sqlcli.py` 读它） |
-| `KB_DB` / `KB_DB_USER` / `KB_DB_PASS` | kb_crud, kb_authorize, password_flow, ui_kb, internal_gate | `kb_platform` / `root` / `1234` | 直连库用的凭据 |
+| `KB_MYSQL` | kb_crud, kb_authorize, password_flow, ui_kb, internal_gate, kb_stats | `D:/MySQL/Server/bin/mysql.exe` | mysql 客户端路径（`lib/sqlcli.py` 读它） |
+| `KB_DB` / `KB_DB_USER` / `KB_DB_PASS` | kb_crud, kb_authorize, password_flow, ui_kb, internal_gate, kb_stats | `kb_platform` / `root` / `1234` | 直连库用的凭据 |
 | `KB_USER2_USER` / `KB_USER2_PASS` | password_flow | `zhangsan` / `admin123456` | 被重置的目标账号 |
 | `KB_USER3_USER` / `KB_USER3_PASS` | password_flow | `lisi` / `admin123456` | 收尾自检用的第三个账号 |
 | `KB_APP` | ui_check, ui_401, ui_users, ui_kb | ui_check/ui_401: `http://localhost/login`；ui_users/ui_kb: `http://127.0.0.1:5173/login` | 应用入口 |
@@ -551,6 +614,21 @@ git checkout HEAD -- kb-web/src/api/http.js kb-web/src/router/index.js
 - `ui_401.cjs` 依赖「知识库」页上有一个写着「查询」的按钮来现场触发一次请求。
   那一页的工具栏改了，记得回来改 `CLICK_SEARCH`（`ui_kb.cjs` 里点的是同一个按钮）。
 
+- `kb_stats.py` 依赖五件事，任一条变了它就会红：
+  ①**V4 迁移已应用**且 `ai_retrieval_log.kb_id`（bigint / 可空）与 `idx_kb_created`
+  还在 —— 有人手工改库它就在 A 组红；
+  ②种子账号 `admin` / `zhangsan` / `lisi` 还在、密码是 `admin123456`
+  （脚本里 `zhangsan` 是**写死**的，不走环境变量，比别的脚本更硬）；
+  ③`kb.internal.token` 还是 `application-dev.yml` 里那个公开默认值
+  （E 组和 F 组要拿它打 `/internal/**`，改过就要同步 `KB_INTERNAL_TOKEN`）；
+  ④`ai_retrieval_log` / `kb_info` / `kb_doc` 开头是 0 行 —— 它自建 `993000000x1` 段、
+  自清，但 C/D 两组是"不传 kbId 算全部可见库"，真库里别人留的数据会进分子；
+  ⑤本机能连 MySQL。**拿不到客户端时整个脚本判 SKIP**（约 40 条），
+  不是 FAIL 也不是 PASS：靶子要自己造，造不出来就不该给结论。
+- 上面那一堆脚本里，**只有 `kb_stats.py` 需要"先起后端再跑"**，而沙箱会在两次工具调用
+  之间回收游离进程 —— 起服务和跑脚本要放同一次调用里（它自己的 `KB_APP` 默认 8081，
+  联调时建议显式换成别的端口，别顶着用户正在跑的那个）。
+
 改期望值之前先分清：是**契约变了**（改脚本），还是**代码坏了**（改代码）。
 
 ## 收尾清单
@@ -596,3 +674,7 @@ Flyway 的种子数据，删了之后所有脚本的第 0 步都会红。
 `internal_gate.py` 的 E 组是**物理** `DELETE`（`kb_doc` 里那行 `9900000000001` +
 `ai_retrieval_log` 里它自己写的那条），不留逻辑删的行；它跑完自己核对"剩 0 行"，
 看到那句就说明没给你留垃圾。`internal_gate.py` 的 D 组若跑了，记得把 nginx 停掉。
+
+`kb_stats.py` 同理自建自清（`993000000x1` 段 + 回调写进去的雪花号行），
+结尾会说一句"清理：靶子日志/文档/知识库都清干净了" —— 看到它就算干净。
+另外它是**起后端 + 跑脚本一次做完**的，跑完记得确认那个临时端口的 java 进程已经退出。
