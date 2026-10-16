@@ -56,4 +56,26 @@ public interface ChatSessionMapper extends BaseMapper<ChatSession> {
     List<ChatSessionRow> selectPage(@Param("userId") Long userId,
                                     @Param("limit") int limit,
                                     @Param("offset") int offset);
+
+    /**
+     * 把 {@code last_message_at} 推到数据库当前时间。§3.6.5 的问答在每一轮结束时调它，
+     * 否则会话列表（按 {@code COALESCE(last_message_at, created_at)} 倒序）永远不动，
+     * 用户刚问完的会话会沉在下面。
+     *
+     * <p><b>为什么手写 UPDATE 而不是 {@code updateById}</b>：{@code updateById} 会把实体里
+     * 所有非 null 字段写进 SET，而实体是从库里查出来的 → {@code updated_at} 被显式写回旧值，
+     * 数据库的 {@code ON UPDATE CURRENT_TIMESTAMP(3)} <b>永不触发</b>
+     * （见 {@code ChatSession#updatedAt} 的注释与那条 {@code UpdatedAtNotWrittenOnUpdateTest}）。
+     *
+     * <p><b>为什么用 {@code CURRENT_TIMESTAMP(3)} 而不是从 Java 传时间进来</b>：与
+     * {@code ChatSessionServiceImpl} 里"createdAt 从库里读回来"同一条理由 ——
+     * 少一个时间源。Java 的时钟与 MySQL 的时钟差几毫秒时，{@code last_message_at}
+     * 会小于同一行消息的 {@code created_at}，那对数据读起来像 bug。
+     *
+     * <p>带 {@code deleted = 0}：手写 SQL 不会自动带逻辑删除条件（见本文件与 XML 的注释）。
+     *
+     * @param sessionId 会话 ID。<b>调用方必须先验归属</b>
+     * @return 受影响行数（0 表示会话不存在或已删 —— 调用方只记日志，不报错）
+     */
+    int touchLastMessageAt(@Param("sessionId") Long sessionId);
 }

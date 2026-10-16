@@ -4,19 +4,15 @@ import com.itwangkai.kb.modules.chat.dto.RetrieveDebugReq;
 import com.itwangkai.kb.modules.chat.dto.RetrieveDebugVO;
 
 /**
- * 问答与检索的转发服务。文档 §3.6.5（SSE 问答）/ §3.6.6（检索调试）。
+ * 检索转发服务（文档 §3.6.6 检索调试）。
  *
- * <p><b>本轮只有 §3.6.6</b>。§3.6.5 是项目核心接口，它多出来的三件事都还没做，
- * 而且每一件都是独立的一块，不是"顺手写下"：
- * <ol>
- *   <li><b>SSE 事件解析</b>：{@code AiClient#chat} 现在只搬字节不解析事件，
- *       而落库需要从 {@code start} 取 messageId、从 {@code citation} 取引用、从 {@code done} 取耗时与拒答标记。
- *       要在"透传"与"解析"之间做个 tee，写错了表现是前端拿到正常回答、库里却是空的。</li>
- *   <li><b>消息落库</b>：user 消息在请求进来时写、assistant 在流结束时写，
- *       两笔写入跨越整个流式请求，事务边界与失败补偿都要设计。</li>
- *   <li><b>标题改写</b>：§3.6.1 说"首轮问答后自动改写为问题摘要"，改写规则本身还没定。</li>
- * </ol>
- * 这里不占位：{@code POST /api/ai/chat} 现在是 404，不是"返回空 SSE 流"。
+ * <p><b>§3.6.5 的 SSE 问答不在这里，在 {@link ChatStreamService}</b>。
+ * 拆开不是"文件太长了"，而是两者的依赖面差得远：这里只调一次 Python 就结束；
+ * 问答要读会话与消息、要写 SSE 帧、要落库、要写检索日志。
+ * 合在一起的话，改一个 SSE 事件字段就得连带重跑"越权 kbId 被忽略"这类权限断言。
+ *
+ * <p>两者共用同一份"可见范围"算法（{@code VisibleScopeResolver}）——
+ * 权限边界不能有两份实现，那会造出"检索调试查不到、问答却答得出来"这种没人能解释的差别。
  */
 public interface ChatProxyService {
 

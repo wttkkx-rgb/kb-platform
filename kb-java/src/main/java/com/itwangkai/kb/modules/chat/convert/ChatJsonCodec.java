@@ -79,6 +79,37 @@ public class ChatJsonCodec {
         }
     }
 
+    /**
+     * {@code kb_ids} 的 JSON 文本 → 字符串列表。解析不了返回空列表（= 不限范围）。
+     *
+     * <p><b>降级方向是"放宽"还是"收紧"，这里选了收紧之后又放宽——必须说清</b>：
+     * 返回空列表的后果是"这次问答不限定库"，但**可见范围仍然是用户可见集合**
+     * （提问时会与 {@code accessibleKbIds} 求交集），所以它不会越过权限边界。
+     * 反过来说，如果这里选择"解析不了就报错"，那一个手工改坏的 {@code kb_ids}
+     * 会让这个会话**再也问不出任何问题**，而且报错信息指向的是数据库而不是用户的动作。
+     *
+     * <p>所以：降级 + WARN。这与 {@link #readCitations} 的处置一致。
+     *
+     * @param raw       JSON 文本，可能为 null（建会话时没限定库）
+     * @param sessionId 只用于日志
+     */
+    public List<String> readStringArray(String raw, Long sessionId) {
+        if (raw == null || raw.isBlank()) {
+            return List.of();
+        }
+        try {
+            String[] parsed = objectMapper.readValue(raw, String[].class);
+            if (parsed == null) {
+                return List.of();
+            }
+            return Arrays.stream(parsed).filter(Objects::nonNull).toList();
+        } catch (RuntimeException e) {
+            log.warn("chat_session.kb_ids 不是合法 JSON，按「不限范围」处理 sessionId={}：{} | 原文={}",
+                    sessionId, e.getMessage(), abbreviate(raw));
+            return List.of();
+        }
+    }
+
     private static String abbreviate(String raw) {
         int limit = 200;
         return raw.length() <= limit ? raw : raw.substring(0, limit) + "...";

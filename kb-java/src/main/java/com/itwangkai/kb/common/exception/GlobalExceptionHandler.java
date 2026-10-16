@@ -197,6 +197,50 @@ public class GlobalExceptionHandler {
                 .body(Result.fail(ResultCode.SYSTEM_ERROR));
     }
 
+    /**
+     * 把一个异常渲染成响应体（分发到上面那些具体的处理器）。
+     *
+     * <p><b>为什么需要这么一个"自己调自己"的入口</b>：{@code @ExceptionHandler} 走的是
+     * Spring 的内容协商 —— 它会**按客户端的 {@code Accept} 头挑消息转换器**。这对绝大多数
+     * 接口没问题，但对 {@code /api/ai/chat} 是致命的：那个接口的客户端会带
+     * {@code Accept: text/event-stream}（§3.6.5 的原文就是这么写的），于是 Spring
+     * 找不到能把 {@code Result} 写成事件流的转换器，抛
+     * {@code HttpMediaTypeNotAcceptableException}，最后退化成容器的错误页 ——
+     * **响应体里连 {@code code} 都没有**。
+     *
+     * <p>真机实测（2026-10-16）：{@code 403 / 10003} 与 {@code 404 / 10004} 都变成了
+     * <b>500 + 默认错误页</b>，日志里却是"业务异常 code=10004"已经打出来了 ——
+     * 也就是说映射是对的，**只是没人能把它写出去**。
+     *
+     * <p>所以那个接口自己写响应（见 {@code AiProxyController} 的局部异常处理器），
+     * 而这里只提供"异常 → 状态码 + 响应体"的映射，**保证两边用的是同一份码表与文案**。
+     * 不要在这里加第二个 {@code @ExceptionHandler}，也不要让调用方自己判 {@code instanceof}。
+     */
+    public ResponseEntity<Result<Void>> render(Exception e) {
+        if (e instanceof BizException biz) {
+            return handleBizException(biz);
+        }
+        if (e instanceof BindException bind) {
+            return handleBindException(bind);
+        }
+        if (e instanceof ConstraintViolationException violation) {
+            return handleConstraintViolation(violation);
+        }
+        if (e instanceof MissingServletRequestParameterException missing) {
+            return handleMissingParam(missing);
+        }
+        if (e instanceof AccessDeniedException denied) {
+            return handleAccessDenied(denied);
+        }
+        if (e instanceof NoResourceFoundException notFound) {
+            return handleNoResourceFound(notFound);
+        }
+        if (e instanceof HttpMessageNotReadableException unreadable) {
+            return handleUnreadableBody(unreadable);
+        }
+        return handleUnexpected(e);
+    }
+
     /** 优先用 field 名，匿名参数时退回对象名 */
     private static String fieldName(FieldError fe) {
         return fe.getField() == null || fe.getField().isBlank() ? fe.getObjectName() : fe.getField();

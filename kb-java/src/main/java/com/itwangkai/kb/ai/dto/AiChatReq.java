@@ -47,4 +47,22 @@ public class AiChatReq {
      * 该走的是 {@code /ai/retrieve}（检索调试），而不是把这里改成 false。
      */
     private Boolean stream = Boolean.TRUE;
+
+    /**
+     * 这一轮 assistant 消息的 ID，<b>由 Java 生成后传下去</b>（待定项 ⑭）。
+     *
+     * <p>为什么必须由 Java 定：§3.6.5 的 {@code start} 事件要带 {@code messageId}，
+     * 而它是 {@code chat_message.id}（雪花 {@code Long}）—— Python 造不出同一 ID 空间的号。
+     * 传下去之后两端的 {@code messageId} 就是同一个值，前端拿它建的占位气泡与落库记录天然一致。
+     *
+     * <p>这是 §4.3 字段表的一处补充（原表没有这个字段），kb-ai 侧已按"可选 {@code messageId}"实现：
+     * 传了就原样回显、不传才自己造一个并记 WARNING。
+     */
+    private String messageId;
+
+    /**
+     * 采样温度。§3.6.5 的请求体里有它、§4.3 的字段表漏了它 ——
+     * 不传的后果是"界面上调了温度、实际不生效"，而且<b>不会有任何报错</b>。
+     */
+    private Double temperature;
 }

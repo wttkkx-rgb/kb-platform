@@ -52,4 +52,27 @@
         LIMIT #{limit} OFFSET #{offset}
     </select>
 
+    <!--
+      问答每一轮结束时把 last_message_at 推到现在（§3.6.5）。
+
+      两个必须写在注释里的点：
+
+      1) SET 子句里**不能出现 updated_at**。这一列靠数据库的
+         `ON UPDATE CURRENT_TIMESTAMP(3)` 自己动；把它显式写进 SET，
+         数据库就不会触发 ON UPDATE（那条规则只在"该列不在 SET 里"时生效）。
+         同一个坑在 SysUser / SysDept / KbGrant 上都踩过，见 MEMORY 的 updated_at 铁律。
+
+      2) `deleted = 0` 不能省。手写 SQL 是原样下发的，MyBatis-Plus 的逻辑删除
+         只对它自己生成的语句生效（见本文件头第 1 条）。
+
+      时间用数据库的 `CURRENT_TIMESTAMP(3)` 而不是从 Java 传：见 ChatSessionMapper
+      里 touchLastMessageAt 的注释（理由是少一个时间源）。
+    -->
+    <update id="touchLastMessageAt">
+        UPDATE chat_session
+           SET last_message_at = CURRENT_TIMESTAMP(3)
+         WHERE id = #{sessionId}
+           AND deleted = 0
+    </update>
+
 </mapper>
