@@ -1,0 +1,17 @@
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+.pytest_cache/
+.mypy_cache/
+
+# 运行时数据（sqlite 切片库、向量文件）—— 属于本机状态，不进仓库
+data/
+*.sqlite3
+*.db
+*.npy
+*.npz
+
+# 日志
+*.log

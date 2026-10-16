@@ -1,0 +1,23 @@
+# kb-ai（Python 侧）依赖
+#
+# 安装（用隔离 venv，别装到系统 Python）：
+#   C:\Users\ASUS\.workbuddy\binaries\python\envs\default\Scripts\python.exe -m pip install -r requirements.txt
+#
+# 【本轮刻意不装的东西，别顺手加上】
+#   torch / onnxruntime / sentence-transformers / chromadb ——
+#   embedding provider 现在是一个明确报错的插槽（见 app/embedding/）。
+#   接向量检索时再加 onnxruntime + tokenizers（bge-small-zh 的 ONNX 版约 95MB），
+#   **不需要 torch**（torch 的 CPU 轮子 200MB+、默认 pypi 还给 CUDA 版 2GB+）。
+#   在装上真 provider 之前，/ai/retrieve 的 vector / hybrid 模式会返回 503，这是有意的。
+
+fastapi>=0.115
+uvicorn>=0.30
+pydantic>=2.7
+httpx>=0.27          # 回调 Java（#36）用；测试的 TestClient 也依赖它
+jieba>=0.42.1        # 中文分词（BM25 用）
+# 刻意**不装** rank-bm25：它的 BM25Okapi 在"查询词出现在全部候选文档里"时给负分，
+# 而那是我们的常态（候选集 = 一个部门的切片），后果是排序倒挂。
+# 打分改成自己算（app/store/bm25.py，Lucene 口径的 IDF，恒为正），详见那里的模块注释。
+pymupdf>=1.24        # PDF 解析（venv 里已有）
+python-docx>=1.1     # docx 解析
+pytest>=8.0          # 测试
