@@ -203,7 +203,7 @@ curl --noproxy '*' http://127.0.0.1/api/health
 | 前端部门管理页（部门树 + 直属人数 / 新建部门 / 新建子部门） | ✅ 树是公共数据、登录即可看；**新建入口只对 `KB_ADMIN` 显示** |
 | 前端知识库页（分页 / 按名称与可见性筛选 / 新建 / 编辑 / 详情抽屉 / 授权 / 删除） | ✅ 编辑弹窗自己再拉一次详情（列表项不下发切片参数）；删除是**两段式**（先被 `20002` 拒、再问要不要级联）；编辑/授权/删除**按后端下发的 `myPermLevel` 显示**，没权限的行显示「只读」 |
 | nginx 部署配置 | ✅ |
-| 业务表 / 数据库迁移（Flyway，9 张表 + 部门/用户种子 + `V4` 加列） | ✅ `V1` 建 9 表、`V2` 部门种子、`V3` 用户种子、`V4` 给 `ai_retrieval_log` 加 `kb_id` 与 `idx_kb_created` |
+| 业务表 / 数据库迁移（Flyway，10 张表 + 部门/用户种子 + `V4` 加列 + `V5` 新表） | ✅ `V1` 建 9 表、`V2` 部门种子、`V3` 用户种子、`V4` 给 `ai_retrieval_log` 加 `kb_id` 与 `idx_kb_created`、`V5` 建 `user_ai_config`（第 10 张，唯一没有 `deleted` 列的那张） |
 | 鉴权（Spring Security 7 + JWT） | ✅ 退出/禁用/改角色/改密码会作废旧 token |
 | 改密码（自助需验原密码 / 管理员重置他人 / **不许改自己**） | ✅ 成功后本人全部 token 作废，须重新登录 |
 | 登录限流（`10005`，账号 + IP 双维度滑动窗口） | ✅ 但只在**单实例**下成立，见「已知环境注意事项」 |
@@ -221,6 +221,10 @@ curl --noproxy '*' http://127.0.0.1/api/health
 | 权限层新增 `KbPermissionService#accessibleDeptIds` | ✅ 当前用户的**自身部门 + 全部严格祖先**。方向写反（取后代）会让子部门用户的检索被整体过滤成空 —— 测试用 `never()` 钉住调的是 `ancestorIdsOf` 而不是 `selfAndDescendantIds` |
 | 统计看板 `GET /api/kb/stats`（§3.3.6） | ✅ 七个字段全实现：`docCoverage` / `hitRate` / `rejectRate` / `avgLatencyMs` / `p95LatencyMs` / `trend` / `topQueries`。范围走 `accessibleKbIds` **唯一入口**（有断言钉着"统计的范围必须等于 `GET /api/kb` 返回的范围"）；**空范围短路、一次库都不查**（`kb_id IN ()` 是语法错误）；时间窗口是**半开区间**、默认近 7 天、上限 366 天；`trend` **按天补零**；`p95` 是 **nearest-rank 的真实观测值**（不插值，名次用整数算）；比率**四舍五入到 4 位小数**且分母为 0 时返回 `0`（不是 `NaN`）；`kbId` 无权与不存在**都给 `10003`**；`/stats` 与 `GET /api/kb/{id}` 的路由不冲突（有断言钉着） |
 | 迁移 `V4`——`ai_retrieval_log.kb_id` | ✅ `kb_id BIGINT NULL` + 复合索引 `idx_kb_created (kb_id, created_at)`。**按库统计的前置**：不能拿 `segment_ids` 反查代替（`hit = 0` 的行 `segment_ids` 是 `NULL`，而拒答率恰恰拿这些算 → 系统性低估）。`#37` 请求体同步加**可选**字段 `kbId`（string，宽容降级：解析不了落 `NULL` 不拒收）。**`kb_id` 为 `NULL` 的行不计入任何按库统计** —— 宁可漏统计也不猜一个库名 |
+| 迁移 `V5`——`user_ai_config` | ✅ 新建表（每人一行）。它是本工程**唯一没有 `deleted` 列**的业务表：清空凭据的语义是列置 `NULL`，软删只会平白多出「同一 `user_id` 已有 `deleted=1`，该 `insert` 还是 `update`」一条分支，而旧 Key 留着没有审计价值、只有泄漏风险。`user_id` 建**普通**索引、**不建 UNIQUE**：唯一性冲突是业务错误，由服务层 `selectOne` 表达（两个直接后果：同一人多行会抛 `TooManyResultsException` 而不是静默取一行；也不会在「删了再建」时撞唯一键）。`api_key_cipher VARCHAR(1024)` —— 明文上限 512 字符 + 16 字节 GCM tag + 12 字节 IV = 540 字节，base64 后 720 字符，原先写 512 是不够的 |
+| 每用户 AI 配置 `/api/user/ai-config`（读 / 保存 / 清空 Key / 测试连接） | ✅ 四个。**每人一份**：归属一律取 `UserContext`，接口连 `userId` 入参都没有，所以不需要写「你不能改别人」这种容易在重构里丢掉的判断；**管理员在这里也没有特权**（他能重置别人的密码，但不需要、也不该看到别人的 Key —— 这是刻意的缺口，不是待办）。Key 用 **AES-256-GCM 加密入库**（每条随机 12 字节 IV，**AAD 绑 `user_id`** → A 的密文搬到 B 那一行解不开），响应只回打码值 `apiKeyHint`（`sk-****3f2a`）：`GET` 连解密都不做，也有断言钉着「响应体里搜不到刚存进去的明文」。**`apiKey` 为空 = 不改**（不是清空），清空必须走独立的 `DELETE /api-key` —— 否则「只改模型名」的那次保存会静默把 Key 抹掉；反过来说这个接口**永远只增不减**。`baseUrl` 的校验上限 255 与列宽一致（不让数据库兜底） |
+| 「测试连接」`POST /api/user/ai-config/test` | ✅ 真打一次上游 `GET /models`，把模型 id 列表带回给前端下拉。**这是唯一不需要「先知道答案才能问问题」的验法**：不推理、不计费、无副作用，而返回的正好是用户下一步要选的清单（发一次 `chat/completions` 也能验凭据，但要挑一个模型 —— 而用户点这个按钮时恰恰就是不知道模型名）。两个字段都可省、且**逐字段回落**（请求体优先，空则用库里那份），所以支持**先测再存**。刻意**不跟随重定向**（跟随会把 `Authorization` 头带到另一个主机上）。错误码族分开：`40004` 凭据被上游拒 / **`40005` 该地址没有 `/models`（≠ 凭据无效 —— 否则用户会去换一把本来没问题的 Key）** / `40002` 不通或上游 5xx / `40001` 超时 / `40006` 还没配 |
+| 前端「我的 AI 设置」页 `/settings/ai` | ✅ 在界面上填自己的 Key + 选模型。Key 输入框**永远为空**（后端只回打码值，明文谁都拿不到），留空保存 = 不改，旁边有独立的「清空已保存的 Key」；模型下拉可搜索可手填，「测试连接」成功后自动填入。路径放在 `/settings` 而不是 `/users` 下面，好在 URL 上就与「管理员管别人」分开 |
 | 问答接口 `POST /api/ai/chat`（SSE 流式，§3.6.5） | ❌ 要调 Python `/ai/chat` 并把 SSE 事件流透传前端，而 `kb-ai` 目录还没建。**不占位**，现在打它是 404 + `10004` |
 | `kb-ai`（Python AI 服务） | ❌ 目录还没建 |
 
@@ -229,19 +233,21 @@ curl --noproxy '*' http://127.0.0.1/api/health
 
 ## 验证脚本
 
-自动化部分：`cd kb-java && mvn test`，**345 条**（含 actuator 暴露面、登录限流、客户端 IP 解析、
+自动化部分：`cd kb-java && mvn test`，**384 条**（含 actuator 暴露面、登录限流、客户端 IP 解析、
 改密流程、知识库 CRUD、知识库授权、内部回调闸门、内部回调 `#36`/`#37`（30 条）、
 文档接口 `/api/doc`（41 条真 HTTP + 7 条桩）、
 会话与检索调试 `/api/chat/sessions*`、`POST /api/ai/retrieve`（36 条真 HTTP + 6 条 JSON 编解码 +
 10 条代理短路/请求拼装 + 4 条权限方向）、
 统计看板 `/api/kb/stats`（20 条真 HTTP + 15 条纯单测）、
+每用户 AI 配置 `/api/user/ai-config`（25 条真 HTTP，上游是真起的桩 + 14 条加解密纯单测）、
 更新时间字段不被写回、异常映射、分页、MyBatis-Plus 装配、调用 Python 的出站客户端与
-`AiClient` 契约），全部走 H2 内存库，不依赖本机 MySQL。**出站契约与会话那两组会真起 HTTP 桩**
+`AiClient` 契约），全部走 H2 内存库，不依赖本机 MySQL。**出站契约、会话与 AI 配置探测那几组会真起 HTTP 桩**
 （`com.sun.net.httpserver`，只监听回环地址、端口由系统分配），跑完即关。
 
-真机部分在 `tools/verify/` 下，十三个零依赖脚本（HTTP 状态码矩阵、改密流程、知识库 CRUD、
-知识库授权、内部回调闸门、文档元数据接口、会话与检索调试、统计看板、用户/部门管理页、知识库页、
-未实现接口的页面提示、401 即时跳转、反向回退用的静态站+反代），用法见 `tools/verify/README.md`。
+真机部分在 `tools/verify/` 下，十四个零依赖脚本（HTTP 状态码矩阵、改密流程、知识库 CRUD、
+知识库授权、内部回调闸门、文档元数据接口、会话与检索调试、统计看板、每用户 AI 配置、
+用户/部门管理页、知识库页、未实现接口的页面提示、401 即时跳转、反向回退用的静态站+反代），
+用法见 `tools/verify/README.md`。
 
 ```bash
 python tools/verify/http_matrix.py       # 9 条契约 × 直连后端/经 nginx 两个入口
@@ -249,6 +255,7 @@ python tools/verify/internal_gate.py     # /internal/** 闸门 + #36/#37 契约�
 python tools/verify/doc_api.py           # /api/doc 五个接口 40 条（含真库的 ON UPDATE 与 JSON 列），自建自清
 python tools/verify/chat_api.py          # /api/chat/sessions 四件套 + /api/ai/retrieve，39 条通过 / 1 条 SKIP（真库的 JSON 列与 ON UPDATE 在这验）
 python tools/verify/kb_stats.py           # §3.3.6 统计看板 + V4 迁移，48 条全通过，自建自清
+python tools/verify/user_ai_config.py    # 每用户 AI 配置 + V5 迁移，43 条全通过，自建自清（自己起本地上游桩，不打公网）
 python tools/verify/password_flow.py     # 改密 29 条（含真库断言 updated_at 真的往前走），跑完自动把种子密码改回去
 python tools/verify/kb_crud.py           # 知识库 CRUD 34 条，会真的往 MySQL 插/删几行
 python tools/verify/kb_authorize.py      # 授权 50 条，同样会动真库、跑完清干净
@@ -286,6 +293,16 @@ python tools/verify/static_proxy.py --root kb-web/dist   # 反向回退用的静
 > 的实际顺序 —— 期望值由 SQL 自己算，所以中文怎么排都对得上；④ MySQL 的 `AVG(int)` 返回
 > `DECIMAL` 时的取整与 Java 的 `Math.round` 一致。另外它的 B/C 两组是
 > "拿 SQL 独立重算一遍再比"，C 组还额外断言**统计的范围必须等于 `GET /api/kb` 返回的范围**。
+>
+> 2026-10-16 起同样适用于 **`user_ai_config.py`**：它验 `/api/user/ai-config` 与 `V5` 迁移，
+> 43 条全通过。真库独有、H2 一律给不出的几件事：① `V5` 真的落了地（`flyway_schema_history`
+> 到 5、9 列、`api_key_cipher` 宽度真的是 1024、**真的没有 `deleted` 列**、`idx_user` 在）——
+> H2 的 `schema-kbdemo.sql` 是按最终形态直接建表、不走 Flyway，也不认 MySQL 的 `KEY name (col)`；
+> ② **`updated_at` 真的被推前**（`UPDATE` 的 SET 里刻意不含它 → 靠 `ON UPDATE CURRENT_TIMESTAMP(3)`
+> 填），外加对照组「一行所有列都没变时它**不动**」（MySQL 的既定语义：有别的列真的变了才更新）；
+> ③ 真库读出来的密文与写进去的是同一串（探测时上游收到的 `Authorization` 就是最初那把明文）。
+> 它的上游是**脚本自己起的本地上游桩** —— 既不受外网影响，也不会把测试用的假 Key 发到真实厂商
+> 的服务器上。靶子行按真实账号的 `user_id` 删干净并核对回到 0 行；拿不到 mysql 客户端时**整脚本 SKIP**。
 >
 > 2026-10-15 起同样适用于 **`chat_api.py`**：跑 `/api/chat/sessions*` 四件套与
 > `POST /api/ai/retrieve`，39 条通过 / 1 条 SKIP。SKIP 的那条是"下发到 Python 的
@@ -421,14 +438,17 @@ python tools/verify/static_proxy.py --root kb-web/dist   # 反向回退用的静
   同样是 `10001`，出现在 `failedItems` 里（逐条参数错，如 `subjectId` 不是数字）
   时 HTTP 是 **200**；作为整个请求被拒（如 `permLevel` 非法、`grants` 为空）
   时 HTTP 才是 **400**。这两处别混。
-- **知识库页的「编辑 / 授权 / 删除」三个按钮故意不按权限隐藏**（2026-10-14 定）：
-  `GET /api/kb` 只返回「你有权**访问**的库」，而列表项 `KbVO` 里**没有**
-  「我对这个库是什么权限」这个字段 —— 后端没下发。也不能拿 `ownerName` 去猜：
-  被授到 `MANAGE` 的人不是 owner，这么猜会把合法的管理入口藏掉。
-  两种做法只能选一个：**误藏**（真正有管理权的人看不到入口，以为功能没做，连试都试不了）
-  比**误显示**（按钮就在那儿，没权限点了被后端 403 拒）更糟。所以选了后者，
-  并把权限规则常驻写在表格下方（`.perm-note`），让"被拒"变成可预期的事。
-  这是**已知的契约缺口**：真要根治得让列表接口下发当前用户对每个库的权限级别。
+- **知识库页的「编辑 / 授权 / 删除」按权限显示 —— 但界面上的隐藏不是权限本身**
+  （2026-10-14 先选了"全部显示"，2026-10-15 起改为按权限隐藏，这段是更新后的口径）：
+  `GET /api/kb` 的列表项现在带 `myPermLevel`（由后端按「创建人 → `MANAGE`；命中授权 →
+  该条 `perm_level`；`INTERNAL` → `READ`；多条取最高」算好下发，前端**不要**自己再推一遍，
+  口径分叉必然不一致），前端据此隐藏无权限的按钮，没权限的行显示「只读」。
+  为什么当初先选"全部显示"：那时列表项里没有这个字段，也不能拿 `ownerName` 去猜
+  （被授到 `MANAGE` 的人不是 owner，这么猜会把合法的管理入口藏掉），
+  而**误藏**（真正有管理权的人看不到入口，以为功能没做）比**误显示**（点了被后端 403 拒）更糟。
+  两件事现在同时存在、缺一不可：① UI 上按钮不显示；② **绕过按钮直接打接口仍然 403 / `10003`**
+  —— 后者才是安全边界，**不能因为"按钮已经藏了"而删掉那条断言**，
+  否则就是把一个安全边界换成了一段 UI 巧合。
 - **删除是两段式的，第一段必须静音**：`DELETE /api/kb/{id}` 不带 `force` 时，
   若库内还有文档就返回 `20002`（**HTTP 200**，什么都不删），前端这时才问"要不要级联"。
   `20002` 走的是 `http.js` 的「HTTP 200 + 业务码非 0」分支，那里**默认会弹一条红色 toast** ——
@@ -517,3 +537,46 @@ python tools/verify/static_proxy.py --root kb-web/dist   # 反向回退用的静
   另外批处理还有两个坑：**块内的 `echo` 不能出现裸 `(` `)`**（那个 `)` 会提前闭合 if/else 块），
   **不能出现 `!`**（会被 `setlocal EnableDelayedExpansion` 吃掉）。
   中文说明都放在 `.md` 里（UTF-8，各编辑器/网页都正常）。
+- **MySQL 不会在 `COMMENT` 子句里拼接相邻字符串字面量**（2026-10-16 真机上踩到，可 3 行复现）：
+  `SELECT 'a' 'b'` 得 `ab`（值上下文里会拼），但
+  `CREATE TABLE t (x INT COMMENT 'aa' 'bb')` 直接 **1064 语法错误**。
+  `V5` 迁移里有一列注释写成了跨行两个字符串（想说清 `VARCHAR(1024)` 那个宽度算式），
+  于是**后端在真库上根本起不来** —— `Migration of schema kb_platform to version "5" failed`。
+  报错信息把错处指在第二行那个字符串上（`near ''宽度按最坏情况算：…'`），
+  看起来像"中文或全角括号有问题"，跟真正的原因差着十万八千里。
+  **H2 也不走 Flyway**（测试 profile 里 `spring.flyway.enabled: false`，
+  `schema-kbdemo.sql` 是按最终形态直接建表），所以 `mvn test` 全绿照样发现不了。
+  规矩：**迁移脚本里的 `COMMENT` 一律写成一个字面量、一行内写完**，长说明放到文件头的注释块里。
+- **Flyway 迁移失败会留下"失败记账"，不清掉下次启动直接拒绝**（承接上一条）：
+  MySQL 的 DDL 不是事务性的，飞了一半失败时 `flyway_schema_history` 里会留下
+  `version=5, success=0` 那一行，之后每次启动都会 `Detected failed migration to version 5`。
+  修法是 `DELETE FROM flyway_schema_history WHERE version = '5' AND success = 0;` ——
+  这**不是**"手工改库"（§5.2 禁的是绕过迁移去改业务表结构），改的是迁移工具自己的记账，
+  而且那次迁移实际什么都没建成（`user_ai_config` 不存在，已核对）。
+  更稳的排查顺序：**先拿 `mysql.exe` 把修好的 `.sql` 整个喂一遍**（`subprocess` 的 `input=`），
+  确认能过再去 `mvn package` + 起服务 —— 省掉一轮一分半的打包。
+- **`kb.ai.crypto-key` 缺失或不是 32 字节 → 直接启动失败**（2026-10-16，与 `kb.jwt.secret`、
+  `kb.internal.token` 同一口径，绝不降级成明文存储 —— 那种降级没有任何外部症状）。
+  开发默认值在 `application-dev.yml`（**公开的丢弃式值**），生成方式 `openssl rand -base64 32`，
+  覆盖用 `KB__AI__CRYPTO_KEY`。校验是**独立方法** `AiProperties#validateCryptoKey()`，
+  **刻意不挂在 `validate()` 里**：`validate()` 由 `RestClientConfig` 调用，
+  两者绑一起会让"只想测出站超时"的最小装配（`ApplicationContextRunner` 只挂
+  `RestClientConfig` 的那些测试）也得凭空配一个密钥 —— 这么写一次打红了 15 条无关测试。
+  现在失败点落在真正用它的 `ApiKeyCipher` 构造函数上（它也是 `@Component`，
+  「缺密钥就起不来」这条性质不变，报错栈更好读）。
+  **换掉主密钥的后果**：库里所有密文都解不开，表现为"用户明明配了 Key，测试连接却说没配置"
+  （`40006`）—— 不用清表，让用户重填一次即可。
+- **用户 API Key 那层加密的边界要说清楚，别夸大**：`AES-256-GCM` + 每条随机 12 字节 IV +
+  `AAD` 绑 `user_id`（防"密文搬到别人那一行"）。它防的是**读侧**泄漏 ——
+  库被备份/导出、有人顺手 `SELECT` 那张表、异常堆栈或 SQL 日志把凭据带出去。
+  它**不防**已经能读到应用配置（拿到 `kb.ai.crypto-key`）的人；要更进一步得把密钥交给 KMS，
+  那是部署阶段的决定。另外 `cryptoKey` 与 `apiKey` 字段都标了 `@ToString.Exclude`：
+  它们是 `@Data` 类，不标就会跟着 `log.debug("row={}", row)` 进日志。
+- **「我的 AI 设置」页的三条约定，改页面之前先看这里**（2026-10-16）：
+  ①**Key 输入框永远是空的**。后端只回打码值（`sk-****3f2a`），明文谁都拿不到（`GET` 连解密都不做），
+  所以刷新/重新打开后这个框一定是空的；**不要把 `apiKeyHint` 回填进去** ——
+  那会把一串星号当成新 Key 存进库。②**空值 = 不改**，清空必须点「清空已保存的 Key」
+  （走独立的 `DELETE /api/user/ai-config/api-key`）。③模型清单来自「测试连接」
+  （后端代发一次上游 `GET /models`），下拉可搜索可手填；
+  **`40005` 说的是"这个地址没有 `/models`"，不是"Key 无效"** —— 这条码与 `40004` 分开就是为了
+  避免用户去换一把本来没问题的 Key（万一把两个码合并，前端那支"先核对地址"的提示也就没了）。

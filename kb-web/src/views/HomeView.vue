@@ -86,12 +86,16 @@ const capabilityRows = computed(() => [
   { item: 'traceId 全链路（响应头 + 响应体 + 日志 MDC）', state: '已实现', detail: 'TraceIdFilter' },
   { item: 'MyBatis-Plus 分页拦截器', state: '已实现', detail: 'MybatisPlusConfig，上限 500 条且超限静默截断' },
   { item: '全局异常处理 + 统一返回体', state: '已实现', detail: 'Result / GlobalExceptionHandler' },
-  { item: '业务表与数据库迁移', state: '已实现', detail: 'Flyway，9 张业务表 + 部门/用户种子数据' },
+  { item: '业务表与数据库迁移', state: '已实现', detail: 'Flyway V1~V5：10 张业务表 + 部门/用户种子；V5 建 user_ai_config（唯一没有 deleted 列的表）' },
   { item: '鉴权（JWT / Spring Security）', state: '已实现', detail: 'security/ 包，登录/退出/当前用户/自助改密；退出、改角色、改部门、禁用都会作废旧 token' },
   { item: '用户与部门管理', state: '已实现', detail: 'modules/user，写接口需 KB_ADMIN；前端有管理页（用户列表 / 新建 / 编辑 / 禁用 / 重置密码 + 部门树）' },
-  { item: '知识库与授权', state: '已实现', detail: 'modules/kb：列表/详情/新建/编辑/删除（含 force 级联）+ 批量授权/名单/取消；前端 /kb 页已接（详情抽屉、授权弹窗、两段式删除）。注意**没有移动接口**，知识库没有父子层级' },
-  { item: '文档 / 问答 / AI 接口', state: '未实现', detail: 'modules/doc、modules/chat、modules/ai 都还没建，调它们会拿到 404 + code=10004' },
-  { item: 'kb-ai（Python AI 服务）', state: '未实现', detail: '目录都还没建，SSE 问答暂时调不通' },
+  { item: '知识库与授权', state: '已实现', detail: 'modules/kb：列表/详情/新建/编辑/删除（含 force 级联）+ 批量授权/名单/取消；前端 /kb 页已接（详情抽屉、授权弹窗、两段式删除、按 myPermLevel 显示按钮）。注意**没有移动接口**，知识库没有父子层级' },
+  { item: '文档元数据接口 /api/doc', state: '已实现', detail: '五个：列表 / 详情 / 状态（ETag+304）/ 删除 / 重建索引。**上传与下载地址没做**（对象存储还没定），不占位' },
+  { item: '会话与检索调试', state: '已实现', detail: 'modules/chat：会话四件套 + POST /api/ai/retrieve；前端 /chat 页已接' },
+  { item: '统计看板 GET /api/kb/stats', state: '已实现', detail: 'modules/kb §3.3.6，七个字段；**前端页面还没做**（接口是通的，页面还没接）' },
+  { item: '每用户 AI 配置', state: '已实现', detail: 'modules/aiconfig：读/保存/清空 Key/测试连接四个接口，Key 加密入库、响应只回打码值；前端「我的 AI 设置」页已接（左侧菜单）' },
+  { item: 'AI 问答 POST /api/ai/chat（SSE）', state: '未实现', detail: 'Java → Python 的 SSE 透传还没写，调它是 404 + code=10004' },
+  { item: 'kb-ai（Python AI 服务）', state: '未实现', detail: '目录还没建 —— 所以检索与问答现在都落不到向量层，配好 Key 也只是「能连上供应商」' },
 ])
 </script>
 
