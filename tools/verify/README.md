@@ -15,7 +15,7 @@
 - **断言落在具体元素/具体字段上**，不拿整页文本蒙。
 - 关键修复要能**反向回退**证明断言会变红（`static_proxy.py` 就是给这件事用的）。
 
-## 十四个脚本 + 两个共用模块
+## 十五个脚本 + 两个共用模块
 
 ### `http_matrix.py` —— HTTP 状态码 / 业务码矩阵
 
@@ -76,6 +76,34 @@ D 组要有在跑的 nginx，否则整组判 `SKIP`。**E 组必须连真库**�
 ⚠️ 本机联调时后端要起在一个**没被占用的**端口上（脚本默认 8081，
 如果 8081 上跑着别人的旧构建，断言会全红而且看不出为什么）。
 先 `Get-NetTCPConnection -LocalPort 8081` 看一眼，或直接 `KB_APP` 指到别的端口。
+
+### `kb_ai_live.py` —— kb-ai（Python 侧）的解析 / 切片 / 检索 / 回调（通过 30 / 0 跳过）
+
+**2026-10-16 新增。** 这是目前唯一验 **Python 服务**的脚本，其余十四个都在验 Java 与前端。
+
+| 组 | 验什么 |
+|-|-|
+| A | `/health` 200，且**如实暴露能力**（未接 embedding 时 `provider=none`、`configured=false`） |
+| B | 真 md/docx/pdf 进 → 真切片落库 → 真回调。脚本**自己起一个桩 Java 收回调**，断言 `status`/`chunkCount`/`indexVersion`/`X-Internal-Token`/traceId |
+| C | 直连检索：bm25 命中、**★ 换个 deptIds 必须查不到**、空 kbIds fail-closed、`vector`/`hybrid` 503、`auto` 400、空 deptIds 400 |
+| D | **打真 Java 后端**：同一份 `#36` 报文 → 200 + `code=0` + `accepted=false/DOC_NOT_FOUND`；错误密钥 → 401 |
+
+```bash
+python tools/verify/kb_ai_live.py
+KB_AI_APP=http://127.0.0.1:8000 KB_AI_DATA_DIR=/tmp/kbai-data python tools/verify/kb_ai_live.py
+KB_SKIP_JAVA=1 python tools/verify/kb_ai_live.py    # 后端没起时跳过 D 组
+```
+
+三条要知道的：
+
+- **D 组用不存在的 `docId`**（`999999999999999999`），Java 侧只 `selectById` 后返回，
+  **一行都不会写库** —— 所以可以放心打真后端。这条验的是"两边的字段名与请求头真的对得上"，
+  对不上时 Java 会给 `10001` 或 401，而那种错不会自己暴露。
+- **Java 后端没起时 D 组打印 SKIP 而不是 FAIL**：缺的依赖不是被测对象的问题。
+- **`KB_AI_DATA_DIR` 必须显式传给脚本**，否则 B/C 组跳过。理由是 B 组会把测试切片写进
+  kb-ai 的库、而 **kb-ai 没有删除接口** —— 不确认"验的是临时库"就不动手。
+  它是环境变量而不是从 `/health` 读的：`/health` 无鉴权，"这个实例在用哪个库"属于内部信息，
+  服务只把它打在启动日志里。
 
 ### `doc_api.py` —— `/api/doc` 的五个接口在真 MySQL 上（通过 40 / 0 跳过）
 

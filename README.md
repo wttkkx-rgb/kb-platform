@@ -2,12 +2,13 @@
 
 面向企业的智能知识库系统：支持文档上传、切分、向量化、语义检索，以及基于检索结果的问答与内容生成。
 
-## 仓库结构（四个文件夹）
+## 仓库结构（五个文件夹）
 
 ```
 kb-platform/
 ├── kb-java/     后端：Spring Boot 4 + MyBatis-Plus + MySQL，监听 127.0.0.1:8081
 ├── kb-web/      前端：Vue 3 + Vite + Element Plus，源码 + 构建产物 dist/
+├── kb-ai/       AI 侧：FastAPI，解析/切片/检索/回调 Java，监听 127.0.0.1:8000
 ├── nginx/       部署：静态托管 kb-web/dist，并把 /api 反代到 8081
 └── tools/       开发辅助：tools/verify/ 下是真机验证脚本（见它自己的 README）
 ```
@@ -22,7 +23,7 @@ kb-platform/
 | 业务服务 | `kb-java/` | Spring Boot 4.0.x + MyBatis-Plus + MySQL | 用户、部门、知识库、文档元数据、授权关系、接口鉴权 |
 | 前端 | `kb-web/` | Vue 3 + Vite + Element Plus | 知识库管理、文档上传、问答界面 |
 | 网关 | `nginx/` | nginx | 静态托管、`/api` 反代、traceId 兜底、actuator 隔离 |
-| AI 服务 | `kb-ai/`（规划中） | FastAPI + LangGraph | 文档切分、向量化、向量检索、大模型调用与生成 |
+| AI 服务 | `kb-ai/` | FastAPI（暂未引入 LangGraph，见它自己的 README） | 文档解析与切分、BM25 检索、回调 Java 的状态机；向量检索是插槽 |
 
 **为什么 Java 与 AI 拆开**：AI 侧的依赖（LangChain/LangGraph、向量库 SDK、模型客户端）迭代快、体积大、内存占用高，
 塞进 Spring 进程会让发布节奏互相牵制。Java 侧只持有文档**元数据**，不持有 Embedding 模型。
@@ -146,6 +147,25 @@ cd ../nginx && nginx.cmd            # 启动（自动找 nginx.exe，并把 pref
 
 打开 <http://localhost/> 即可。`nginx/README.md` 里有完整的启停、改端口、排错说明。
 
+### 4. AI 服务（kb-ai，Python）
+
+**不在一键脚本里**：它要 Python 环境和一个共享密钥，而那个密钥在
+`application-dev.yml` 里（`.cmd` 读不了 YAML，也**不该把密钥写进命令行**）。手动起：
+
+```bash
+cd kb-ai
+<venv-python> -m pip install -r requirements.txt      # 首次
+export KB_AI_INTERNAL_TOKEN=<与 kb-java 的 kb.internal.token 逐字相同>
+export KB_AI_DATA_DIR=/tmp/kbai-data                   # 切片库（SQLite）落这里
+export KB_AI_JAVA_BASE_URL=http://127.0.0.1:8081
+<venv-python> -m uvicorn app.main:app --port 8000
+curl http://127.0.0.1:8000/health                      # 自检
+```
+
+三个变量缺一个都会**启动失败并说明缺哪个**（不是跑起来之后才报错）。
+共享密钥是唯一的对接点：不一致的表现是"回调永远失败"，而日志里的 401
+很容易被误读成"Java 没起"。细节与已知缺口见 `kb-ai/README.md`。
+
 ### 配置文件的划分
 
 | 文件 | 是否提交 | 放什么 |
@@ -225,8 +245,11 @@ curl --noproxy '*' http://127.0.0.1/api/health
 | 每用户 AI 配置 `/api/user/ai-config`（读 / 保存 / 清空 Key / 测试连接） | ✅ 四个。**每人一份**：归属一律取 `UserContext`，接口连 `userId` 入参都没有，所以不需要写「你不能改别人」这种容易在重构里丢掉的判断；**管理员在这里也没有特权**（他能重置别人的密码，但不需要、也不该看到别人的 Key —— 这是刻意的缺口，不是待办）。Key 用 **AES-256-GCM 加密入库**（每条随机 12 字节 IV，**AAD 绑 `user_id`** → A 的密文搬到 B 那一行解不开），响应只回打码值 `apiKeyHint`（`sk-****3f2a`）：`GET` 连解密都不做，也有断言钉着「响应体里搜不到刚存进去的明文」。**`apiKey` 为空 = 不改**（不是清空），清空必须走独立的 `DELETE /api-key` —— 否则「只改模型名」的那次保存会静默把 Key 抹掉；反过来说这个接口**永远只增不减**。`baseUrl` 的校验上限 255 与列宽一致（不让数据库兜底） |
 | 「测试连接」`POST /api/user/ai-config/test` | ✅ 真打一次上游 `GET /models`，把模型 id 列表带回给前端下拉。**这是唯一不需要「先知道答案才能问问题」的验法**：不推理、不计费、无副作用，而返回的正好是用户下一步要选的清单（发一次 `chat/completions` 也能验凭据，但要挑一个模型 —— 而用户点这个按钮时恰恰就是不知道模型名）。两个字段都可省、且**逐字段回落**（请求体优先，空则用库里那份），所以支持**先测再存**。刻意**不跟随重定向**（跟随会把 `Authorization` 头带到另一个主机上）。错误码族分开：`40004` 凭据被上游拒 / **`40005` 该地址没有 `/models`（≠ 凭据无效 —— 否则用户会去换一把本来没问题的 Key）** / `40002` 不通或上游 5xx / `40001` 超时 / `40006` 还没配 |
 | 前端「我的 AI 设置」页 `/settings/ai` | ✅ 在界面上填自己的 Key + 选模型。Key 输入框**永远为空**（后端只回打码值，明文谁都拿不到），留空保存 = 不改，旁边有独立的「清空已保存的 Key」；模型下拉可搜索可手填，「测试连接」成功后自动填入。路径放在 `/settings` 而不是 `/users` 下面，好在 URL 上就与「管理员管别人」分开 |
-| 问答接口 `POST /api/ai/chat`（SSE 流式，§3.6.5） | ❌ 要调 Python `/ai/chat` 并把 SSE 事件流透传前端，而 `kb-ai` 目录还没建。**不占位**，现在打它是 404 + `10004` |
-| `kb-ai`（Python AI 服务） | ❌ 目录还没建 |
+| `kb-ai` 工程与接口 | ✅ **已建**（原先这行写的是"目录还没建"）。`POST /ai/ingest`（异步受理 → 解析 → 切片 → 落 SQLite → 回调 `#36`；真 md / docx / pdf 都验过）、`POST /ai/retrieve`、`GET /health`。**53 条单测 + 13 个变异**，详见 `kb-ai/README.md` |
+| 检索的权限过滤落在**检索层** | ✅ BM25 索引**只建在可见候选集上**（先按 `kbIds` + `deptIds` 取候选，再建索引），不是"全库检索完再筛"。不只是防内容泄漏：**IDF 是语料统计量**，索引建在全库上会让"只有别的部门才有的词"压低 IDF，从而改变可见文档的得分与排序 —— 过滤不是事后丢几条能等价的东西。空范围两层 fail-closed |
+| `rank_bm25` 换成自己算的 BM25 | ✅ 它的 IDF 在 `df == N`（词出现在全部候选文档里，**在我们这儿是常态**）时为负，后果是**排序倒挂**（实测那篇命中的排在不命中之后）。改用 Lucene 口径 `ln(1 + (N-n+0.5)/(n+0.5))`（恒为正），于是 `score == 0 ⟺ 一个查询词都没命中` |
+| 问答接口 `POST /api/ai/chat`（SSE 流式，§3.6.5） | ❌ 要调 Python `/ai/chat` 并把 SSE 事件流透传前端，而 `kb-ai` 的 `/ai/chat` 还没实现。**不占位**，现在打它是 404 + `10004` |
+| 向量检索（`vector` / `hybrid` 模式） | ⚠️ **是个插槽，不是实现**。没配 embedding 时明确返回 **503 + `embedding_not_configured`**，**不降级成 BM25** —— 降级会让"我要的是混合检索、为什么结果这么差"变成一个查不出来的问题（调用方拿到 200，无从知道排序来自另一条通道）。接法见 `kb-ai/README.md` 的「接入 embedding」 |
 
 未实现的 `/api/**` 路径会返回 **404 + `code=10004`**（不是 500）——
 **未登录时先看到的是 401 + `code=10002`**，因为安全层在 Spring MVC 之前。
@@ -244,10 +267,12 @@ curl --noproxy '*' http://127.0.0.1/api/health
 `AiClient` 契约），全部走 H2 内存库，不依赖本机 MySQL。**出站契约、会话与 AI 配置探测那几组会真起 HTTP 桩**
 （`com.sun.net.httpserver`，只监听回环地址、端口由系统分配），跑完即关。
 
-真机部分在 `tools/verify/` 下，十四个零依赖脚本（HTTP 状态码矩阵、改密流程、知识库 CRUD、
+真机部分在 `tools/verify/` 下，十五个零依赖脚本（HTTP 状态码矩阵、改密流程、知识库 CRUD、
 知识库授权、内部回调闸门、文档元数据接口、会话与检索调试、统计看板、每用户 AI 配置、
-用户/部门管理页、知识库页、未实现接口的页面提示、401 即时跳转、反向回退用的静态站+反代），
-用法见 `tools/verify/README.md`。
+**kb-ai 的解析/切片/检索/回调**、用户/部门管理页、知识库页、未实现接口的页面提示、
+401 即时跳转、反向回退用的静态站+反代），用法见 `tools/verify/README.md`。
+`kb_ai_live.py` 那一个要 kb-ai 已起；它里面"打真 Java 后端"的那组在后端没起时**打印 SKIP
+而不是 FAIL**，因为缺的依赖不是被测对象的问题。
 
 ```bash
 python tools/verify/http_matrix.py       # 9 条契约 × 直连后端/经 nginx 两个入口
@@ -350,7 +375,7 @@ python tools/verify/static_proxy.py --root kb-web/dist   # 反向回退用的静
   「调用方是不是已经放过 `X-Trace-Id`」）。
 - **`kb.ai.base-url` 缺失会直接启动失败**（校验在 `config/RestClientConfig` 装配时，与
   `kb.jwt.secret`、`kb.internal.token` 同一套思路）。开发默认值在 `application-dev.yml`，
-  指向 `127.0.0.1:8000`；而 **Python（`kb-ai`）目录还没建，这个地址现在打不通是正常的** ——
+  指向 `127.0.0.1:8000`；**`kb-ai` 已经建好了**（2026-10-16），它没启动时这个地址打不通是正常的 ——
   出站失败会被收敛成 `40002 知识库服务暂不可用`，那不是 bug。真部署覆盖 `KB__AI__BASE_URL`。
 - **出站调用的 120s（SSE）只约束「等到 Python 开始响应」**，不是整条流的硬上限。
   实测依据：JDK 的 request timeout 从发出请求算到收到响应头（`JdkClientHttpRequestFactory`
@@ -366,9 +391,11 @@ python tools/verify/static_proxy.py --root kb-web/dist   # 反向回退用的静
   Tomcat 绑定失败、进程直接退出（且失败日志没 flush，界面上像"启动到一半就没了"），
   于是加了 `KbApplication#workaroundHostInjectedServerPort()` 的兜底值 `8081`，
   `application.yml` 里也是同一个值。
-  这个值现在散落在 **18 个文件、51 处**（`application.yml`、`KbApplication`、
+  这个值现在散落在**三十来个文件、近百处**（`application.yml`、`KbApplication`、
   `start-all.cmd`、`nginx/*`、`vite.config.js`、`kb-web/.env.example`、
-  `HealthController`、`SecurityConfig`、`tools/verify/*` …）。
+  `HealthController`、`SecurityConfig`、`tools/verify/*`、`kb-ai/*` …）。
+  （原先这里写的是"18 个文件、51 处"—— 那个数字是 2026-09-23 数的，之后每加一个模块或
+  一个脚本它就烂一次。硬编码的计数不值得维护，真要数就现跑 `git grep -c 8081 | wc -l`。）
   真要换成 8080，`git grep -n 8081` 就是改动清单，改完还得重跑 nginx 反代、Vite 代理、
   CDP 验证三套东西，收益为零，所以维持 8081。
   （接口文档是飞书云文档的转录稿，源头不在本仓库，**不要为了对齐端口去改它**；
@@ -405,8 +432,11 @@ python tools/verify/static_proxy.py --root kb-web/dist   # 反向回退用的静
   本机联调时 Python 应直连 `http://127.0.0.1:8081/internal/...`，不要走 80 端口。
   `#36`/`#37` 两个回调 Controller 2026-10-14 已落地（`modules/internal`），
   **响应体仍走统一返回体**（`{code, message, data, traceId}`）、不是裸 `{"accepted": true}` ——
-  这条在《跨服务契约待定项》的 ⑥ 里挂着，Python 联调第一次就会暴露。
-  另外 `#36` 的 `data` 除 `accepted` 外还多了 `applied` / `reason`（见下面那条）。
+  这条在《跨服务契约待定项》的 ⑥ 里挂着，**2026-10-16 真机联调确认按统一返回体解析通了**
+  （`kb_ai_live.py` 的 D 组：Python 打真后端拿到 `code=0` + `data.accepted=false/DOC_NOT_FOUND`）。
+  另外 `#36` 的 `data` 除 `accepted` 外还多了 `applied` / `reason`（见下面那条），
+  这三个字段的分工不一样：**只看 `applied` 会把"不受理"当成功**——
+  `accepted=false` 才是"调用方数据有问题，应当告警排查"（Python 侧已按这个改）。
 - **授权接口的三条既定语义，改之前先看这里**（文档 §3.4）：
   ①**重复授权一律 `20003`，不做 upsert** —— 判定口径是"同一主体"
   （`kbId + subjectType + subjectId` 相同），**不看 `permLevel`**。
