@@ -110,3 +110,58 @@ class RetrieveResp(BaseModel):
 
     segments: list[Segment] = Field(default_factory=list)
     costMs: int = 0
+
+
+# ============================ §4.3 POST /ai/chat ============================
+
+class ChatHistoryItem(BaseModel):
+    """§4.3 的 `history` 元素。历史轮次由 **Java 从库里的消息记录**组装后传下来 ——
+    kb-ai 不读会话表（它连不上 Java 的库，也不该连），所以"上一轮说了什么"
+    必须由调用方带过来。少了它，多轮追问（"那它呢？"）会退化成单轮。"""
+
+    model_config = _CAMEL
+
+    role: str = Field(..., description="user / assistant")
+    content: str = ""
+
+
+class ChatReq(BaseModel):
+    """§4.3 的请求体。
+
+    【两处对 §4.3 字段表的**补充**，都写在 docstring 里而不是偷偷加】
+    文档 §4.3 列的字段是：`question`、`sessionId`、`history`、`deptIds`、`kbIds`、
+    `topK`、`retrievalMode`、`enableRerank`、`stream`。下面两个不在那张表里：
+
+      - `messageId`：§3.6.5 的 `start` 事件必须带 `messageId`，但 §4.3 没有让它下来的
+        通道 —— 也就是说**按现在的字段表，Python 只能自己造一个**。
+        Java 的消息主键是雪花 ID（`Long`），Python 造不出同一空间的号。
+        所以这里收下可选的 `messageId`：**Java 传了就原样回显**（推荐，见待定项 ⑭）；
+        不传才由 kb-ai 生成一个十进制数（形状上能进 `Long` 列），并记一条 WARNING。
+      - `temperature`：§3.6.5 给了前端这个参数，§4.3 却没往下传 ——
+        照现在的契约，Java 收到的 `temperature` 传不到 kb-ai，也就是**对用户撒了谎**
+        （界面上调了温度，实际不生效）。收下它，让这条路有地方可走。
+    """
+
+    model_config = _CAMEL
+
+    question: str = Field(..., min_length=1, max_length=8000)
+    # 必填且不能为空 —— 与 retrieve 同一条理由（权限过滤依赖它）。
+    deptIds: list[str] = Field(..., min_length=1)
+    kbIds: list[str] = Field(default_factory=list)
+
+    sessionId: str | None = None
+    messageId: str | None = None
+    history: list[ChatHistoryItem] = Field(default_factory=list)
+
+    # Java 侧问答默认 5、范围 1~20（§3.6.5）；这里给**兜底上限** 100，比 Java 宽 ——
+    # 两侧各写一套严格阈值，最后必然出现"Java 放行、kb-ai 拒绝"这种只在特定参数下复现的错。
+    topK: int | None = Field(default=None, ge=1, le=100)
+
+    retrievalMode: str | None = None
+    enableRerank: bool | None = None
+    temperature: float | None = None
+
+    # §4.3 列了 `stream=true`。本轮**只支持流式**（SSE 就是这个接口的形态），
+    # 收下它只为"传了不报错"；传 false 不改变行为，也不额外实现一条非流式路径 ——
+    # 非流式的答案生成在这个项目里没有任何调用方。
+    stream: bool | None = None

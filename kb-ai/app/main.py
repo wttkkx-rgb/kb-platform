@@ -18,10 +18,12 @@ import sys
 from fastapi import FastAPI, Request
 
 from . import __version__, errors, tracing
+from .api import chat as chat_api
 from .api import ingest as ingest_api
 from .api import retrieve as retrieve_api
 from .config import Settings, get_settings
 from .embedding import build_provider
+from .llm import LlmCredential, build_provider as build_llm_provider
 from .store import bm25, db
 
 
@@ -98,6 +100,14 @@ def create_app() -> FastAPI:
             "embedding provider = none：vector / hybrid 检索会返回 503，只有 bm25 可用。"
             "这是 2026-10-16 的阶段性选择，不是故障。"
         )
+    # 启动时用"空凭据"探一次，只为把结论打进启动日志 —— 真判断在每次请求里
+    # （凭据可以来自请求头，启动时看不到）。分成两条 WARN 而不是一条，
+    # 是因为它们的处置方式不同：embedding 影响检索模式，LLM 影响"要不要生成"。
+    if not build_llm_provider(settings, LlmCredential()).configured:
+        logger.warning(
+            "llm provider = none：/ai/chat 的**生成**路径会返回 503（有召回、要生成时才拦），"
+            "**拒答路径照常可用**。摘要/问答这类需要模型的接口现在都不可用，这是刻意的。"
+        )
 
     app = FastAPI(
         title="kb-ai",
@@ -108,6 +118,7 @@ def create_app() -> FastAPI:
     _install_trace_middleware(app, settings)
     app.include_router(ingest_api.router, prefix="/ai", tags=["ai"])
     app.include_router(retrieve_api.router, prefix="/ai", tags=["ai"])
+    app.include_router(chat_api.router, prefix="/ai", tags=["ai"])
 
     @app.get("/health", tags=["ops"])
     def health() -> dict:
@@ -119,10 +130,14 @@ def create_app() -> FastAPI:
         """
         summary = db.summary(settings.db_path)
         provider = build_provider(settings)
+        llm = build_llm_provider(settings, LlmCredential())
         return {
             "status": "UP",
             "version": __version__,
             "embedding": {"provider": provider.name, "configured": provider.configured},
+            # 与 embedding 同一条理由：排查"为什么问答答不出来"时，
+            # "模型没配"和"没召回"是两个完全不同的问题，而这个字段一眼就能分开。
+            "llm": {"provider": llm.name, "configured": llm.configured},
             "store": summary,
             "bm25TokenCache": bm25.cache_size(),
         }
