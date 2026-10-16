@@ -19,6 +19,10 @@
 -- chat_message 没有 updated_at（V1 就没有），chat_session 有，别顺手给两者写成一样。
 -- citations 在真实表里是 JSON，这里退化成 VARCHAR，理由与 extra_meta / segment_ids 相同。
 --
+-- 【2026-10-16 再扩一次】modules/aiconfig 落地（每用户在界面上填自己的 API Key +
+-- 选模型）后新增 user_ai_config。它对应 V5 迁移，**是这张脚本里唯一没有 deleted 列的
+-- 业务表**，别照着其它表"顺手补齐"。
+--
 -- 【与真实 MySQL 的三处已知差异，不要被测试的绿色骗到】
 --   - **没有索引**。H2 的建表语法不接受 MySQL 的 `KEY name (col)`，
 --     而且这里只有几十行，索引存不存在不影响结果 —— 索引是否真的被用上，
@@ -38,6 +42,7 @@
 --    这也顺带验证了"实体注解优先于全局配置"这件事确实成立。）
 -- =============================================================================
 
+DROP TABLE IF EXISTS user_ai_config;
 DROP TABLE IF EXISTS chat_message;
 DROP TABLE IF EXISTS chat_session;
 DROP TABLE IF EXISTS ai_retrieval_log;
@@ -206,6 +211,34 @@ CREATE TABLE chat_message (
     rejected   TINYINT      NOT NULL DEFAULT 0,
     created_at TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
     deleted    TINYINT      NOT NULL DEFAULT 0
+);
+
+-- ---------------------------------------------------------------------------
+-- user_ai_config —— 每用户的 AI 凭据与模型选择（2026-10-16 新增，对应 V5 迁移）
+--
+-- 与 V5 的三处刻意不同（都是"H2 验不了/不该假装验"的那一类）：
+--   * **没有 idx_user 索引**（H2 不接受 MySQL 的 `KEY name (col)`，同文件头那条说明）。
+--   * **updated_at 不带 ON UPDATE**。理由同 chat_session —— H2 对它的支持与 MySQL
+--     不一致，加了会给人"H2 也验过"的错觉。"保存配置后 updated_at 有没有往前走"
+--     由 tools/verify/user_ai_config.py 在真库上验。
+--   * **这一张表没有 deleted 列**（V5 里就没有，不是漏了）。所以它也不会被
+--     mybatis-plus 的 logic-delete 接管 —— 本表的实体里根本没有 deleted 字段，
+--     手写 SQL 里也不该冒出一个 `deleted = 0`。
+--
+-- api_key_cipher 在 H2 里就是普通 VARCHAR：这里要断的是"存进去的那串 base64
+-- 不是明文、且两次加密同一把 Key 得到的结果不同"，这两条 H2 完全能验
+-- （加解密本身是纯 Java 的，不依赖数据库类型）。
+-- ---------------------------------------------------------------------------
+CREATE TABLE user_ai_config (
+    id             BIGINT       NOT NULL PRIMARY KEY,
+    user_id        BIGINT       NOT NULL,
+    provider       VARCHAR(32)  NOT NULL DEFAULT 'custom',
+    base_url       VARCHAR(255) NOT NULL,
+    chat_model     VARCHAR(128),
+    api_key_cipher VARCHAR(1024),
+    api_key_hint   VARCHAR(32),
+    created_at     TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
+    updated_at     TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3)
 );
 
 -- ===== 种子：部门树 =====
