@@ -1,6 +1,7 @@
 package com.itwangkai.kb.config.properties;
 
 import lombok.Data;
+import lombok.ToString;
 import org.springframework.boot.context.properties.ConfigurationProperties;
 import org.springframework.util.StringUtils;
 
@@ -59,6 +60,38 @@ public class AiProperties {
     private int maxAttempts = 2;
 
     /**
+     * 加密用户 API Key 用的主密钥，<b>base64 编码的 32 字节</b>（AES-256）。
+     *
+     * <p>为什么复用 {@code kb.ai.*} 这个前缀而不是另起一个：它保护的正是"AI 凭据"，
+     * 而且生命周期一致 —— 换了它，库里所有 {@code user_ai_config.api_key_cipher}
+     * 都解不开（表现为"用户明明配了 Key，测试连接却说没配置"）。
+     * 放在一起，改配置的人一眼能看见这两件事的耦合。
+     *
+     * <p><b>生成方式</b>：{@code openssl rand -base64 32}（或任何能产出 32 字节随机数的工具）。
+     * 长度不对就启动失败，不做"自动补齐/截断"—— 那会把一个配置事故变成一个静默的弱密钥。
+     *
+     * <p><b>覆盖方式</b>：{@code set KB__AI__CRYPTO_KEY=<你自己的 base64>}。
+     * dev 配置里那个值是公开的开发默认值，仅供本机联调；它保护的是"库被读走时
+     * Key 不是明文"，不是"防住有本机读权限的人"（后者能直接读到这个密钥）。
+     * 这层防护的边界写在 V5 迁移的注释里，别把它当万无一失。
+     *
+     * <p>{@code @ToString.Exclude} 不是可有可无的：本类是 {@code @Data}，
+     * 生成的 {@code toString()} 会把全部字段打出来。哪天有人写一句
+     * {@code log.debug("aiProps={}", aiProperties)} 排查问题，主密钥就进日志了。
+     */
+    @ToString.Exclude
+    private String cryptoKey;
+
+    /**
+     * 探测"用户填的 API Key 能不能用"时的读取超时。
+     *
+     * <p>与上面那两个超时分开，是因为这条链路的对端是**公网的第三方**：
+     * 地址不可达时可能要等到 TCP 超时（默认几十秒），用户点了"测试连接"却半分钟没动静
+     * 会以为页面卡死。20 秒是"够慢的供应商也能回、但不至于让人怀疑界面挂了"的折中。
+     */
+    private Duration probeReadTimeout = Duration.ofSeconds(20);
+
+    /**
      * 装配前自检，由 {@code RestClientConfig} 在创建 Bean 时调用。
      *
      * <p>放在这里而不是写成 Bean Validation 注解：报错信息要能直接告诉人"该改哪个配置项"，
@@ -74,9 +107,48 @@ public class AiProperties {
         requirePositive(connectTimeout, "kb.ai.connect-timeout");
         requirePositive(readTimeout, "kb.ai.read-timeout");
         requirePositive(chatReadTimeout, "kb.ai.chat-read-timeout");
+        requirePositive(probeReadTimeout, "kb.ai.probe-read-timeout");
         if (maxAttempts < 1) {
             throw new IllegalStateException(
                     "配置 kb.ai.max-attempts 必须 ≥ 1（它是总尝试次数，1 表示不重试），当前 = " + maxAttempts);
+        }
+        // 主密钥（kb.ai.crypto-key）的校验**刻意不挂在这里**：本方法由 RestClientConfig 调用，
+        // 而"调 Python"和"加密用户凭据"是两件互不依赖的事。绑在一起会有一个很难查的副作用 ——
+        // 只想测出站超时的装配（ApplicationContextRunner 里只挂 RestClientConfig）也得凭空
+        // 配一个 32 字节加密密钥，否则起不来。它跟着真正的使用者走：见 validateCryptoKey()。
+    }
+
+    /**
+     * 校验加密主密钥：必须存在、必须是合法 base64、解出来必须**正好 32 字节**。
+     *
+     * <p>缺失就启动失败（与 {@code kb.jwt.secret} / {@code kb.internal.token} 同口径）。
+     * 换成"缺失时降级成明文存储"会非常危险：那种降级没有任何外部症状，
+     * 只有哪天有人去看库才会发现 Key 是明文。
+     *
+     * <p><b>为什么是 public 且不被 {@link #validate()} 调用</b>：
+     * 唯一的调用方是 {@code ApiKeyCipher} 的构造函数。那个类是 {@code @Component}，
+     * 组件扫描一定会创建它，所以"缺密钥 → 起不来"这条性质照样成立，
+     * 而且失败点就在真正用它的那个 Bean 上（报错栈指向 ApiKeyCipher，比指向一个通用校验器更好读）。
+     * 而 {@link #validate()} 保持只管出站调用相关的四项配置。
+     */
+    public void validateCryptoKey() {
+        if (!StringUtils.hasText(cryptoKey)) {
+            throw new IllegalStateException(
+                    "缺少配置 kb.ai.crypto-key —— 它用来加密用户的 API Key（AES-256-GCM）。"
+                            + "开发环境在 application-dev.yml 里给默认值，"
+                            + "可用环境变量 KB__AI__CRYPTO_KEY 覆盖（值 = openssl rand -base64 32）。");
+        }
+        byte[] raw;
+        try {
+            raw = java.util.Base64.getDecoder().decode(cryptoKey.trim());
+        } catch (IllegalArgumentException e) {
+            throw new IllegalStateException(
+                    "配置 kb.ai.crypto-key 不是合法的 base64，生成方式：openssl rand -base64 32", e);
+        }
+        if (raw.length != 32) {
+            throw new IllegalStateException(
+                    "配置 kb.ai.crypto-key 解出来必须正好 32 字节（AES-256），当前 = " + raw.length
+                            + " 字节。生成方式：openssl rand -base64 32");
         }
     }
 

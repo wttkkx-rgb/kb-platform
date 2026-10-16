@@ -53,6 +53,10 @@ kb:
   # 故意指向一个高位端口：这里不打算连通，只是满足校验；真起桩的用例会把地址换成桩的端口。
   ai:
     base-url: http://127.0.0.1:18000
+    # 同上：AiProperties.validate() 会校验 kb.ai.crypto-key（加密用户 API Key 用），
+    # 缺失/不是 32 字节 → 启动失败。测试用固定值，跟任何真实环境无关
+    # （值是 "kb-platform-test-only-crypto-key" 的 base64，正好 32 字节）。
+    crypto-key: a2ItcGxhdGZvcm0tdGVzdC1vbmx5LWNyeXB0by1rZXk=
   login-rate-limit:
     # 关掉限流：测试里会故意用错密码/连续登录，别让限流把无关的用例弄红。
     # 限流本身有它自己的一整套测试（LoginRateLimitWebTest / LoginRateLimiterTest）。
