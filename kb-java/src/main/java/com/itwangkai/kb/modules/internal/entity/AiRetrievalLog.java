@@ -31,6 +31,10 @@ import java.time.LocalDateTime;
  *
  * <p><b>本表没有 {@code updated_at}</b>（日志只增不改），所以不存在
  * {@code updateStrategy = NEVER} 那套问题 —— 这也解释了为什么只有它是纯 append-only。
+ *
+ * <p><b>V4 迁移（2026-10-15）给它加了 {@code kb_id}</b>，为的是 {@code §3.3.6}
+ * 统计看板能按库聚合。加列的理由与"N 为什么不能靠 segmentIds 反查"写在
+ * {@code V4__add_kb_id_to_retrieval_log.sql} 的注释里。
  */
 @Data
 @TableName("ai_retrieval_log")
@@ -41,6 +45,15 @@ public class AiRetrievalLog {
 
     /** 链路 ID（{@code X-Trace-Id}），全链路贯通浏览器 → Java → Python */
     private String traceId;
+
+    /**
+     * 本次检索覆盖的知识库 → {@code kb_info.id}。
+     *
+     * <p>列由 <b>V4 迁移</b>补上（V1 建表时没有），是 {@code §3.3.6} 统计看板
+     * 「按库聚合」的唯一依据。可为空，且<b>空值不计入任何按库统计</b> ——
+     * 为什么不许为空、为什么不能用 {@code segmentIds} 反查代替，写在 V4 的注释里。
+     */
+    private Long kbId;
 
     /** 会话定位 → {@code chat_session.id}；可为空（检索调试不走会话） */
     private Long sessionId;

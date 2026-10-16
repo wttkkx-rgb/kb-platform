@@ -48,6 +48,7 @@ public class RetrievalLogServiceImpl implements RetrievalLogService {
         row.setTraceId(resolveTraceId(req.getTraceId()));
         row.setSessionId(parseIdLeniently(req.getSessionId(), "sessionId"));
         row.setMessageId(parseIdLeniently(req.getMessageId(), "messageId"));
+        row.setKbId(parseIdLeniently(req.getKbId(), "kbId"));
         row.setQuestion(normalizeQuestion(req.getQuestion()));
         row.setHit(req.getHit());
         row.setRejected(req.getRejected());
@@ -59,8 +60,9 @@ public class RetrievalLogServiceImpl implements RetrievalLogService {
 
         // 用 debug 而不是 info：检索是高频动作，一问一答至少一条，info 会把业务日志淹掉。
         // 需要按 traceId 追时本来就用 traceId 检索，不依赖这里。
-        log.debug("检索日志已落库 traceId={} hit={} rejected={} topScore={} latencyMs={}",
-                row.getTraceId(), row.getHit(), row.getRejected(), row.getTopScore(), row.getLatencyMs());
+        log.debug("检索日志已落库 traceId={} kbId={} hit={} rejected={} topScore={} latencyMs={}",
+                row.getTraceId(), row.getKbId(), row.getHit(), row.getRejected(),
+                row.getTopScore(), row.getLatencyMs());
     }
 
     /**

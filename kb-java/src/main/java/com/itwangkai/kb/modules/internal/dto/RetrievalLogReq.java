@@ -19,8 +19,8 @@ import java.util.List;
  *       缺了这条日志就没有意义，直接 10001。</li>
  *   <li>{@code latencyMs} 另外要求非负：它是聚合指标（平均/分位延迟），
  *       一个负数会把整个统计带偏，而"必填字段填了个负数"一定是调用方的真 bug。</li>
- *   <li>{@code traceId} / {@code sessionId} / {@code messageId} / {@code topScore} /
- *       {@code segmentIds} 全是辅助字段 —— 任何一个不合法都<b>不拒收</b>，
+ *   <li>{@code traceId} / {@code sessionId} / {@code messageId} / {@code kbId} /
+ *       {@code topScore} / {@code segmentIds} 全是辅助字段 —— 任何一个不合法都<b>不拒收</b>，
  *       服务层各自降级（详见实现类）。运维上宁可要一条 traceId 对不上的日志，
  *       也不要空手。</li>
  * </ul>
@@ -42,6 +42,23 @@ public class RetrievalLogReq {
 
     /** 消息 ID。同上 */
     private String messageId;
+
+    /**
+     * 本次检索覆盖的知识库 ID。<b>可选</b>，由 V4 迁移新增的列接收。
+     *
+     * <p><b>为什么是 {@code String} 而不是 {@code Long}</b>：与 {@code sessionId} /
+     * {@code messageId} 同理 —— 雪花 ID 超出 JS 安全整数范围，两侧约定用字符串传。
+     * 服务层做宽容转换：解析不了就存 {@code NULL} 并记 WARN，不拒收。
+     *
+     * <p><b>为什么不校验"这个库存不存在"</b>：这条链路是 append-only 的日志，
+     * 为一个辅助字段去查一次库（多一次 RTT、还把日志写入和 kb_info 的可用性绑在一起）
+     * 不值得。真要出现指向已删库的日志，它也不会污染统计 ——
+     * {@code §3.3.6} 的查询是 {@code kb_id IN (可见库列表)}，对不上号的天然被排除。
+     *
+     * <p><b>不给它加 {@code @NotNull}</b>：缺了它的日志仍然能回答"问了什么、有没有召回、
+     * 答没答、多慢"，只是不能被按库统计（见 V4 注释里那条"宁可漏统计也不猜"）。
+     */
+    private String kbId;
 
     @NotBlank(message = "question 不能为空")
     private String question;
