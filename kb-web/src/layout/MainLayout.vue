@@ -92,6 +92,10 @@ async function onCommand(command) {
             <el-icon><OfficeBuilding /></el-icon>
             <span>部门管理</span>
           </el-menu-item>
+          <el-menu-item index="/settings/ai" class="menu-ai-settings">
+            <el-icon><Setting /></el-icon>
+            <span>我的 AI 设置</span>
+          </el-menu-item>
           <el-menu-item v-if="isAdmin" index="/users" class="menu-users">
             <el-icon><User /></el-icon>
             <span>用户管理</span>

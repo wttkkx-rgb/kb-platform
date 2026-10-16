@@ -3,20 +3,22 @@ import http from './http'
 /**
  * 接口清单，方法与路径**严格对齐** `docs/项目二_Java后端接口与工程结构规划.md` 第 2.1 节。
  *
- * 后端**已实现**的（截至 2026-10-13，提交 431712f）：
+ * 后端**已实现**的（截至 2026-10-16）：
  *   - `/api/health`（自检，免鉴权）
  *   - `/api/auth/**`（登录 / 退出 / 当前用户 / 自助改密）
  *   - `/api/depts/**`（树读接口登录即可；新建需 KB_ADMIN）
  *   - `/api/users/**`（**整块**都要 KB_ADMIN，见 UserController 的类级 @PreAuthorize）
- *   - `/api/kb/**`（列表/详情/新建/编辑/删除 + 授权三件套）
+ *   - `/api/kb/**`（列表/详情/新建/编辑/删除 + 授权三件套 + `GET /api/kb/stats` 统计看板）
  *     ⚠️ **没有 move/移动接口**，文档里也没有 —— 知识库没有父子层级，
  *        `KbUpdateReq` 里没有 parentId。别照着"目录树"的直觉去加。
- *     ⚠️ **没有 `/api/kb/stats`**：文档 §3.3.6 的统计看板**故意不实现**，
- *        因为 `ai_retrieval_log` 表没有 `kb_id` 列、按库统计做不对（详见后端
- *        `KbServiceImpl` 类注释）。一个恒返回 0 的统计接口比 404 更误导人，
- *        所以这里也**不给它留方法** —— 留着就会有人去调。
- * 还没写的是 `/api/doc`、`/api/chat`、`/api/ai` —— 调它们会拿到 HTTP 404 + `code=10004`。
+ *   - `/api/doc/**`（列表/详情/状态 ETag/删除/重建索引；上传与下载地址卡对象存储，**不占位**）
+ *   - `/api/chat/**` + `/api/ai/retrieve`（会话四件套 + 检索调试）
+ *   - `/api/user/ai-config/**`（每用户自己的 API Key 与模型选择，见下面 aiConfigApi）
+ *
+ * **还没写的是** `/api/ai/chat`（§3.6.5 的 SSE 问答，调它拿 404 + `code=10004`）。
  * 页面里对这种要有明确提示，别把"后端没实现"显示成"系统错误"，否则排查方向会跑偏。
+ * （`kb-ai` 那个 Python 服务本身也还没建，所以就算 Java 侧透传就位也答不了。
+ *   前端统计页同样还没做，但 `GET /api/kb/stats` 后端是通的。）
  *
  * 另外注意：**404 只在"已登录"时才看得到**。未登录访问这些路径会先被安全链
  * 拦成 HTTP 401 + `code=10002`（安全层在 Spring MVC 之前），
@@ -75,8 +77,9 @@ export const userApi = {
 export const kbApi = {
   /** GET /api/kb  params: { keyword, visibility, pageNum, pageSize }
    *  只返回**当前用户有权访问**的库（owner ∪ INTERNAL ∪ USER 授权 ∪ DEPT 授权）。
-   *  ⚠️ 列表项里**没有**"我对这个库有什么权限"这个字段，所以前端**无法**据此
-   *  判断该不该显示"编辑/删除"入口 —— 见 views/KbListView.vue 里的处理说明。 */
+   *  列表项里带 `myPermLevel`（READ/WRITE/MANAGE）= 当前人对这个库的有效权限，
+   *  由后端按「创建人 → MANAGE；命中授权 → 该条 perm_level；INTERNAL → READ；
+   *  多条取最高」算好下发，前端**不要**自己再推算一遍（口径分叉必然不一致）。 */
   page: (params) => http.get('/api/kb', { params }),
   /** GET /api/kb/{id} —— 需该库 READ；比列表项多出 chunkSize 等切片参数 */
   detail: (id) => http.get(`/api/kb/${id}`),
@@ -165,6 +168,42 @@ export const chatApi = {
   /** 非流式的检索调试：直接看召回片段与相似度分数 */
   retrieve: (data) => http.post('/api/ai/retrieve', data),
   // 流式问答在 ./sse.js 的 chatStream（EventSource 不支持 POST）
+}
+
+/* ---------- 我的 AI 设置 /api/user/ai-config（2026-10-16 新增） ---------- */
+export const aiConfigApi = {
+  /**
+   * GET /api/user/ai-config -> { provider, baseUrl, chatModel, hasApiKey, apiKeyHint, updatedAt }
+   *
+   * 从未配置过返回**全空的 200**，不是 404 —— 空态是正常态。
+   * 响应里**没有明文 Key**，只有打码值 `apiKeyHint`（如 `sk-****3f2a`）。
+   */
+  get: () => http.get('/api/user/ai-config'),
+
+  /**
+   * PUT /api/user/ai-config  body: { provider, baseUrl, chatModel?, apiKey? }
+   *
+   * ⚠️ `apiKey` 为空（不传 / null / 空串 / 全空白）表示**不改**，不是清空。
+   * 清空必须走下面的 clearApiKey。这样"只改模型名"的保存不会顺手把 Key 抹掉。
+   * 也**不要**把回显的打码值当 Key 回传 —— 它会被当成新 Key 存起来（存的是星号串）。
+   */
+  save: (data) => http.put('/api/user/ai-config', data),
+
+  /** DELETE /api/user/ai-config/api-key —— 只清凭据，保留地址与模型选择。幂等 */
+  clearApiKey: () => http.delete('/api/user/ai-config/api-key'),
+
+  /**
+   * POST /api/user/ai-config/test  body: { baseUrl?, apiKey? }（都可省）-> 
+   *   { models: string[], latencyMs, baseUrl, message }
+   *
+   * 后端拿这份配置去真打一次上游 `GET /models`，把可用模型清单带回来给下拉框用。
+   * 两个字段都是"有值就用请求里的，空则用库里已保存的" —— 所以支持**先测再存**。
+   *
+   * 失败一律是业务码，会走 http.js 的 reject 分支（`e.code` / `e.displayMessage`）：
+   * `40004` 凭据被上游拒 / `40005` 该地址没有 /models（≠ Key 有问题！）/ 
+   * `40002` 不通或上游 5xx / `40001` 超时 / `40006` 还没配。
+   */
+  test: (data) => http.post('/api/user/ai-config/test', data),
 }
 
 /* ---------- 骨架自检 ---------- */

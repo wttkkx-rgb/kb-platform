@@ -47,6 +47,16 @@ const routes = [
         meta: { title: '智能问答' },
       },
       {
+        // 「我的 AI 设置」：每人填自己的 API Key 与模型（后端 /api/user/ai-config）。
+        // 登录即可，**没有角色限制** —— 管理员在这里也没有特权，他看得到的是自己那份。
+        // 路径放在 /settings 下面而不是 /users 下面，是为了在 URL 上就与
+        // 「管理员管别人」区分开（/api/users/** 整块要 KB_ADMIN，见下面 users 路由的说明）。
+        path: 'settings/ai',
+        name: 'ai-settings',
+        component: () => import('@/views/AiSettingsView.vue'),
+        meta: { title: '我的 AI 设置' },
+      },
+      {
         // 部门树是公共数据（授权选择器、用户表单都要用），登录即可看，
         // 所以这个路由不加角色限制，由页面自己决定显不显示"新建部门"。
         path: 'depts',
