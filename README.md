@@ -233,7 +233,7 @@ curl --noproxy '*' http://127.0.0.1/api/health
 | 内部回调闸门 `/internal/**`（`X-Internal-Token` 共享密钥） | ✅ 密钥缺失/过短**直接启动失败**；nginx 层再封一次（一律 404） |
 | 内部回调 `#36`（解析 / 向量化进度回调） | ✅ 密钥对了才进得来。驱动 `PENDING→PARSING→EMBEDDING→READY/FAILED` 状态机（`modules/doc/DocStatusMachine`），条件更新走手写 SQL `KbDocMapper#applyStatus`。**响应 `data` 是 `{accepted, applied, reason}`**，是对文档 §3.7.1 的契约补充 |
 | 内部回调 `#37`（检索日志上报） | ✅ 落 `ai_retrieval_log`（append-only）。**辅助字段一律降级落库、不拒收整条**（只有 `question`/`hit`/`rejected`/`latencyMs` 缺失或 `latencyMs` 为负才 `10001`）—— bad case 恰恰和异常数据高度相关，整条拒掉会丢掉最有价值的样本。V4 起多收一个可选 `kbId`（落 `ai_retrieval_log.kb_id`），它是 `§3.3.6` 按库统计的唯一依据 |
-| Java → Python 出站调用（`ai/AiClient`：ingest / retrieve / chat SSE） | ✅ 契约按文档 §4.1~§4.4 建好并验过（真起 HTTP 桩）；出站带 `X-Trace-Id`。调用方：`/api/doc` 的读/写接口、`/api/ai/retrieve` 已接上；**`/api/ai/chat`（SSE）仍未实现**，`AiClient.chat` 目前没有调用方 |
+| Java → Python 出站调用（`ai/AiClient`：ingest / retrieve / chat SSE） | ✅ 契约按文档 §4.1~§4.4 建好并验过（真起 HTTP 桩 + **真 kb-ai**）；出站带 `X-Trace-Id`。调用方：`/api/doc` 的读/写接口、`/api/ai/retrieve`、**`/api/ai/chat`（2026-10-16 接上，`AiClient.chat` 现在有真实调用方）**。`chat` 不自动重试（一旦开始往响应写字节，重发 = 用户看到重复内容） |
 | 文档元数据接口 `/api/doc`（列表 / 详情 / 状态 / 删除 / 重建索引） | ✅ 五个。列表按 `accessibleKbIds` 过滤 + `status`/`keyword` + 三种排序（`ORDER BY ..., id DESC` 兜底）；详情**不下发 `ossKey`**；状态接口带 ETag/304；删除需库 `WRITE` 且非终态拒（`30003`）；重建走 `status + index_version` 乐观锁。**`/api/doc` 的另外六个（上传 4 个、下载地址、切片原文）卡在 `infra/oss` 与 `kb-ai`，不占位也不返回假数据** |
 | 新增 `KbPermissionService` 的 **WRITE 档** | ✅ `canWrite` / `requireWrite`。与 `canRead`/`canManage` 共用同一份 `hasPermission`，不另写 SQL。**INTERNAL 库满足 READ 但不满足 WRITE**（公共库人人可读、不该人人可写） |
 | 会话接口 `/api/chat/sessions`（创建 / 列表 / 历史消息 / 删除） | ✅ 四个。列表 `ORDER BY COALESCE(last_message_at, created_at) DESC, id DESC`（裸用 `last_message_at` 会让没提问过的会话因 `NULL` 沉底）；`messageCount` 用标量子查询且排除软删消息；归属校验拆 `10004`（不存在）/ `10003`（别人的）两段；删除先软删消息、再软删会话 |
@@ -248,7 +248,8 @@ curl --noproxy '*' http://127.0.0.1/api/health
 | `kb-ai` 工程与接口 | ✅ **已建**（原先这行写的是"目录还没建"）。`POST /ai/ingest`（异步受理 → 解析 → 切片 → 落 SQLite → 回调 `#36`；真 md / docx / pdf 都验过）、`POST /ai/retrieve`、`POST /ai/chat`（SSE）、`GET /health`。**93 条单测 + 15 个变异**、真机验收 42 条，详见 `kb-ai/README.md` |
 | 检索的权限过滤落在**检索层** | ✅ BM25 索引**只建在可见候选集上**（先按 `kbIds` + `deptIds` 取候选，再建索引），不是"全库检索完再筛"。不只是防内容泄漏：**IDF 是语料统计量**，索引建在全库上会让"只有别的部门才有的词"压低 IDF，从而改变可见文档的得分与排序 —— 过滤不是事后丢几条能等价的东西。空范围两层 fail-closed |
 | `rank_bm25` 换成自己算的 BM25 | ✅ 它的 IDF 在 `df == N`（词出现在全部候选文档里，**在我们这儿是常态**）时为负，后果是**排序倒挂**（实测那篇命中的排在不命中之后）。改用 Lucene 口径 `ln(1 + (N-n+0.5)/(n+0.5))`（恒为正），于是 `score == 0 ⟺ 一个查询词都没命中` |
-| 问答接口 `POST /api/ai/chat`（SSE 流式，§3.6.5） | ⚠️ **Python 侧的 `/ai/chat` 已实现**（2026-10-16，SSE：`start`/`stage`/`retrieval`/`delta`/`citation`/`done`，真机过 42 条）；**Java 侧的透传还没写**，所以浏览器现在拿不到流、打它是 404 + `10004`。**不占位**。另外 Python 侧**只有"不需要模型"的那半条是真的** —— 拒答路径（含权限过滤）真跑通，生成路径在任何 LLM 实现类落地前一律 `503 + llm_not_configured`，见 `kb-ai/README.md` |
+| 问答接口 `POST /api/ai/chat`（SSE 流式，§3.6.5） | ✅ **两侧都实现了**（2026-10-16）。Java 侧 `AiProxyController` → `ChatStreamService`：鉴权 → 会话归属 → 算可见范围 → 落 user 消息 + assistant 占位行（拿到雪花 `messageId` 传给 Python，待定项 ⑭）→ 在请求线程上把 Python 的 SSE **原样搬字节**透传 → 边透传边解析 → 落库 assistant 消息 + 引用 + `last_message_at` + 检索日志。真机 37 通过 / 0 失败 / 1 跳过。**两条已知边界**：① 可见范围为空时 Java 自己产出拒答流（四帧），其余流全由 kb-ai 产出；② 在本机（未接 embedding 与 LLM）**经 Java 的问答必然落到流内 `error(40002)`** —— 因为 `retrievalMode=auto` 落到 kb-ai 的默认 `hybrid`，而没 embedding 时它在检索那一步就 503（待定项 ⑮） |
+| `POST /api/ai/chat` 的失败分两种形态 | ✅ **开流前**：HTTP 状态码 + JSON（参数错 `10001` / 会话不存在 `10004` / 不是我的 `10003`，与 `/api/chat/sessions/**` 一致）；**开流后**：流内 `error` 事件（`40001` / `40002`），且**保留已输出的正文**。这里有个真机踩出来的坑：客户端按 §3.6.5 带 `Accept: text/event-stream` 时，全局 `@ExceptionHandler` 的返回值过不了 Spring 的内容协商（没有能把 `Result` 写成事件流的转换器）→ 变成 500 + 容器默认错误页、响应体里连 `code` 都没有。所以 `/api/ai` 用一个**局部**异常处理器自己写 JSON（映射仍复用全局的 `render`），有两条回归测试 + 两个变异钉着 |
 | 向量检索（`vector` / `hybrid` 模式） | ⚠️ **是个插槽，不是实现**。没配 embedding 时明确返回 **503 + `embedding_not_configured`**，**不降级成 BM25** —— 降级会让"我要的是混合检索、为什么结果这么差"变成一个查不出来的问题（调用方拿到 200，无从知道排序来自另一条通道）。接法见 `kb-ai/README.md` 的「接入 embedding」 |
 
 未实现的 `/api/**` 路径会返回 **404 + `code=10004`**（不是 500）——
@@ -256,23 +257,25 @@ curl --noproxy '*' http://127.0.0.1/api/health
 
 ## 验证脚本
 
-自动化部分：`cd kb-java && mvn test`，**384 条**（含 actuator 暴露面、登录限流、客户端 IP 解析、
+自动化部分：`cd kb-java && mvn test`，**426 条**（含 actuator 暴露面、登录限流、客户端 IP 解析、
 改密流程、知识库 CRUD、知识库授权、内部回调闸门、内部回调 `#36`/`#37`（30 条）、
 文档接口 `/api/doc`（41 条真 HTTP + 7 条桩）、
 会话与检索调试 `/api/chat/sessions*`、`POST /api/ai/retrieve`（36 条真 HTTP + 6 条 JSON 编解码 +
 10 条代理短路/请求拼装 + 4 条权限方向）、
+**SSE 问答 `/api/ai/chat`（23 条真 HTTP + 11 条 tee 单测 + 8 条帧化单测）**、
 统计看板 `/api/kb/stats`（20 条真 HTTP + 15 条纯单测）、
 每用户 AI 配置 `/api/user/ai-config`（25 条真 HTTP，上游是真起的桩 + 14 条加解密纯单测）、
 更新时间字段不被写回、异常映射、分页、MyBatis-Plus 装配、调用 Python 的出站客户端与
-`AiClient` 契约），全部走 H2 内存库，不依赖本机 MySQL。**出站契约、会话与 AI 配置探测那几组会真起 HTTP 桩**
+`AiClient` 契约），全部走 H2 内存库，不依赖本机 MySQL。**出站契约、会话、AI 配置探测与 SSE 问答那几组会真起 HTTP 桩**
 （`com.sun.net.httpserver`，只监听回环地址、端口由系统分配），跑完即关。
 
-真机部分在 `tools/verify/` 下，十五个零依赖脚本（HTTP 状态码矩阵、改密流程、知识库 CRUD、
+真机部分在 `tools/verify/` 下，十六个零依赖脚本（HTTP 状态码矩阵、改密流程、知识库 CRUD、
 知识库授权、内部回调闸门、文档元数据接口、会话与检索调试、统计看板、每用户 AI 配置、
-**kb-ai 的解析/切片/检索/回调/SSE 问答**、用户/部门管理页、知识库页、未实现接口的页面提示、
+**kb-ai 的解析/切片/检索/回调/SSE 问答**、**Java 那条 `/api/ai/chat` 的 SSE 透传与落库**、
+用户/部门管理页、知识库页、未实现接口的页面提示、
 401 即时跳转、反向回退用的静态站+反代），用法见 `tools/verify/README.md`。
-`kb_ai_live.py` 那一个要 kb-ai 已起；它里面"打真 Java 后端"的那组在后端没起时**打印 SKIP
-而不是 FAIL**，因为缺的依赖不是被测对象的问题。
+有两个脚本要外部服务在线：`kb_ai_live.py` 要 kb-ai 已起、`chat_stream.py` 要 **kb-ai 与后端都起**。
+它们缺依赖时**打印 SKIP 而不是 FAIL**，因为那不是被测对象的问题。
 
 ```bash
 python tools/verify/http_matrix.py       # 9 条契约 × 直连后端/经 nginx 两个入口
@@ -281,6 +284,8 @@ python tools/verify/doc_api.py           # /api/doc 五个接口 40 条（含真
 python tools/verify/chat_api.py          # /api/chat/sessions 四件套 + /api/ai/retrieve，39 条通过 / 1 条 SKIP（真库的 JSON 列与 ON UPDATE 在这验）
 python tools/verify/kb_stats.py           # §3.3.6 统计看板 + V4 迁移，48 条全通过，自建自清
 python tools/verify/user_ai_config.py    # 每用户 AI 配置 + V5 迁移，43 条全通过，自建自清（自己起本地上游桩，不打公网）
+python tools/verify/kb_ai_live.py         # kb-ai 直连：解析/切片/检索/回调 + SSE 问答，42 条通过 / 1 条 SKIP
+python tools/verify/chat_stream.py        # ★ Java 的 /api/ai/chat：SSE 透传、权限下发、两条消息与检索日志的落库，37 条通过 / 1 条 SKIP（要 kb-ai 与后端都起；自建自清）
 python tools/verify/password_flow.py     # 改密 29 条（含真库断言 updated_at 真的往前走），跑完自动把种子密码改回去
 python tools/verify/kb_crud.py           # 知识库 CRUD 34 条，会真的往 MySQL 插/删几行
 python tools/verify/kb_authorize.py      # 授权 50 条，同样会动真库、跑完清干净
