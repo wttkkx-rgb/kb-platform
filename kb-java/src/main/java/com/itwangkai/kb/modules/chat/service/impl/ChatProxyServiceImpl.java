@@ -8,20 +8,19 @@ import com.itwangkai.kb.common.context.LoginUser;
 import com.itwangkai.kb.common.context.UserContext;
 import com.itwangkai.kb.common.exception.BizException;
 import com.itwangkai.kb.common.result.ResultCode;
-import com.itwangkai.kb.common.util.IdUtils;
 import com.itwangkai.kb.modules.chat.dto.FilterSummaryVO;
 import com.itwangkai.kb.modules.chat.dto.RetrieveDebugReq;
 import com.itwangkai.kb.modules.chat.dto.RetrieveDebugVO;
 import com.itwangkai.kb.modules.chat.dto.RetrievedSegmentVO;
 import com.itwangkai.kb.modules.chat.service.ChatProxyService;
-import com.itwangkai.kb.modules.perm.service.KbPermissionService;
+import com.itwangkai.kb.modules.chat.support.RetrievalScope;
+import com.itwangkai.kb.modules.chat.support.VisibleScopeResolver;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
 import org.springframework.util.StringUtils;
 
 import java.util.ArrayList;
-import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Set;
 
@@ -68,27 +67,27 @@ public class ChatProxyServiceImpl implements ChatProxyService {
     private static final int TOP_K_DEFAULT = 10;
 
     private final AiClient aiClient;
-    private final KbPermissionService permissionService;
+    private final VisibleScopeResolver scopeResolver;
 
     @Override
     public RetrieveDebugVO retrieve(RetrieveDebugReq req) {
         LoginUser current = UserContext.require();
 
-        List<String> deptIds = toStrings(permissionService.accessibleDeptIds(current));
-        List<String> kbIds = effectiveKbIds(current, req.getKbIds());
-        FilterSummaryVO filterSummary = new FilterSummaryVO(deptIds, kbIds);
+        // 可见范围只有这一处算法（§3.6.5 问答也用同一份），见 VisibleScopeResolver 的类注释
+        RetrievalScope scope = scopeResolver.resolve(current, req.getKbIds());
+        FilterSummaryVO filterSummary = new FilterSummaryVO(scope.deptIds(), scope.kbIds());
 
-        if (deptIds.isEmpty() || kbIds.isEmpty()) {
-            // 见类注释第 2 条。distinguish 两种情况只为日志好读，行为一样。
+        if (scope.isEmpty()) {
+            // 见类注释第 2 条。区分"哪个集合空"只为日志好读，行为一样（都是短路）。
             log.warn("检索调试短路：可见范围为空，不调 Python。userId={} deptId={} deptIds={} kbIds={}",
-                    current.id(), current.deptId(), deptIds, kbIds);
+                    current.id(), current.deptId(), scope.deptIds(), scope.kbIds());
             return new RetrieveDebugVO(List.of(), 0L, filterSummary);
         }
 
         AiRetrieveReq aiRequest = new AiRetrieveReq();
         aiRequest.setQuestion(req.getQuestion().trim());
-        aiRequest.setDeptIds(deptIds);
-        aiRequest.setKbIds(kbIds);
+        aiRequest.setDeptIds(scope.deptIds());
+        aiRequest.setKbIds(scope.kbIds());
         aiRequest.setTopK(req.getTopK() == null ? TOP_K_DEFAULT : req.getTopK());
         aiRequest.setRetrievalMode(normalizeMode(req.getRetrievalMode()));
         aiRequest.setEnableRerank(req.getEnableRerank() != null && req.getEnableRerank());
@@ -103,33 +102,6 @@ public class ChatProxyServiceImpl implements ChatProxyService {
         log.debug("检索调试 userId={} 命中 {} 段 costMs={} 过滤条件={}",
                 current.id(), segments.size(), costMs, filterSummary);
         return new RetrieveDebugVO(segments, costMs, filterSummary);
-    }
-
-    /**
-     * 算出真正下发的知识库集合。
-     *
-     * <p>不传 {@code kbIds} → 用当前用户<b>全部可见的库</b>（§3.6.6 的字段说明是"限定知识库"，
-     * 不传就是"不限"，而不限的边界永远是可见集合，不能是"全部库"）。
-     *
-     * <p>传了 → 与可见集合求交集，<b>保持调用方给的顺序</b>（用 {@code LinkedHashSet} 去重）。
-     * 顺序其实不影响结果，但保持它能让"我传了 3 个、回显里还是那 3 个的次序"这件事可核对。
-     */
-    private List<String> effectiveKbIds(LoginUser current, List<String> requested) {
-        List<Long> visible = permissionService.accessibleKbIds(current);
-        if (requested == null || requested.isEmpty()) {
-            return toStrings(visible);
-        }
-        Set<Long> visibleSet = new LinkedHashSet<>(visible);
-        Set<String> intersected = new LinkedHashSet<>(requested.size());
-        for (String item : requested) {
-            // 先解析成雪花号再比：直接比字符串的话，"09002" 与 "9002" 会被判成两个不同的库，
-            // 于是"我明明有这个库的权限"却查不到东西。
-            Long kbId = IdUtils.parseLong(item, "知识库 ID");
-            if (visibleSet.contains(kbId)) {
-                intersected.add(String.valueOf(kbId));
-            }
-        }
-        return List.copyOf(intersected);
     }
 
     /**
@@ -182,9 +154,5 @@ public class ChatProxyServiceImpl implements ChatProxyService {
                     segment.getRerankScore()));
         }
         return result;
-    }
-
-    private static List<String> toStrings(List<Long> ids) {
-        return ids.stream().map(String::valueOf).toList();
     }
 }

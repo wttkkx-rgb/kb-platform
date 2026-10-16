@@ -6,6 +6,7 @@ import com.itwangkai.kb.modules.chat.dto.MessageVO;
 import com.itwangkai.kb.modules.chat.dto.SessionCreateReq;
 import com.itwangkai.kb.modules.chat.dto.SessionCreateVO;
 import com.itwangkai.kb.modules.chat.dto.SessionVO;
+import com.itwangkai.kb.modules.chat.entity.ChatSession;
 
 import java.util.List;
 
@@ -46,4 +47,26 @@ public interface ChatSessionService {
      *         不属于当前用户 {@code 10003}
      */
     void delete(Long sessionId);
+
+    /**
+     * 取会话并验归属。§3.6.3（历史消息）与 §3.6.5（问答）走的是同一条判据，
+     * 所以它必须是<b>一个</b>方法 —— 抄第二份的后果是"历史消息接口拦住了、问答接口没拦"，
+     * 而那是一条能直接读到别人对话的路径。
+     *
+     * @return 归属校验通过的会话实体
+     * @throws com.itwangkai.kb.common.exception.BizException 会话不存在 {@code 10004}、
+     *         不属于当前用户 {@code 10003}
+     */
+    ChatSession requireOwned(Long sessionId);
+
+    /**
+     * 问答时"不传 {@code sessionId} 就新建会话"（§3.6.5 的请求体说明）。
+     *
+     * <p>标题先落默认值「新会话」——§3.6.1 说的"首轮问答后自动改写为问题摘要"是**另一件事**，
+     * 改写规则还没定（见 {@code ChatProxyService} 的类注释），不在这里顺手实现。
+     *
+     * @param kbIds 会话限定的知识库，可为 null（= 不限）。这里只做格式归一化，
+     *              权限交集留到提问时做（§3.6.1 明确如此）
+     */
+    ChatSession createForChat(List<String> kbIds);
 }

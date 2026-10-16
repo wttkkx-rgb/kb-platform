@@ -110,7 +110,7 @@ public class ChatSessionServiceImpl implements ChatSessionService {
     @Override
     public List<MessageVO> messages(Long sessionId) {
         LoginUser current = UserContext.require();
-        ChatSession session = requireOwned(current, sessionId);
+        ChatSession session = loadOwned(current, sessionId);
 
         List<ChatMessageRow> rows = chatMessageMapper.selectBySession(session.getId());
         return rows.stream()
@@ -123,7 +123,7 @@ public class ChatSessionServiceImpl implements ChatSessionService {
     @Transactional
     public void delete(Long sessionId) {
         LoginUser current = UserContext.require();
-        requireOwned(current, sessionId);
+        loadOwned(current, sessionId);
 
         // 消息先走。MyBatis-Plus 的逻辑删除会生成 UPDATE ... SET deleted = 1，
         // 并且**不会**带上 updated_at（chat_message 这张表根本没有那一列）。
@@ -136,6 +136,30 @@ public class ChatSessionServiceImpl implements ChatSessionService {
         log.info("删除会话 sessionId={} 连带软删消息 {} 条 操作者={}", sessionId, messages, current.id());
     }
 
+    @Override
+    public ChatSession requireOwned(Long sessionId) {
+        return loadOwned(UserContext.require(), sessionId);
+    }
+
+    @Override
+    public ChatSession createForChat(List<String> kbIds) {
+        LoginUser current = UserContext.require();
+
+        ChatSession session = new ChatSession();
+        session.setUserId(current.id());
+        // 标题先落默认值。§3.6.1 的"首轮问答后自动改写为问题摘要"是独立的一件事，
+        // 改写规则还没定，不在这里顺手实现（见 ChatProxyService 的类注释）。
+        session.setTitle(ChatSession.DEFAULT_TITLE);
+        session.setKbIds(jsonCodec.writeStringArray(normalizeKbIds(kbIds)));
+        chatSessionMapper.insert(session);
+
+        // 不回读 createdAt：问答这条路径拿不到它也没关系（响应是 SSE，不是会话 DTO），
+        // 少一次主键查询。id 由 MyBatis-Plus 的雪花生成器在 insert 时回填。
+        log.info("问答新建会话 sessionId={} userId={} 限定库={}",
+                session.getId(), current.id(), session.getKbIds());
+        return session;
+    }
+
     /**
      * 取会话并验归属。
      *
@@ -143,7 +167,7 @@ public class ChatSessionServiceImpl implements ChatSessionService {
      * 所以"已删的会话"在这里等同于"不存在" —— 这正是想要的：软删之后拿旧 ID 来问，
      * 应当得到 10004，而不是"存在但你没权"。
      */
-    private ChatSession requireOwned(LoginUser current, Long sessionId) {
+    private ChatSession loadOwned(LoginUser current, Long sessionId) {
         ChatSession session = chatSessionMapper.selectById(sessionId);
         if (session == null) {
             throw new BizException(ResultCode.NOT_FOUND, "会话不存在：" + sessionId);

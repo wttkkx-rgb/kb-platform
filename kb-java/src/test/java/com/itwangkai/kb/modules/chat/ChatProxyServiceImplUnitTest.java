@@ -11,6 +11,7 @@ import com.itwangkai.kb.common.result.ResultCode;
 import com.itwangkai.kb.modules.chat.dto.RetrieveDebugReq;
 import com.itwangkai.kb.modules.chat.dto.RetrieveDebugVO;
 import com.itwangkai.kb.modules.chat.service.impl.ChatProxyServiceImpl;
+import com.itwangkai.kb.modules.chat.support.VisibleScopeResolver;
 import com.itwangkai.kb.modules.perm.service.KbPermissionService;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
@@ -63,7 +64,9 @@ class ChatProxyServiceImplUnitTest {
     void setUp() {
         aiClient = mock(AiClient.class);
         permissionService = mock(KbPermissionService.class);
-        service = new ChatProxyServiceImpl(aiClient, permissionService);
+        // 可见范围的算法现在收在 VisibleScopeResolver 里（§3.6.6 与 §3.6.5 共用一份）。
+        // 这里仍然只桩掉 KbPermissionService —— 断的还是"Java 侧怎么拼请求、什么时候短路"。
+        service = new ChatProxyServiceImpl(aiClient, new VisibleScopeResolver(permissionService));
         UserContext.set(new LoginUser(2L, "zhangsan", "张三", 1001L, List.of("USER")));
     }
 
