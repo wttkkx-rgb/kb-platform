@@ -86,6 +86,23 @@ class Settings:
     embedding_base_url: str = ""
     embedding_api_key: str = ""
 
+    # ---- LLM（本轮同样是插槽，见 app/llm/）----
+    # 取值 `none` 表示"系统未接大模型"：`/ai/chat` 的生成路径会明确报 503，
+    # **不会返回假答案**（假答案比假向量更糟 —— 它会直接骗到看演示的人）。
+    #
+    # 【为什么这里保留 base_url / api_key 两项，而 Java 的每用户配置已经有了】
+    # 因为它们是**两条不同的路**（待定项 ⑬）：
+    #   - 系统级（这里）：全站一把 Key，覆盖不到"每人用自己那把"的诉求；
+    #   - 每用户（Java `user_ai_config`）：由 Java 在出站请求头里代传
+    #     （`X-Ai-Api-Key` / `X-Ai-Base-Url` / `X-Ai-Model`），kb-ai 无状态、不连库。
+    # 两条路都留着但**谁优先必须写死**，否则会出现"明明配了系统级 Key 却还是 40006"
+    # 这种查半天的问题。规则见 `api/chat.py` 的 `_resolve_credential`：
+    # **请求头优先，系统级兜底**（请求头代表"用户自己选的那把"，比全站默认更该生效）。
+    llm_provider: str = "none"
+    llm_model: str = ""
+    llm_base_url: str = ""
+    llm_api_key: str = ""
+
     # ---- 切片默认值（Java 侧每篇文档可以覆盖）----
     default_chunk_size: int = 500
     default_chunk_overlap: int = 80
@@ -160,6 +177,26 @@ class Settings:
                     f"KB_AI_EMBEDDING_PROVIDER={self.embedding_provider} 时，"
                     f"以下配置不能为空：{', '.join(missing)}"
                 )
+        if self.llm_provider not in KNOWN_LLM_PROVIDERS:
+            raise RuntimeError(
+                f"未知的 KB_AI_LLM_PROVIDER = {self.llm_provider!r}，"
+                f"可选：{', '.join(sorted(KNOWN_LLM_PROVIDERS))}"
+            )
+        if self.llm_provider != "none":
+            missing_llm = [
+                name
+                for name, value in (
+                    ("KB_AI_LLM_MODEL", self.llm_model),
+                    ("KB_AI_LLM_BASE_URL", self.llm_base_url),
+                    ("KB_AI_LLM_API_KEY", self.llm_api_key),
+                )
+                if not value
+            ]
+            if missing_llm:
+                raise RuntimeError(
+                    f"KB_AI_LLM_PROVIDER={self.llm_provider} 时，"
+                    f"以下配置不能为空：{', '.join(missing_llm)}"
+                )
 
     def callback_url(self, raw: str) -> str:
         """把 Java 传来的 `callbackUrl` 补成绝对地址。
@@ -180,6 +217,9 @@ class Settings:
 # 其余取值等真正接向量检索时再实现（加实现时同步加到这里，且 validate() 会校验必要配置）。
 KNOWN_EMBEDDING_PROVIDERS: frozenset[str] = frozenset({"none"})
 
+# 已知的 LLM provider 取值。与 embedding 同一套做法：`none` = 明确报错的插槽。
+KNOWN_LLM_PROVIDERS: frozenset[str] = frozenset({"none"})
+
 _settings: Settings | None = None
 
 
@@ -195,6 +235,10 @@ def _build_from_env() -> Settings:
         embedding_model=_env_str("KB_AI_EMBEDDING_MODEL"),
         embedding_base_url=_env_str("KB_AI_EMBEDDING_BASE_URL"),
         embedding_api_key=_env_str("KB_AI_EMBEDDING_API_KEY"),
+        llm_provider=_env_str("KB_AI_LLM_PROVIDER", "none").lower(),
+        llm_model=_env_str("KB_AI_LLM_MODEL"),
+        llm_base_url=_env_str("KB_AI_LLM_BASE_URL"),
+        llm_api_key=_env_str("KB_AI_LLM_API_KEY"),
         default_chunk_size=_env_int("KB_AI_CHUNK_SIZE", 500),
         default_chunk_overlap=_env_int("KB_AI_CHUNK_OVERLAP", 80),
         max_document_chars=_env_int("KB_AI_MAX_DOCUMENT_CHARS", 5_000_000),
