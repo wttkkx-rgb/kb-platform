@@ -8,10 +8,13 @@ import com.itwangkai.kb.modules.kb.convert.KbConverter;
 import com.itwangkai.kb.modules.kb.dto.KbCreateReq;
 import com.itwangkai.kb.modules.kb.dto.KbDetailVO;
 import com.itwangkai.kb.modules.kb.dto.KbQuery;
+import com.itwangkai.kb.modules.kb.dto.KbStatsQuery;
+import com.itwangkai.kb.modules.kb.dto.KbStatsVO;
 import com.itwangkai.kb.modules.kb.dto.KbUpdateReq;
 import com.itwangkai.kb.modules.kb.dto.KbUpdateVO;
 import com.itwangkai.kb.modules.kb.dto.KbVO;
 import com.itwangkai.kb.modules.kb.service.KbService;
+import com.itwangkai.kb.modules.kb.service.KbStatsService;
 import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
 import org.springframework.web.bind.annotation.DeleteMapping;
@@ -33,9 +36,13 @@ import org.springframework.web.bind.annotation.RestController;
  * 不是按角色。是否允许看/改这个具体的库由 {@code KbPermissionService} 决定，
  * 也写成注解的话就会出现两套权限来源，而它们迟早会不一致。
  *
- * <p><b>§3.3.6 的统计看板没有实现</b>，缺口的成因写在 {@code KbServiceImpl} 的类注释里
- * （{@code ai_retrieval_log} 没有 {@code kb_id} 列，没法按库过滤）。
- * 这里不占位、不返回假数据 —— 一个"永远返回 0"的统计接口比 404 更容易误导人。
+ * <p><b>§3.3.6 的统计看板</b>在 {@code GET /api/kb/stats}。它的路径与下面的
+ * {@code GET /api/kb/{id}}（详情）看起来会冲突，实际不会：Spring 6 用的
+ * {@code PathPattern} 在匹配时<b>字面量优先于路径变量</b>，所以 {@code /stats}
+ * 稳定命中本类里那个更具体的方法。这一条不是"应该没事"，而是有断言钉着的
+ * （{@code KbStatsApiWebTest}）—— 万一哪天路由规则变了，
+ * {@code /stats} 会被当成 {@code id=stats} 走到详情接口、
+ * 由 {@code IdUtils.parseLong} 抛 {@code 10001}，报错信息和真因隔得很远。
  */
 @RestController
 @RequestMapping("/api/kb")
@@ -43,6 +50,8 @@ import org.springframework.web.bind.annotation.RestController;
 public class KbController {
 
     private final KbService kbService;
+
+    private final KbStatsService kbStatsService;
 
     /** 新建知识库（§3.3.1）。任何登录用户都可以建，建出来归自己 */
     @PostMapping
@@ -60,6 +69,18 @@ public class KbController {
     @GetMapping("/{id}")
     public Result<KbDetailVO> detail(@PathVariable String id) {
         return Result.ok(kbService.detail(IdUtils.parseLong(id, "知识库 ID")));
+    }
+
+    /**
+     * 统计看板（§3.3.6）。需登录；不传 {@code kbId} 时统计全部可见库。
+     *
+     * <p><b>参数对象上没有 {@code @Valid}</b>：三个参数全是 {@code String}，
+     * 校验与解析都在 {@link KbStatsService} 里手写（理由见 {@code KbStatsQuery} 的类注释）。
+     * 挂一个没有约束注解的 {@code @Valid} 只会让人以为这里做过校验。
+     */
+    @GetMapping("/stats")
+    public Result<KbStatsVO> stats(KbStatsQuery query) {
+        return Result.ok(kbStatsService.stats(query));
     }
 
     /**

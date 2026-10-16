@@ -32,23 +32,14 @@ import java.util.Map;
 /**
  * 知识库服务实现（文档 §3.3.1 ~ §3.3.5）。
  *
- * <p><b>§3.3.6 的统计看板没有在这里实现</b>，因为它有一个真实的缺口（2026-10-12 核实）：
+ * <p><b>§3.3.6 的统计看板不在这里</b>，在 {@code KbStatsServiceImpl}。
+ * 2026-10-12 记在这里的那个缺口（{@code ai_retrieval_log} 没有 {@code kb_id} 列，
+ * 没法按库过滤）<b>已于 2026-10-15 解决</b>：走"加列"，由 V4 迁移补上
+ * {@code ai_retrieval_log.kb_id} + 复合索引 {@code (kb_id, created_at)}。
  *
- * <p>§3.3.6 要求 {@code hitRate} / {@code rejectRate} / {@code avgLatencyMs} /
- * {@code p95LatencyMs} / {@code trend} / {@code topQueries} 都出自检索日志
- * （{@code ai_retrieval_log}），并且支持按 {@code kbId} 过滤
- * （"不传统计全部可见知识库"）。但 <b>{@code ai_retrieval_log} 表里没有 {@code kb_id} 列</b>
- * —— 它的字段只有 {@code trace_id / session_id / message_id / question / hit / rejected /
- * top_score / segment_ids / latency_ms / created_at}。
- *
- * <p>用 {@code segment_ids}（JSON）反查 {@code kb_doc} 是行不通的：
- * 那样只能算上"有召回的提问"，而 <b>没召回的提问（{@code hit = 0}）一条都关联不上</b>
- * —— 而拒答率恰恰是拿这些算的。分子分母口径不一致，算出来的拒答率会系统性偏低，
- * 比"没有这个功能"更糟：它会给出一个看起来很正常、实则错误的数字。
- *
- * <p>所以统计接口要落地，先得决定 {@code ai_retrieval_log} 怎么带 {@code kb_id}
- * （加一列、还是让 Python 侧每条日志只对应一个库）。这个决定涉及跨服务契约，
- * 不适合在写 CRUD 的时候顺手定，等问答链路（§3.6）一起处理。
+ * <p>那段推理的结论是对的，留着当判据：不能拿 {@code segment_ids} 反查代替 ——
+ * 没召回的提问（{@code hit = 0}）反查不出任何库，而拒答率恰恰是拿这些算的，
+ * 分子分母口径不一致会给出一个"看起来很正常、实则偏低"的数字。
  */
 @Slf4j
 @Service

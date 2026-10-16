@@ -1,0 +1,129 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN"
+        "http://mybatis.org/dtd/mybatis-3-mapper.dtd">
+
+<!--
+  §3.3.6 统计看板的聚合 SQL。
+
+  五条在这个文件里必须记住的事：
+
+  1) `kbIds` 不能是空集合。<foreach> 拼出来的是 `kb_id IN ()`，那是 MySQL 的**语法错误**，
+     不是"匹配零行"。调用方（KbStatsServiceImpl）已在最前面判空短路。
+     这既是防错，也顺带实现了"没有可见库就查不到任何东西"的 fail-closed 语义。
+
+  2) 日期一律用**半开区间** `[from, to)`，不用 `BETWEEN` / `<=`。
+     created_at 是 DATETIME(3)，写 `<= '2026-09-17'` 时 '2026-09-17 10:00:00' 落在窗口外，
+     写 `<= '2026-09-17 23:59:59.999'` 又会漏掉最后 1 毫秒 —— 两种写法都有洞。
+     服务层把"结束日期"换算成次日 0 点传进来，洞就不存在了。
+
+  3) 逻辑删除要显式写。手写 SQL 不会自动带 `deleted = 0`（MyBatis-Plus 的
+     logic-delete-field 只对**它自己生成**的 SQL 生效）。kb_doc 这一处最容易漏，
+     漏了的表现是"已经删掉的文档还占着覆盖率的分母"。
+     注意 ai_retrieval_log **没有** deleted 列（纯 append-only 日志），别顺手抄过去。
+
+  4) 两个比率（hitRate / rejectRate）用 `SUM(CASE WHEN x = 1 THEN 1 ELSE 0 END)`，
+     **不用** `COUNT(x = 1)`。MySQL 的 COUNT(expr) 数的是"expr 非 NULL 的行数"，
+     而 `x = 1` 为假时求值是 0（不是 NULL），会被照样数进去 —— 结果永远等于总行数。
+     这个写法能跑、不报错、答案是错的，是最难发现的一类。
+
+  5) 按天聚合用 `CAST(created_at AS DATE)`，不用 MySQL 的 `DATE(created_at)`。
+     H2 2.x 已经把 `DATE()` 函数删了，只用 MySQL 方言写的 SQL 会让整套 H2 测试红掉，
+     于是"测试通过"这个信号就没了。CAST 两边都认。
+
+  P95 不在这个文件里算，原因写在 KbStatsMapper#selectLatencyAtOffset 的注释
+  （MySQL 没有 PERCENTILE_CONT；只用 H2 有的函数又会造假绿）。
+-->
+
+<mapper namespace="com.itwangkai.kb.modules.kb.mapper.KbStatsMapper">
+
+    <!--
+      库范围白名单。三条日志查询和一条文档查询共用同一个片段 ——
+      "算哪些库"这件事只能有一处定义，否则四个查询各自拼一份，
+      哪天要加"排除归档库"这类规则必然漏改一处。
+    -->
+    <sql id="kbScope">
+        <foreach collection="kbIds" item="kbId" open="(" separator="," close=")">
+            #{kbId}
+        </foreach>
+    </sql>
+
+    <!--
+      时间窗口。两端都绑定 LocalDateTime，服务层保证 to 是"结束日期的次日 0 点"。
+    -->
+    <sql id="timeWindow">
+        created_at &gt;= #{from}
+        AND created_at &lt; #{to}
+    </sql>
+
+    <!--
+      docCoverage 的分子分母。一次查回来而不是两次：两次查询之间存在并发的写入时，
+      readyCount / docCount 可能算出一个大于 1 的覆盖率。
+    -->
+    <select id="countDocByStatus" resultType="com.itwangkai.kb.modules.kb.dto.DocStatusCountRow">
+        SELECT COUNT(*)                                                   AS doc_count,
+               SUM(CASE WHEN status = 'READY' THEN 1 ELSE 0 END)          AS ready_count
+        FROM kb_doc
+        WHERE deleted = 0
+          AND kb_id IN <include refid="kbScope"/>
+    </select>
+
+    <!--
+      窗口内的四个标量。COUNT(*) 零行时是 0，三个 SUM 零行时是 NULL —— 服务层兜底成 0。
+    -->
+    <select id="selectAgg" resultType="com.itwangkai.kb.modules.kb.dto.RetrievalAggRow">
+        SELECT COUNT(*)                                                   AS total,
+               SUM(CASE WHEN hit = 1 THEN 1 ELSE 0 END)                   AS hit_count,
+               SUM(CASE WHEN rejected = 1 THEN 1 ELSE 0 END)              AS reject_count,
+               AVG(latency_ms)                                            AS avg_latency
+        FROM ai_retrieval_log
+        WHERE kb_id IN <include refid="kbScope"/>
+          AND <include refid="timeWindow"/>
+    </select>
+
+    <!--
+      按天聚合，稀疏返回。补零在 Java 里做 —— 生成连续日期序列在 MySQL 8 要写递归 CTE、
+      在 H2 又是另一种写法，而在 Java 里就是一个 for 循环。
+    -->
+    <select id="selectTrend" resultType="com.itwangkai.kb.modules.kb.dto.RetrievalTrendRow">
+        SELECT CAST(created_at AS DATE)                                   AS stat_date,
+               COUNT(*)                                                   AS request_count,
+               SUM(CASE WHEN hit = 1 THEN 1 ELSE 0 END)                   AS hit_count,
+               SUM(CASE WHEN rejected = 1 THEN 1 ELSE 0 END)              AS reject_count
+        FROM ai_retrieval_log
+        WHERE kb_id IN <include refid="kbScope"/>
+          AND <include refid="timeWindow"/>
+        GROUP BY CAST(created_at AS DATE)
+        ORDER BY stat_date ASC
+    </select>
+
+    <!--
+      Top N 高频问题。第二个排序键 `question ASC` 不是为了好看：没有它时同频次的
+      项顺序由数据库决定，刷新一次列表就换一个顺序，看起来像数据在变。
+    -->
+    <select id="selectTopQueries" resultType="com.itwangkai.kb.modules.kb.dto.RetrievalTopQueryRow">
+        SELECT question                                                   AS question,
+               COUNT(*)                                                   AS ask_count,
+               SUM(CASE WHEN hit = 1 THEN 1 ELSE 0 END)                   AS hit_count
+        FROM ai_retrieval_log
+        WHERE kb_id IN <include refid="kbScope"/>
+          AND <include refid="timeWindow"/>
+        GROUP BY question
+        ORDER BY ask_count DESC, question ASC
+        LIMIT #{limit}
+    </select>
+
+    <!--
+      nearest-rank 的 P95：升序第 offset 位（0 基）的那个值。
+      排序键带 id 是为了确定性 —— 同分行的先后由数据库决定时，同一个数据集可能算出
+      两个不同的 P95，而这种偶发不一致最难复现。
+    -->
+    <select id="selectLatencyAtOffset" resultType="java.lang.Integer">
+        SELECT latency_ms
+        FROM ai_retrieval_log
+        WHERE kb_id IN <include refid="kbScope"/>
+          AND <include refid="timeWindow"/>
+        ORDER BY latency_ms ASC, id ASC
+        LIMIT 1 OFFSET #{offset}
+    </select>
+
+</mapper>
