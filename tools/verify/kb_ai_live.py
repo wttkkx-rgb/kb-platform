@@ -25,6 +25,18 @@
           （用不存在的 docId，所以**一行都不会写库**；这条验的是"两边的字段名与
           请求头真的对得上"——对不上时 Java 会给 10001 或 401，而那种错不会自己暴露）
       13. 故意用错密钥 → 401（证明 D 组第 12 条不是"闸门坏了才通过"）
+    E. SSE 问答（`/ai/chat` 的真事件流，直连 kb-ai，不经过 Java）
+      14. ★ 拒答路径**不需要模型**：空 kbIds（fail-closed）→ 200 + 结构完整的事件流，
+          事件序列逐项对上 §3.6.5，`done.rejected=true` 且 `code=40003`
+      15. 帧的**字节层面**三条：帧以空行结束、每帧只有一行 `data:`、中文原样发出
+          （不是 `\\uXXXX`）。这三条错了都不会报错，只会"前端偶发不显示"
+      16. 响应头就是 SSE 该有的：`text/event-stream` + `X-Accel-Buffering: no` + `no-transform`
+      17. ★ 有召回但本服务没有模型 → **503**（而不是"200 然后流里说失败"）。
+          这条与 E 组第 14 条是一对：**能拒答、不能生成**，两种结果分别在状态码与事件流上体现
+      18. ★ 权限反向：同一句问题换一个 deptIds → 拒答（证明 chat 里的权限过滤
+          与检索接口一致 —— 否则聊天接口会绕开部门边界把别部门的切片喂给模型）
+      19. ★ 带齐 `X-Ai-*` 三个头 → 503 的说法从"没凭据"变成"缺 LLM 实现类"，
+          且响应体里**不含明文 Key**（打码在 HTTP 边界上也成立，不只是单测里那个 `__repr__`）
 
 环境变量
     KB_AI_APP          kb-ai 地址，默认 http://127.0.0.1:8123
@@ -33,6 +45,9 @@
     KB_INTERNAL_TOKEN  共享密钥，默认取 kb-java 的 application-dev.yml（开发默认值）
     KB_ALLOW_DIRTY=1   允许在"不像临时目录"的 dataDir 上跑 B/C 组（默认拒绝）
     KB_SKIP_JAVA=1     跳过 D 组
+
+E 组里第 14~16 条**不依赖库里有没有切片**（空 kbIds 就是拒答路径），所以
+B/C 被跳过时它们照跑；第 17~19 条要先"有召回"，没跑 B/C 就 SKIP 并说明原因。
 
 【为什么数据目录要由环境变量告知，而不是从 /health 读】
 `/health` 是无鉴权端点，"这个实例在用哪个库"属于内部信息，不该往上放
@@ -122,6 +137,96 @@ def port_is_open(host: str, port: int) -> bool:
     with socket.socket() as sock:
         sock.settimeout(1.0)
         return sock.connect_ex((host, port)) == 0
+
+
+# ------------------------------------------------------------------ SSE
+
+#: 只断言"包含"：Starlette 会补 `; charset=utf-8`，把完整串写死会在换版本时变成假红。
+SSE_CONTENT_TYPE = "text/event-stream"
+
+
+def lower_headers(headers) -> dict[str, str]:
+    """响应头转成小写键的 dict。HTTP 头名不区分大小写，而各层发送时的大小写并不一致。"""
+    return {str(key).lower(): value for key, value in headers.items()}
+
+
+def read_sse(url: str, payload, headers: dict | None = None, timeout: float = 30.0):
+    """POST 一个 SSE 端点，把响应读成帧。
+
+    返回 `(状态码, 响应头(小写键), [帧], 原始文本)`。状态码非 200 时帧为空、
+    原始文本是错误体（kb-ai 的错误体是 JSON，不是事件流 —— 这正是 E 组第 17 条要断言的）。
+
+    【为什么本脚本自带一份解析器，而不复用 kb-ai/tests/sse_parse.py】
+    真机验收的价值在于**独立**：与单测共用同一份解析器的话，解析器自身的宽容
+    会让两边一致地"通过"，这一层就白验了。而且这里要断言的比"能解回来"更硬 ——
+    帧以空行结束、每帧只有一行 `data:`、中文没被转义，这些是**字节层面**的事实，
+    任何一个"宽容"的解析器都会替它掩盖掉（详见 `run_e_group`）。
+
+    【读到 done/error 就主动收尾】
+    事件流是长连接，服务端不会关。等"对端关闭"再返回就是等一个永远不来的 EOF，
+    所以看到 `done` 或 `error` 之后的那一行空行就 break。
+    """
+    data = json.dumps(payload, ensure_ascii=False).encode("utf-8")
+    hdrs = {"Content-Type": "application/json; charset=utf-8"}
+    hdrs.update(headers or {})
+    request = urllib.request.Request(url, data=data, headers=hdrs, method="POST")
+
+    try:
+        response = urllib.request.urlopen(request, timeout=timeout)
+    except urllib.error.HTTPError as exc:
+        return exc.code, lower_headers(exc.headers), [], exc.read().decode("utf-8", "replace")
+    except Exception as exc:  # 连不上
+        return 0, {}, [], f"{type(exc).__name__}: {exc}"
+
+    status = response.status
+    headers_out = lower_headers(response.headers)
+    frames: list[dict] = []
+    chunks: list[str] = []
+    current: dict = {}
+    try:
+        while len(frames) < 200:
+            raw_line = response.readline()
+            if not raw_line:
+                break
+            line = raw_line.decode("utf-8", "replace")
+            chunks.append(line)
+            stripped = line.rstrip("\r\n")
+            if stripped == "":  # 空行 = 帧结束
+                if current:
+                    frames.append(current)
+                    if current.get("event") in ("done", "error"):
+                        break
+                    current = {}
+                continue
+            if stripped.startswith(":"):  # 注释帧（心跳）
+                continue
+            field, _, value = stripped.partition(":")
+            if value.startswith(" "):
+                value = value[1:]
+            if field == "event":
+                current["event"] = value
+            elif field == "data":
+                # 按规范，同帧多个 data: 会被**用 \n 拼起来** —— 这里保留成列表，
+                # 好让 `_payload` 按同一条规则还原，也让"是不是只有一行"可断言。
+                current.setdefault("data", []).append(value)
+    except Exception as exc:
+        chunks.append(f"\n<读流中断：{type(exc).__name__}: {exc}>\n")
+    finally:
+        response.close()
+
+    return status, headers_out, frames, "".join(chunks)
+
+
+def _payload(frame: dict):
+    """把帧的多个 `data:` 行按 EventSource 的规则拼起来解析；解不出来返回 None。"""
+    try:
+        return json.loads("\n".join(frame.get("data") or []))
+    except ValueError:
+        return None
+
+
+def _event_names(frames: list[dict]) -> list[str]:
+    return [str(frame.get("event")) for frame in frames]
 
 
 # ------------------------------------------------------------------ 桩 Java（收回调）
@@ -260,12 +365,19 @@ def main() -> int:
                 embedding.get("configured") is False and embedding.get("provider") == "none",
                 f"provider={embedding.get('provider')} configured={embedding.get('configured')}",
             )
+            llm = health.get("llm") or {}
+            check(
+                "health 如实暴露 llm 能力（未接时 configured=false）——它与 embedding 是两件事",
+                llm.get("configured") is False and llm.get("provider") == "none",
+                f"provider={llm.get('provider')} configured={llm.get('configured')}",
+            )
             print(f"         store={health.get('store')} bm25TokenCache={health.get('bm25TokenCache')}")
             print(f"         KB_AI_DATA_DIR={data_dir or '（未提供）'}")
         else:
             check("health 是 JSON", False, str(health)[:200])
 
-        if not (scratch or KB_ALLOW_DIRTY):
+        ran_store_groups = bool(scratch or KB_ALLOW_DIRTY)
+        if not ran_store_groups:
             group("B/C. ingest 与检索")
             skip(
                 "整个 B/C 组",
@@ -276,6 +388,11 @@ def main() -> int:
             )
         else:
             run_b_and_c(stub, fixtures, health or {})
+
+        # ---------------------------------------------------------- E
+        # 放在 D 前面：E 只依赖 kb-ai（被测对象），D 依赖另一台服务；
+        # 把依赖外部服务的组放最后，D 被 SKIP 时前面的结论仍然完整。
+        run_e_group(ran_store_groups)
 
         # ---------------------------------------------------------- D
         group("D. 与真 Java 的契约（#36 回调）")
@@ -432,6 +549,189 @@ def run_b_and_c(stub: StubJava, fixtures: dict[str, Path], health: dict) -> None
     })
     check("空 deptIds → 400（它是权限过滤的唯一依据，没有安全解释）", status == 400,
           f"status={status} body={body}")
+
+
+def run_e_group(has_data: bool) -> None:
+    """`/ai/chat` 的真事件流。
+
+    【本组最重要的一对反差】
+    同一个接口，**能不能做这件事决定结果落在哪里**：
+      - 没有模型 + 没召回 → 200，流里明确说"拒答"（`done.rejected=true`，`code=40003`）；
+      - 没有模型 + 有召回 → **503**，连流都不开。
+    如果实现成"先开流、再在流里报错"，第一种情况会变成"200 里躺着一个错误"，
+    而 Java 侧拿不到状态码就只能当"已开始"处理。所以这两条必须一起验。
+    """
+    group("E. SSE 问答（/ai/chat 的真事件流，不经过 Java）")
+    url = f"{KB_AI_APP}/ai/chat"
+    trace = "live-chat-trace"
+
+    # ---------------- E1 拒答路径：空 kbIds（fail-closed）----------------
+    # 不依赖库里有没有切片，所以 B/C 被跳过时这条照跑。
+    status, headers, frames, raw = read_sse(
+        url,
+        {
+            "question": "年假有几天",
+            "deptIds": ["1001"],
+            "kbIds": [],
+            "sessionId": "7001",
+            "messageId": "900100000000000001",
+            "retrievalMode": "bm25",
+        },
+        {"X-Trace-Id": trace},
+    )
+    check(
+        "空 kbIds 的问答 → 200 + 事件流（fail-closed：不是报错，更不是「不限库」）",
+        status == 200 and bool(frames),
+        f"status={status} frames={len(frames)} raw={raw[:160]!r}",
+    )
+    if status != 200 or not frames:
+        return
+
+    expected = ["start", "stage", "retrieval", "stage", "delta", "done"]
+    check(
+        "拒答的事件序列就是 §3.6.5 里的那六个，顺序一致",
+        _event_names(frames) == expected,
+        f"实际={_event_names(frames)}",
+    )
+
+    # start / retrieval / delta / done 各只出现一次，所以按名字取不会撞；
+    # 有两个 stage（retrieving + grading），这里不读它，撞了也无所谓。
+    by_name = dict(zip(_event_names(frames), (_payload(frame) for frame in frames)))
+
+    done = by_name.get("done") or {}
+    check(
+        "done 明确说了这是拒答（rejected=true + code=40003 —— Java 的拒答率就是拿这个码算的）",
+        done.get("rejected") is True and done.get("code") == 40003,
+        str(done),
+    )
+
+    check(
+        "拒答的 delta 正文逐字是「未找到相关依据」（前端不需要为它特判）",
+        (by_name.get("delta") or {}).get("text") == "未找到相关依据",
+        repr((by_name.get("delta") or {}).get("text")),
+    )
+
+    start = by_name.get("start") or {}
+    check(
+        "start 带上了本次的 sessionId/messageId，且 traceId 与入站头一致（透传）",
+        start.get("sessionId") == "7001"
+        and start.get("messageId") == "900100000000000001"
+        and start.get("traceId") == trace,
+        str(start),
+    )
+
+    check(
+        "retrieval 事件发了、且 segments 是空列表（空 kbIds 是「查了没结果」，不是「没查」）",
+        (by_name.get("retrieval") or {}).get("segments") == [],
+        str(by_name.get("retrieval")),
+    )
+
+    # ---- 字节层面的三条：宽容的解析器会把它们掩盖掉，所以必须单独断言 ----
+    blocks = [block for block in raw.split("\n\n") if block.strip()]
+    single_data_line = all(
+        sum(1 for line in block.splitlines() if line.startswith("data:")) == 1 for block in blocks
+    )
+    check(
+        "帧以空行结束、且每帧只有一行 data:（SSE 那两条「错了不报错」的规则）",
+        raw.endswith("\n\n") and len(blocks) == len(frames) and single_data_line,
+        f"结尾={raw[-4:]!r} blocks={len(blocks)} frames={len(frames)} 单行data={single_data_line}",
+    )
+
+    escaped = "\\u672a"  # "未" 的 JSON 转义形态
+    check(
+        "中文原样发出、不是 \\uXXXX 转义（Java 只搬字节不解析，日志里要能直接读）",
+        "未找到相关依据" in raw and escaped not in raw,
+        f"含明文={'未找到相关依据' in raw} 含转义={escaped in raw}",
+    )
+
+    check(
+        "响应头就是 SSE 该有的：text/event-stream + X-Accel-Buffering: no + no-transform",
+        SSE_CONTENT_TYPE in str(headers.get("content-type", ""))
+        and headers.get("x-accel-buffering") == "no"
+        and "no-transform" in str(headers.get("cache-control", "")),
+        f"content-type={headers.get('content-type')} "
+        f"x-accel-buffering={headers.get('x-accel-buffering')} "
+        f"cache-control={headers.get('cache-control')}",
+    )
+
+    # ---------------- 以下三条要先"有召回" ----------------
+    if not has_data:
+        skip(
+            "E 组第 17~19 条（有召回时的 503 / 权限反向 / 带头凭据）",
+            "B/C 组没跑（没能在临时库上 ingest），库里没有可召回的切片，构造不出「有召回」的前提",
+        )
+        return
+
+    recalled = {
+        "question": "年假有几天",
+        "deptIds": ["1001"],
+        "kbIds": ["5001"],
+        "sessionId": "7002",
+        "messageId": "900100000000000002",
+        "retrievalMode": "bm25",
+    }
+
+    # ---------------- E2 有召回但没有模型 → 503（而不是一条坏掉的流）----------------
+    health = call("GET", f"{KB_AI_APP}/health")[1] or {}
+    if ((health.get("llm") or {}).get("configured")) is True:
+        skip(
+            "有召回但没有模型 → 503",
+            f"这台 kb-ai 真的配了模型（/health.llm.configured=true），这条对该实例不适用",
+        )
+    else:
+        status, _, frames, raw = read_sse(url, recalled)
+        check(
+            "★ 有召回但没有模型 → 503（不是「200 然后流里说失败」）",
+            status == 503 and frames == [],
+            f"status={status} frames={len(frames)} raw={raw[:120]!r}",
+        )
+        body = json.loads(raw) if raw else {}
+        message = str(body.get("message"))
+        check(
+            "503 的 error=llm_not_configured，且文案是「没凭据」那一支（给出两条配置路径）",
+            body.get("error") == "llm_not_configured"
+            and "未接任何大模型" in message
+            and "还没有任何 LLM 实现类" not in message
+            and "X-Ai-Api-Key" in message
+            and "KB_AI_LLM_PROVIDER" in message,
+            f"error={body.get('error')} message={message[:150]!r}",
+        )
+
+    # ---------------- E3 ★ 权限反向：chat 里的权限过滤必须与检索一致 ----------------
+    status, _, frames, _ = read_sse(url, dict(recalled, deptIds=["1002"]))
+    done = {}
+    for frame in frames:
+        if frame.get("event") == "done":
+            done = _payload(frame) or {}
+    check(
+        "★ 换个部门问同一句 → 拒答（chat 的权限过滤与检索一致，不把别部门的切片喂给模型）",
+        status == 200 and done.get("rejected") is True and done.get("code") == 40003,
+        f"status={status} done={done}",
+    )
+
+    # ---------------- E4 ★ 带齐 X-Ai-* 头：文案变成「缺实现」，且不泄露明文 Key ----------------
+    fake_key = "sk-live-verify-0123456789abcdef"
+    status, _, _, raw = read_sse(
+        url,
+        recalled,
+        {
+            "X-Ai-Api-Key": fake_key,
+            "X-Ai-Base-Url": "http://127.0.0.1:11434/v1",
+            "X-Ai-Model": "qwen2.5:7b",
+        },
+    )
+    body = json.loads(raw) if raw else {}
+    message = str(body.get("message"))
+    check(
+        "★ 带齐 X-Ai-* 三个头后，503 的说法变成「缺 LLM 实现类」（区别于「没配凭据」）",
+        status == 503 and "还没有任何 LLM 实现类" in message,
+        f"status={status} message={message[:150]!r}",
+    )
+    check(
+        "★ 响应体里不含明文 Key（打码在 HTTP 边界上同样成立，不只是单测里的 __repr__）",
+        fake_key not in raw,
+        f"明文出现={fake_key in raw}",
+    )
 
 
 def stub_requests_port(stub: StubJava) -> int:

@@ -77,15 +77,16 @@ D 组要有在跑的 nginx，否则整组判 `SKIP`。**E 组必须连真库**�
 如果 8081 上跑着别人的旧构建，断言会全红而且看不出为什么）。
 先 `Get-NetTCPConnection -LocalPort 8081` 看一眼，或直接 `KB_APP` 指到别的端口。
 
-### `kb_ai_live.py` —— kb-ai（Python 侧）的解析 / 切片 / 检索 / 回调（通过 30 / 0 跳过）
+### `kb_ai_live.py` —— kb-ai（Python 侧）的解析 / 切片 / 检索 / 回调 / SSE 问答（通过 42 / 0 失败 / 1 跳过）
 
 **2026-10-16 新增。** 这是目前唯一验 **Python 服务**的脚本，其余十四个都在验 Java 与前端。
 
 | 组 | 验什么 |
 |-|-|
-| A | `/health` 200，且**如实暴露能力**（未接 embedding 时 `provider=none`、`configured=false`） |
+| A | `/health` 200，且**如实暴露能力**：`embedding` 与 `llm` 两条各自 `provider=none` / `configured=false` |
 | B | 真 md/docx/pdf 进 → 真切片落库 → 真回调。脚本**自己起一个桩 Java 收回调**，断言 `status`/`chunkCount`/`indexVersion`/`X-Internal-Token`/traceId |
 | C | 直连检索：bm25 命中、**★ 换个 deptIds 必须查不到**、空 kbIds fail-closed、`vector`/`hybrid` 503、`auto` 400、空 deptIds 400 |
+| E | **SSE 问答**（直连 `/ai/chat`）：拒答路径 200 + 六个事件顺序一致 + `code=40003`；**帧以空行结束、每帧单行 `data:`、中文非 `\uXXXX` 转义**；SSE 响应头；**有召回但没模型 → 503**；**★ 换 deptIds → 拒答**（权限反向）；带齐 `X-Ai-*` 头 → 文案变"缺实现类"且**响应体不含明文 Key** |
 | D | **打真 Java 后端**：同一份 `#36` 报文 → 200 + `code=0` + `accepted=false/DOC_NOT_FOUND`；错误密钥 → 401 |
 
 ```bash
@@ -94,7 +95,7 @@ KB_AI_APP=http://127.0.0.1:8000 KB_AI_DATA_DIR=/tmp/kbai-data python tools/verif
 KB_SKIP_JAVA=1 python tools/verify/kb_ai_live.py    # 后端没起时跳过 D 组
 ```
 
-三条要知道的：
+六条要知道的：
 
 - **D 组用不存在的 `docId`**（`999999999999999999`），Java 侧只 `selectById` 后返回，
   **一行都不会写库** —— 所以可以放心打真后端。这条验的是"两边的字段名与请求头真的对得上"，
@@ -104,6 +105,14 @@ KB_SKIP_JAVA=1 python tools/verify/kb_ai_live.py    # 后端没起时跳过 D �
   kb-ai 的库、而 **kb-ai 没有删除接口** —— 不确认"验的是临时库"就不动手。
   它是环境变量而不是从 `/health` 读的：`/health` 无鉴权，"这个实例在用哪个库"属于内部信息，
   服务只把它打在启动日志里。
+- **E 组只有第 14~16 条不依赖库里有没有切片**（空 `kbIds` 走的就是拒答路径），
+  所以 B/C 被跳过时那三条照跑，第 17~19 条 SKIP 并说明原因。
+- **E 组自带一份 SSE 解析器**（不复用 `kb-ai/tests/sse_parse.py`）：真机验收的价值在于**独立**，
+  和单测共用一份解析器的话，解析器自身的宽容会让两边一致地"通过"。
+  而且它断言的比"能解回来"更硬 —— 帧结尾、`data:` 单行、中文没被转义，
+  这三条是**字节层面**的事实，任何宽容的解析器都会替它掩盖掉。
+- **E 组第 17 条会把"没有 LLM"这件事当成前提**：先读 `/health` 的 `llm.configured`，
+  如果这台实例真的配了模型，这条会 **SKIP**（说明对该实例不适用）而不是假红。
 
 ### `doc_api.py` —— `/api/doc` 的五个接口在真 MySQL 上（通过 40 / 0 跳过）
 
