@@ -37,16 +37,19 @@
           事件名序列必须是它的子序列 / 同名事件的 JSON 键集合必须一致 /
           delta 正文与 done 的 code 必须一致。
           Java 侧那份"自己产出 SSE"的实现与 Python 的有分歧时，只有这一条能发现
-    E. 「有召回」这个前提，以及两条 503 各自缺什么（需要 kb-ai 在线 + 可写的临时数据目录）
+    E. 「有召回」这个前提，以及各条路的 503 各自缺什么（需要 kb-ai 在线 + 可写的临时数据目录）
       14. 往 kb-ai ingest 一篇 md（kbId 指向本脚本建的库、deptId=1001）
       15. 直连 kb-ai 用 bm25 能召回它（**先把"有召回"这个前提证明出来**）
-      16. ★ 直连 kb-ai（bm25、有召回）→ 503 + `llm_not_configured`（缺的是模型）
+      16. ★ 直连 kb-ai（bm25、有召回）→ **按环境分支**：
+          模型已配 → 200 + 真 `delta` + `citation`；没配 → 503 + `llm_not_configured`
       17. ★ 直连 kb-ai（**显式** hybrid）→ 503 + `embedding_not_configured`
-          —— 注意这里必须显式传：不传模式已经不是 hybrid 了（见 B-0）
-      18. 两条 503 的 error 码不同 → "问答失败"不能只看状态码
-      19. ★ 不传模式 + 有召回 → 也是 `llm_not_configured` 而不是 `embedding_not_configured`：
-          这一条从正面证明 auto 真的落到了 bm25、检索真的跑通了。
-          它同时解释了"为什么换台有语料的机器跑 B 组会看到 40002"
+          —— 这条与环境无关：embedding 是另一件事，配了模型也一样
+      18. 没配模型时，两条 503 的 error 码不同 → "问答失败"不能只看状态码
+      19. ★ 不传模式 + 有召回 → 同样按环境分支（关键是**失败原因与 embedding 无关**）：
+          这一条从正面证明 auto 真的落到了 bm25、检索真的跑通了
+      20. ★ **经 Java 的生成路径**（本脚本唯一覆盖"真的答出来"的地方）：同一句问题、
+          同一个库 → 有模型时流里要有 `delta` 与 `citation`、库里 assistant 正文非空且
+          `rejected=0`；没模型时是流内 `error(40002)`。两边的口径必须与直连一致
 
 环境变量
     KB_APP          后端直连地址，默认 http://127.0.0.1:8081
@@ -218,6 +221,22 @@ def kb_ai_online():
         return False
 
 
+def kb_ai_capabilities():
+    """`/health` 里的能力现状。**E 组要靠它决定断言哪一支**。
+
+    为什么要先问它、而不是直接断"应该 503"：模型配没配是**部署事实**，
+    不是契约。同一份脚本在"接了模型"和"没接模型"两台机器上都该给出有意义的结论，
+    而不是换一台就红。`/health` 暴露这两个字段就是为了这件事。
+    """
+    try:
+        status, raw, _ = _request(AI_BASE + "/health", "GET", None, {}, 3)
+        if status != 200:
+            return {}
+        return json.loads(raw)
+    except Exception:  # noqa: BLE001
+        return {}
+
+
 def scratch_ok():
     """能不能往 kb-ai 的库里写。判据与 kb_ai_live.py 一致：目录名里带 live/scratch/temp。"""
     if not AI_DATA_DIR:
@@ -268,8 +287,16 @@ def leftovers():
 
 def main():
     ai_up = kb_ai_online()
+    caps = kb_ai_capabilities() if ai_up else {}
+    llm_up = bool((caps.get("llm") or {}).get("configured"))
     print("Java   = %s" % API_BASE)
     print("kb-ai  = %s%s" % (AI_BASE, "" if ai_up else "（不在线，B/D/E 组会 SKIP）"))
+    if not ai_up:
+        print("模型   = 未知（kb-ai 不在线）")
+    elif llm_up:
+        print("模型   = 已配置（E 组断言「能答出来」）")
+    else:
+        print("模型   = 未配置（E 组断言 503 llm_not_configured）")
 
     zhangsan = login("zhangsan")
     if not zhangsan:
@@ -279,7 +306,7 @@ def main():
 
     seed()
     try:
-        run(zhangsan, ai_up)
+        run(zhangsan, ai_up, llm_up)
     finally:
         cleanup()
         group("F. 清理复核（自建自清）")
@@ -293,7 +320,7 @@ def main():
     return 1 if _failed else 0
 
 
-def run(zhangsan, ai_up):
+def run(zhangsan, ai_up, llm_up=False):
     # -------------------------------------------------------------- A
     group("A. 开流之前就该拒绝的（一个字节都不写）")
     status, _, _, raw = chat({"question": QUESTION}, None)
@@ -342,7 +369,7 @@ def run(zhangsan, ai_up):
              "而 kb-ai 没有删除接口，所以默认拒绝。要用它就把 kb-ai 起在临时目录上并把目录告诉本脚本，"
              "或显式 KB_ALLOW_DIRTY=1。" % (AI_DATA_DIR or "未提供"))
     else:
-        run_recall_failure(zhangsan)
+        run_recall_failure(zhangsan, llm_up)
 
 
 def run_short_circuit(zhangsan):
@@ -550,8 +577,13 @@ def run_contract_compare(short_circuit):
           "Java=%s kb-ai=%s" % (java_done, ai_done))
 
 
-def run_recall_failure(zhangsan):
-    """证明"有召回"这个前提成立，并说清两条 503 各自缺什么。"""
+def run_recall_failure(zhangsan, llm_up):
+    """证明「有召回」这个前提成立，并按**当前能力**断言每条路该有的结果。
+
+    ★ 这一组刻意分两支：模型配没配是**部署事实**，不是契约。
+      同一份脚本要在"接了模型"和"没接模型"两台机器上都给出有意义的结论 ——
+      把环境事实写成断言，换台机器就会无意义地变红（B 组上一版就吃过这个亏）。
+    """
     workspace = tempfile.mkdtemp(prefix="chatstream-live-")
     try:
         md = os.path.join(workspace, "年假制度.md")
@@ -577,39 +609,103 @@ def run_recall_failure(zhangsan):
         check("直连 kb-ai 用 bm25 能召回刚 ingest 的切片（先把「有召回」这个前提证明出来）",
               status == 200 and bool(segments), "HTTP=%s segments=%s" % (status, len(segments or [])))
 
-        # ① bm25 + 有召回 → 缺的是**模型**
-        status_bm25, _, _, raw_bm25 = read_sse(AI_BASE + "/ai/chat", {
+        # ① bm25 + 有召回：模型在就真答，不在就报缺模型
+        status_bm25, _, frames_bm25, raw_bm25 = read_sse(AI_BASE + "/ai/chat", {
             "question": RECALL_QUESTION, "deptIds": ["1001"], "kbIds": [str(KB_ID)],
             "retrievalMode": "bm25",
         })
-        check("★ 直连 kb-ai（bm25、有召回）→ 503 + llm_not_configured（这一步缺的确实是模型）",
-              status_bm25 == 503 and "llm_not_configured" in str(raw_bm25),
-              "HTTP=%s raw=%s" % (status_bm25, str(raw_bm25)[:140]))
+        parsed_bm25 = frames_of(frames_bm25)
+        if llm_up:
+            check("★ 直连 kb-ai（bm25、有召回、模型已配）→ 200 + 真 delta + citation",
+                  status_bm25 == 200
+                  and "delta" in events(parsed_bm25) and "citation" in events(parsed_bm25),
+                  "HTTP=%s 事件=%s" % (status_bm25, events(parsed_bm25)))
+        else:
+            check("★ 直连 kb-ai（bm25、有召回）→ 503 + llm_not_configured（缺的确实是模型）",
+                  status_bm25 == 503 and "llm_not_configured" in str(raw_bm25),
+                  "HTTP=%s raw=%s" % (status_bm25, str(raw_bm25)[:140]))
 
-        # ② **显式**要 hybrid → 缺的是 embedding。
-        #   ★ 这里必须显式传：⑮ 定案后"不传模式"已经不等于 hybrid 了（见下一条）。
+        # ② **显式**要 hybrid → 缺的是 embedding。这条与环境无关：
+        #   ★ 必须显式传 —— ⑮ 定案后"不传模式"已经不等于 hybrid 了（见下一条）。
         status_hybrid, _, _, raw_hybrid = read_sse(AI_BASE + "/ai/chat", {
             "question": RECALL_QUESTION, "deptIds": ["1001"], "kbIds": [str(KB_ID)],
             "retrievalMode": "hybrid",
         })
-        check("★ 直连 kb-ai（**显式** hybrid）→ 503 + embedding_not_configured",
+        check("★ 直连 kb-ai（**显式** hybrid）→ 503 + embedding_not_configured（与配没配模型无关）",
               status_hybrid == 503 and "embedding_not_configured" in str(raw_hybrid),
               "HTTP=%s raw=%s" % (status_hybrid, str(raw_hybrid)[:140]))
 
-        check("★ 两条 503 的原因不同（缺模型 vs 缺 embedding）—— 所以「问答失败」不能只看状态码",
-              "llm_not_configured" in str(raw_bm25) and "embedding_not_configured" in str(raw_hybrid))
+        if not llm_up:
+            check("★ 两条 503 的原因不同（缺模型 vs 缺 embedding）—— 「问答失败」不能只看状态码",
+                  "llm_not_configured" in str(raw_bm25) and "embedding_not_configured" in str(raw_hybrid))
 
-        # ③ ★ 不传模式 + 有召回 → 缺的同样是**模型**，不是 embedding。
-        #   这一条从正面证明 auto 真的落到了 bm25、检索真的跑通了；也解释了
-        #   "换台有语料的机器跑 B 组会看到 40002"—— 那是缺模型，不是缺 embedding。
-        status_auto, _, _, raw_auto = read_sse(AI_BASE + "/ai/chat", {
+        # ③ 不传模式 + 有召回：证明 auto 落到 bm25 且检索跑通了（失败原因必须与 embedding 无关）
+        status_auto, _, frames_auto, raw_auto = read_sse(AI_BASE + "/ai/chat", {
             "question": RECALL_QUESTION, "deptIds": ["1001"], "kbIds": [str(KB_ID)],
         })
-        check("★ 不传模式 + 有召回 → llm_not_configured（auto 落到 bm25 且检索跑通了）",
-              status_auto == 503 and "llm_not_configured" in str(raw_auto),
-              "HTTP=%s raw=%s" % (status_auto, str(raw_auto)[:140]))
+        parsed_auto = frames_of(frames_auto)
+        if llm_up:
+            check("★ 不传模式 + 有召回 → 200 + 真 delta（auto 落到 bm25 且检索跑通了）",
+                  status_auto == 200 and "delta" in events(parsed_auto),
+                  "HTTP=%s 事件=%s" % (status_auto, events(parsed_auto)))
+        else:
+            check("★ 不传模式 + 有召回 → llm_not_configured（**不是** embedding 的错）",
+                  status_auto == 503 and "llm_not_configured" in str(raw_auto),
+                  "HTTP=%s raw=%s" % (status_auto, str(raw_auto)[:140]))
+
+        run_generate_through_java(zhangsan, llm_up)
     finally:
         shutil.rmtree(workspace, ignore_errors=True)
+
+
+def run_generate_through_java(zhangsan, llm_up):
+    """★ 经 Java 的**生成**路径 —— 本脚本唯一覆盖"真的答出来"的地方。
+
+    为什么放在 E 组而不是 B 组：这里是**刚证明完"有召回"**的位置。
+    B 组跑在 ingest 之前，那时 kb-ai 库里对这个范围一条切片都没有，只能走到拒答。
+
+    断言的是"两边口径一致"：直连 kb-ai 能答，经 Java 也必须能答；
+    直连 503，经 Java 就必须是流内 `error(40002)`。**不一致就说明透传或落库有问题**。
+    """
+    session_id = create_session(zhangsan, [str(KB_ID)])
+    if not check("E-20 先建一个会话（跑完能确定地删掉）", session_id is not None):
+        return
+
+    status, headers, frames, raw = chat(
+        {"sessionId": str(session_id), "question": RECALL_QUESTION, "kbIds": [str(KB_ID)]}, zhangsan
+    )
+    parsed = frames_of(frames)
+    kinds = events(parsed)
+
+    if llm_up:
+        check("★ E-20 经 Java 的生成路径 → 200 + delta + citation + done(rejected=false)",
+              status == 200 and "delta" in kinds and "citation" in kinds
+              and (payload_of(parsed, "done") or {}).get("rejected") is False,
+              "HTTP=%s 事件=%s" % (status, kinds))
+        answer = scalar("SELECT CONCAT(IFNULL(content,'NULL'), '|', rejected, '|', IFNULL(latency_ms,'NULL')) "
+                        "FROM chat_message WHERE session_id = %s AND role = 'assistant';" % session_id)
+        check("★ 库里 assistant 的正文非空、rejected=0、latency_ms 有值（不是占位行）",
+              answer is not None and not answer.startswith("NULL|") and "|0|" in answer
+              and not answer.endswith("|NULL"),
+              "实际=%s" % answer)
+    else:
+        check("★ E-20 没有模型时经 Java → 流内 error(40002)（与直连的 503 同源）",
+              status == 200 and kinds == ["error"]
+              and (payload_of(parsed, "error") or {}).get("code") == 40002,
+              "HTTP=%s 事件=%s" % (status, kinds))
+
+    # 检索记录的 hit 口径与上面那个分支连在一起，**要分开断言不要说成一件事**：
+    #   - 答成了：Java 从流里读到了 `retrieval` 事件 → hit=1；
+    #   - 没有模型（开流前就 503）：Java 一帧都没收到，**它不知道有没有召回** → 记 0。
+    # 后者是已知缺口（统计看板会把这种"没答成"的轮次算成未命中），不是本次要修的东西；
+    # 这里把它**如实钉住**，免得日后有人以为 hit 恒等于"检索有没有命中"。
+    hit = scalar("SELECT hit FROM ai_retrieval_log WHERE trace_id = '%s' AND session_id = %s;"
+                 % (TRACE, session_id))
+    if llm_up:
+        check("★ 这一轮的检索日志 hit=1（有召回的问答必须进统计）", hit == "1", "实际=%s" % hit)
+    else:
+        check("开流前就失败时 hit 记 0（Java 拿不到 retrieval 事件，已知缺口）",
+              hit == "0", "实际=%s" % hit)
 
 
 if __name__ == "__main__":
