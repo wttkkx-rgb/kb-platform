@@ -251,6 +251,7 @@ curl --noproxy '*' http://127.0.0.1/api/health
 | 问答接口 `POST /api/ai/chat`（SSE 流式，§3.6.5） | ✅ **两侧都实现了**（2026-10-16）。Java 侧 `AiProxyController` → `ChatStreamService`：鉴权 → 会话归属 → 算可见范围 → 落 user 消息 + assistant 占位行（拿到雪花 `messageId` 传给 Python，待定项 ⑭）→ 在请求线程上把 Python 的 SSE **原样搬字节**透传 → 边透传边解析 → 落库 assistant 消息 + 引用 + `last_message_at` + 检索日志。真机 **44 通过 / 0 失败 / 0 跳过**。**两条边界**：① 可见范围为空时 Java 自己产出拒答流（四帧、无 `stage`），其余流全由 kb-ai 产出；② 没接模型时**有召回的那一轮仍是流内 `error(40002)`** —— 那是**缺模型**，不是缺 embedding（⑮ 定案后 `auto` 不再在检索那一步死掉，见下一行）。接上模型后已能真答出内容，见下下行 |
 | `retrievalMode=auto` 由谁挑（待定项 ⑮） | ✅ **2026-10-17 定案为方案 B：由 kb-ai 按自己的能力挑**。`auto`/不传 → 有 embedding 走 `hybrid`、没有走 `bm25`，并记一条 INFO 说明挑了哪条、为什么；**显式** `vector`/`hybrid` 仍然 503 不降级（"点名要了就必须给或者报错"）。`auto` 也从"400 不认识"变成合法值 —— 上一轮那句"由 Java 解析成具体模式再传下来"的注释与 Java 的实际做法（省略字段）本来就不一致。**这一条让经 Java 的问答第一次在真机上跑到了 kb-ai 的真实产出**（六帧拒答流，库里 `rejected=1`、检索日志 `0\|1`）。判据：`chat_stream.py` 的 B-0 与 E-19 |
 | 大模型实现类（`KB_AI_LLM_PROVIDER=openai`） | ✅ **2026-10-17 接入**（`app/llm/openai_compat.py`）：OpenAI 兼容的 `POST {base_url}/chat/completions` + `stream:true`，一处覆盖 OpenAI / DeepSeek / 通义 / vLLM / Ollama。`llm_provider=none`（默认）时**只要请求头带齐 `X-Ai-*`（每用户 Key）照样走真实现** —— 这是 ⑬ 方案 A 能生效的前提；两者都没有才 503。真机证据：经 Java 问一句 → `delta`×2 + `citation` + `done(rejected=false)`，库里正文是真实答案、`latency_ms=69`、检索日志 `hit=1`。**四个"错了不报错"的地方都有断言+变异**：帧被 TCP 切开、上游 200 但零增量（判成失败而不是空回答）、报错回显明文 Key、`base_url` 少/多一层 `/v1` |
+| 每用户 Key 代传（待定项 ⑬） | ✅ **2026-10-17 定案方案 A 并落地**：`/api/ai/chat` 出站时由 Java 把 `user_ai_config` 里的凭据解出来，挂三个头 `X-Ai-Api-Key` / `X-Ai-Base-Url` / `X-Ai-Model`。三条硬口径：① **没配就一个头都不发**（不是发空串），由 kb-ai 回落到它的 `KB_AI_LLM_*`；② **只有 `/ai/chat` 带**（`ingest` 用 embedding、`retrieve` 不碰模型，且那可能是另一把 Key）；③ **配了但解不开报 `40006`，不静默回落** —— 否则用户以为在花自己的额度。凭据在 `AiClient#chat` 里是**必填参数**（不留两参重载，忘传就编译不过）。10 条测试 + **6 个变异全部验证**；真机另跑过一轮（真 MySQL 密文 → 解密 → 出站头，14 条全过，含"Java 日志里没有明文 Key"）。**已知瑕疵**：`40006` 的 httpStatus 按约定是 200，所以"未配置/解不开"在问答接口上表现为 `200 + JSON`，前端必须先看 `Content-Type` 再决定要不要当流读 |
 | `POST /api/ai/chat` 的失败分两种形态 | ✅ **开流前**：HTTP 状态码 + JSON（参数错 `10001` / 会话不存在 `10004` / 不是我的 `10003`，与 `/api/chat/sessions/**` 一致）；**开流后**：流内 `error` 事件（`40001` / `40002`），且**保留已输出的正文**。这里有个真机踩出来的坑：客户端按 §3.6.5 带 `Accept: text/event-stream` 时，全局 `@ExceptionHandler` 的返回值过不了 Spring 的内容协商（没有能把 `Result` 写成事件流的转换器）→ 变成 500 + 容器默认错误页、响应体里连 `code` 都没有。所以 `/api/ai` 用一个**局部**异常处理器自己写 JSON（映射仍复用全局的 `render`），有两条回归测试 + 两个变异钉着 |
 | 向量检索（`vector` / `hybrid` 模式） | ⚠️ **是个插槽，不是实现**。没配 embedding 时明确返回 **503 + `embedding_not_configured`**，**不降级成 BM25** —— 降级会让"我要的是混合检索、为什么结果这么差"变成一个查不出来的问题（调用方拿到 200，无从知道排序来自另一条通道）。接法见 `kb-ai/README.md` 的「接入 embedding」 |
 
@@ -259,7 +260,7 @@ curl --noproxy '*' http://127.0.0.1/api/health
 
 ## 验证脚本
 
-自动化部分：`cd kb-java && mvn test`，**426 条**（含 actuator 暴露面、登录限流、客户端 IP 解析、
+自动化部分：`cd kb-java && mvn test`，**436 条**（含 actuator 暴露面、登录限流、客户端 IP 解析、
 改密流程、知识库 CRUD、知识库授权、内部回调闸门、内部回调 `#36`/`#37`（30 条）、
 文档接口 `/api/doc`（41 条真 HTTP + 7 条桩）、
 会话与检索调试 `/api/chat/sessions*`、`POST /api/ai/retrieve`（36 条真 HTTP + 6 条 JSON 编解码 +
