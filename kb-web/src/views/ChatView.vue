@@ -4,11 +4,17 @@ import { chatStream } from '@/api/sse'
 import { newTraceId } from '@/utils/trace'
 
 /**
- * 智能问答。走 `POST /api/ai/chat` 的 SSE 流（文档 3.6.5），**后端还没实现**。
+ * 智能问答。走 `POST /api/ai/chat` 的 SSE 流（文档 3.6.5）。
  *
- * 这一页照样把流式渲染写完整，原因：SSE 的解析逻辑（sse.js）是最容易写错的部分，
- * 先把它和 UI 一起落下来，后端接口一上线就能真跑，不用回头再补。
- * 现在点发送会拿到 404，界面上会明说"接口没实现"。
+ * 后端 `AiProxyController → ChatStreamService` 已实现（2026-10-16），kb-ai 侧 2026-10-17
+ * 接上了大模型实现类，所以这一页现在是能真答的 —— 前提是**模型配好了**：
+ * 要么管理员配了系统级 `KB_AI_LLM_*`，要么自己在「我的 AI 设置」里填了 Key
+ * （后者由 Java 出站时挂 `X-Ai-*` 头代传，待定项 ⑬ 的方案 A）。
+ *
+ * 两个"看起来成功、其实什么也没有"的分支在这一页要显式处理掉：
+ * ① 没配模型 → 有召回的那一轮是**流内 `error(40002)`**（已输出的正文要保留）；
+ * ② 没配 Key 且密文解不开 → 是 **HTTP 200 + JSON 的 40006**，不是流。
+ *    后者由 `sse.js` 按 Content-Type 挡下来，这里把它翻成"去设置里填 Key"。
  */
 
 const question = ref('')
@@ -53,7 +59,10 @@ async function send() {
       ? kbIds.value.split(',').map((s) => s.trim()).filter(Boolean)
       : undefined,
     topK: 5,
-    retrievalMode: 'hybrid',
+    // `auto` = 让服务端挑（待定项 ⑮ 的方案 B：有 embedding 走 hybrid、没有走 bm25）。
+    // **不要写死 hybrid**：本机没接 embedding 时它会 503（`embedding_not_configured`），
+    // 表现是"每次提问都失败"，而这个失败跟问题本身无关。
+    retrievalMode: 'auto',
     enableRerank: true,
   }
 
@@ -82,11 +91,15 @@ async function send() {
   } catch (e) {
     if (e?.name === 'AbortError') {
       errorText.value = '已手动停止'
-    } else if (e?.status === 404 || e?.code === 10004) {
-      // 用状态码判，不用字符串匹配（sse.js 会把 status / code 挂出来）
-      errorText.value = 'POST /api/ai/chat 尚未实现（后端返回 404）'
+    } else if (e?.code === 40006) {
+      // 没配 Key、或配了但那串密文解不开（服务端主密钥换过）。两种情况的动作一样：
+      // 去设置里重填一遍。它是一条 **HTTP 200 + JSON**，不是流 —— 由 sse.js 按
+      // Content-Type 拦下来；拦不住的话界面会是静默空白，没有任何提示
+      errorText.value = `${e?.displayMessage || '尚未配置 API Key'}（可在「我的 AI 设置」里填写）`
     } else if (e?.status === 401) {
       errorText.value = '登录已过期，请重新登录后再问'
+    } else if (e?.status === 404 && e?.code === 10004) {
+      errorText.value = '会话不存在（可能已在别的标签页被删掉了）'
     } else {
       errorText.value = e?.displayMessage || e?.message || '问答失败'
     }
@@ -121,16 +134,9 @@ function scrollToEnd() {
       />
     </div>
 
-    <div class="not-implemented">
-      <code>POST /api/ai/chat</code>（SSE 流式）尚未实现，且它依赖的 <code>kb-ai</code>
-      （Python AI 服务）目录还没建。现在点发送只会拿到 404。前端这一页是按文档 3.6.5 的事件协议
-      （<code>start</code> / <code>stage</code> / <code>retrieval</code> / <code>delta</code> /
-      <code>citation</code> / <code>done</code> / <code>error</code>）写好的，接口上线即可直接用。
-    </div>
-
     <div ref="outputRef" class="output">
       <div v-if="!hasOutput && !errorText" class="placeholder muted">
-        这里会显示答案。没有输出的时候，说明后端接口还没实现。
+        这里会显示答案。没有召回到任何片段时，后端会直接回一句「未找到相关依据」。
       </div>
 
       <div v-if="stages.length" class="stages">
@@ -141,9 +147,16 @@ function scrollToEnd() {
 
       <div v-if="retrieval.length" class="block">
         <div class="block-title">召回片段（{{ retrieval.length }}）</div>
+        <!-- `retrieval` 事件**刻意不带切片正文**（kb-ai 侧写死的：正文只经 citation 的
+             snippet 出去一次，见 app/chat/pipeline.py 的 _retrieval_item）。
+             所以这里显示的是"召回了哪几段"，不是内容本身 -->
         <div v-for="(seg, i) in retrieval" :key="i" class="segment">
           <span class="score">{{ seg.score != null ? Number(seg.score).toFixed(3) : '-' }}</span>
-          <span>{{ seg.content || seg.text }}</span>
+          <span>
+            {{ seg.docTitle || seg.docId }}
+            <span v-if="seg.headingPath" class="muted">· {{ seg.headingPath }}</span>
+            <span v-if="seg.pageNo" class="muted">· 第 {{ seg.pageNo }} 页</span>
+          </span>
         </div>
       </div>
 
@@ -152,9 +165,14 @@ function scrollToEnd() {
       <div v-if="citations.length" class="block">
         <div class="block-title">引用来源</div>
         <ol class="citations">
-          <li v-for="(c, i) in citations" :key="i">
-            {{ c.docName || c.documentName || '文档' }}
-            <span v-if="c.segmentId" class="muted">#{{ c.segmentId }}</span>
+          <!-- 字段名按 §3.6.5 的 citation 契约：index / docId / docTitle / headingPath /
+               pageNo / segmentId / snippet。原先这里读的是 docName / documentName，
+               那两个键**契约里不存在**，于是永远显示兜底的「文档」 -->
+          <li v-for="(c, i) in citations" :key="c.index ?? i">
+            {{ c.docTitle || c.docId || '文档' }}
+            <span v-if="c.headingPath" class="muted">· {{ c.headingPath }}</span>
+            <span v-if="c.pageNo" class="muted">· 第 {{ c.pageNo }} 页</span>
+            <div v-if="c.snippet" class="muted snippet">{{ c.snippet }}</div>
           </li>
         </ol>
       </div>
@@ -263,6 +281,10 @@ function scrollToEnd() {
   padding-left: 20px;
   font-size: 13px;
   line-height: 1.9;
+}
+
+.snippet {
+  font-size: 12px;
 }
 
 .foot {

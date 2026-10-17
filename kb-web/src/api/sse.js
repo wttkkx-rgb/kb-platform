@@ -59,6 +59,30 @@ export async function chatStream(payload, handlers = {}) {
       detail: (body ? JSON.stringify(body) : raw).slice(0, 300),
     })
   }
+
+  // ★ HTTP 200 不等于"这就是一条流"。业务码 40006（没配 API Key / 密文解不开）
+  //   按全项目约定 httpStatus 是 200，body 是 JSON，**不是** SSE。
+  //   不判 Content-Type 的后果不是报错，而是**界面静默空白**：一坨 JSON 里没有空行、
+  //   没有 `event:` 行，循环会把整段塞进 buffer，最后一帧都派发不出来，
+  //   于是用户点了发送、转圈结束、什么也没有。这类"错了不报错"必须在这里挡掉。
+  const contentType = response.headers.get('content-type') || ''
+  if (!contentType.includes('text/event-stream')) {
+    const raw = await response.text().catch(() => '')
+    let body = null
+    try {
+      body = JSON.parse(raw)
+    } catch {
+      /* 不是 JSON（比如 nginx 的 HTML），保持 null */
+    }
+    throw Object.assign(new Error('问答接口没有返回事件流'), {
+      status: response.status,
+      code: body?.code,
+      displayMessage: body?.message || raw.slice(0, 200) || '问答接口没有返回事件流',
+      traceId: body?.traceId || traceId,
+      contentType,
+      detail: (body ? JSON.stringify(body) : raw).slice(0, 300),
+    })
+  }
   if (!response.body) {
     throw Object.assign(new Error('当前浏览器不支持流式读取响应'), { traceId })
   }
