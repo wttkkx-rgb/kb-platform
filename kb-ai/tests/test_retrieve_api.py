@@ -146,23 +146,85 @@ def test_vector_mode_without_embedding_is_503(client, db_path):
     assert response.json()["error"] == "embedding_not_configured"
 
 
-def test_hybrid_is_also_503_while_embedding_is_off(client, db_path):
-    """默认模式（hybrid）在没有 embedding 时同样 503 —— 与 Java 侧默认值对齐的代价。
+def test_explicit_hybrid_is_503_while_embedding_is_off(client, db_path):
+    """**点名要** hybrid 但没有 embedding → 503，绝不降级成 bm25。
 
-    默认值刻意做成"与 Java 一致（hybrid）"而不是"让直连测试更方便"：
-    两套默认值会导致"直连 kb-ai 测是一个结果、经 Java 打过来是另一个结果"。
+    "不降级"这条约束的边界在这里：调用方说了要什么，就必须给什么或者报错。
+    悄悄用 bm25 顶替，会让"我要的是混合检索，为什么结果这么差"变成一个查不出来的问题。
+    （不传模式 / `auto` 是另一回事，见下面两条 —— 那语义本来就是"你来挑"。）
     """
     insert_chunk(db_path, "seg-1", content="年假有五天。")
-    response = client.post(
-        "/ai/retrieve", json={"question": "年假", "deptIds": ["1001"], "kbIds": ["5001"]}
-    )
+    response = _retrieve(client, retrievalMode="hybrid")
     assert response.status_code == 503
+    assert response.json()["error"] == "embedding_not_configured"
+
+
+def test_absent_mode_falls_back_to_bm25_while_embedding_is_off(client, db_path):
+    """★ 待定项 ⑮ 的定案（方案 B）：不传模式 = 让本服务按能力挑。
+
+    **这条测试在改动之前是反的** —— 那时不传模式写死落到 `hybrid`，于是没有 embedding
+    时直接 503。而 Java 的问答在 `retrievalMode=auto` 时**正是"不下发这个字段"**，
+    所以"经 Java 的问答"在本机必然 40002，连拒答流都产不出来。
+    现在不传模式挑的是当前能力下唯一真能跑通的通道，并且**真的召回**（不只是不报错）。
+    """
+    insert_chunk(db_path, "seg-hr", content="员工每年享有五天年假，工作满三年后增加到十天。")
+
+    response = client.post(
+        "/ai/retrieve", json={"question": "年假有几天", "deptIds": ["1001"], "kbIds": ["5001"]}
+    )
+    assert response.status_code == 200, response.text
+    # 召回结果必须与显式 bm25 一致 —— 否则"回落"只是不报错，通道未必真换了
+    assert [s["segmentId"] for s in response.json()["segments"]] == ["seg-hr"]
+
+
+def test_auto_is_resolved_here_and_says_so_in_the_log(client, db_path, caplog):
+    """`auto` 是合法值，落到本服务按能力挑 —— **并且把"挑了哪条、为什么"记进日志**。
+
+    `SearchResult.mode` 只回答"最后用了什么"（`mode=bm25`），答不了
+    "我说的是 auto，怎么变 bm25 了"。这句话正是排查"换台机器结果不一样"时要问的。
+    """
+    insert_chunk(db_path, "seg-hr", content="员工每年享有五天年假。")
+
+    with caplog.at_level("INFO", logger="app.retrieval"):
+        response = _retrieve(client, retrievalMode="auto")
+
+    assert response.status_code == 200, response.text
+    assert [s["segmentId"] for s in response.json()["segments"]] == ["seg-hr"]
+    assert "retrievalMode=auto 解析为 bm25" in caplog.text
+
+
+def test_auto_picks_hybrid_once_embedding_exists(client, db_path, monkeypatch, caplog):
+    """能力齐了之后，同一句 `auto` 会自动改走 hybrid —— **调用方一行都不用改**。
+
+    【怎么断言"它真的去了 hybrid"】
+    响应的 segments 里看不出模式，所以用**分支特有的错误**来分辨：
+    `hybrid` 会走到向量分支（当前尚未实现 → `vector_not_implemented`），
+    而 `bm25` 那条路会正常返回 200。两者不会混淆，比看日志更硬。
+    等向量通道真的接上，这条应该改成"能召回"，届时它会红 —— 那正是它该给人的提示。
+    """
+    insert_chunk(db_path, "seg-hr", content="员工每年享有五天年假。")
+
+    class _Ready:
+        name = "stub"
+        configured = True
+
+    monkeypatch.setattr("app.retrieval.build_provider", lambda _settings: _Ready())
+
+    with caplog.at_level("INFO", logger="app.retrieval"):
+        response = _retrieve(client, retrievalMode="auto")
+
+    assert response.status_code == 503
+    assert response.json()["error"] == "vector_not_implemented"
+    # 走 hybrid 时不该打那条"解析为 bm25"的日志
+    assert "解析为 bm25" not in caplog.text
 
 
 def test_unknown_mode_is_400(client):
-    response = _retrieve(client, retrievalMode="auto")
+    response = _retrieve(client, retrievalMode="fuzzy")
     assert response.status_code == 400
     assert "retrievalMode" in response.json()["message"]
+    # 报错信息要把合法值列全 —— 少了 auto 会让人以为它不合法（上一轮的注释就这么写过）
+    assert "auto" in response.json()["message"]
 
 
 def test_empty_dept_ids_is_400(client):

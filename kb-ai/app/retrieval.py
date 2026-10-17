@@ -17,6 +17,8 @@
   3. **没有的能力就报错，不降级**。embedding 没接 → `vector` / `hybrid` 返回 503，
      而不是悄悄用 BM25 顶替 —— 后者会让"我要的是混合检索，为什么结果这么差"
      变成一个查不出来的问题。
+     注意这条约束的是**调用方点名要了某个模式**的情形；`auto` / 不传模式是另一回事，
+     由本服务按能力挑（`_auto_mode()`，待定项 ⑮ 的方案 B）。
 """
 
 from __future__ import annotations
@@ -28,7 +30,7 @@ from typing import Any, Iterable, Sequence
 
 from . import tracing
 from .config import Settings
-from .embedding import build_provider
+from .embedding import EmbeddingProvider, build_provider
 from .errors import bad_request, not_configured
 from .schemas import Segment
 from .store import bm25, db
@@ -36,19 +38,22 @@ from .store import bm25, db
 logger = logging.getLogger(__name__)
 
 
-#: 支持的模式。
-#: `bm25` 是纯关键词通道，**不需要 embedding** —— 因此在向量检索接上之前，
-#: 它是本服务唯一能真正跑通的模式，也是当前唯一可被验收的检索路径。
-#: `vector` / `hybrid` 需要 embedding provider（未配置时 503）。
-#: `auto`（§3.6.5 问答接口给前端的值）**刻意不收**，与 Java 侧 `ChatProxyServiceImpl`
-#: 同一个理由："让服务端挑"与"把挑的过程摊开"是矛盾的，而 `/ai/retrieve` 的用途是后者。
-#: 前端要的 `auto` 由 **Java 解析成一个具体模式**再传下来，kb-ai 不接受它。
+#: 真正下到检索通道的具体模式。
+#: `bm25` 是纯关键词通道，**不需要 embedding**；
+#: `vector` / `hybrid` 需要 embedding provider（未配置时 503，**不降级**）。
 SUPPORTED_MODES = ("bm25", "vector", "hybrid")
 
-#: 不传模式时的默认值。**与 Java 侧保持一致（hybrid）**，不制造第二套默认值 ——
-#: 两套默认值的坏处是"直连 kb-ai 测出来是一个结果，经 Java 打过来是另一个结果"。
-#: 代价：embedding 未接时，不传模式会得到 503（这是刻意的，不是缺陷）。
-DEFAULT_MODE = "hybrid"
+#: §3.6.5 给前端的"让服务端挑"。**它是契约层的值，不是检索通道**。
+AUTO_MODE = "auto"
+
+#: 契约层接受的全部取值 = `auto` + 三个具体模式。
+ACCEPTED_MODES = (AUTO_MODE,) + SUPPORTED_MODES
+
+#: `auto` 解析出的"能力齐了之后想走的那条"：混合检索是效果上界。
+AUTO_TARGET_MODE = "hybrid"
+
+#: `auto` 在**当前能力**下的落点。见 `_auto_mode()`。
+AUTO_FALLBACK_MODE = "bm25"
 
 #: RRF（Reciprocal Rank Fusion）的平滑常数。60 是原论文给的经典值：
 #: 它决定了"第 1 名比第 2 名多值多少分"，值越小越看重头部。
@@ -66,7 +71,7 @@ class SearchResult:
 
     segments: list[Segment] = field(default_factory=list)
     candidates: int = 0
-    mode: str = DEFAULT_MODE
+    mode: str = AUTO_TARGET_MODE
     cost_ms: int = 0
 
 
@@ -87,7 +92,11 @@ def search(
     if not question:
         raise bad_request("question 不能为空")
 
-    normalized_mode = _normalize_mode(mode)
+    # 模式解析必须先拿到 provider：`auto` 的落点取决于"本机有没有 embedding"。
+    # 这是待定项 ⑮ 的定案（方案 B）—— 详见 `_auto_mode()`。
+    provider = build_provider(settings)
+    normalized_mode = _resolve_mode(mode, provider)
+
     dept_ids = dedupe(dept_ids)
     kb_ids = dedupe(kb_ids)
 
@@ -95,7 +104,6 @@ def search(
         # pydantic 的 min_length=1 已经挡了空列表，这里是防"全是空白字符串"那种形态。
         raise bad_request("deptIds 不能为空 —— 权限过滤依赖它，空集合无法保证只召回该看的切片")
 
-    provider = build_provider(settings)
     if normalized_mode in ("vector", "hybrid") and not provider.configured:
         # 503（不是 400）：请求本身没问题，是本服务当下没有这个能力。
         # 消息里说明"不是故障"以及"怎么才能用上"，避免排查的人去翻 Java 代码。
@@ -245,15 +253,60 @@ def _to_segment(
 
 # ------------------------------------------------------------------ 契约层的输入归一化
 
-def _normalize_mode(raw: str | None) -> str:
+def _resolve_mode(raw: str | None, provider: EmbeddingProvider) -> str:
+    """把契约层的 `retrievalMode` 解析成一个**具体通道**。
+
+    【为什么 `auto` 由本服务挑，而不是让 Java 挑 —— 待定项 ⑮ 的定案】
+    上一轮的实现是：Java 收到 `auto` 就不下发这个字段，kb-ai 用写死的默认值
+    `hybrid`。后果是**本机必然 40002**：没接 embedding 时 `hybrid` 在检索那一步就 503，
+    于是"经 Java 的问答"连拒答流都产不出来，演示与验收都只能停在错误分支上。
+    根因不是哪边写错了，而是**"挑"这件事被放在了一个不知道能力的地方** ——
+    Java 不知道 kb-ai 有没有向量检索（那是本服务的部署事实），它只能猜。
+
+    所以现在：`auto`（以及**不传**，语义相同）在这里按能力挑 —— 有能力走混合，
+    没能力走 bm25。**这不违反"没有的能力就报错、不降级"那条**：那条约束的是
+    *调用方点名要了某个模式* 的情形（`vector` / `hybrid` 仍然 503）。
+    `auto` 的语义本来就是"我不管你怎么做"，它挑一个当前能力下能真的跑通的路
+    才是诚实的；在 `auto` 上抛 503 等于把"我懒得挑"翻译成"不可用"。
+
+    【为什么把 `auto` 也收进白名单（上一轮是 400）】
+    上一轮的注释写的是"`auto` 由 Java 解析成具体模式再传下来"，而 Java 的实际做法是
+    *省略这个字段* —— 注释与代码当时就不一致，只是没人对账。
+    现在两边统一到一句话：**`auto` 是合法值，落到这里按能力挑**。
+    Java 的 §3.6.6（检索调试）白名单仍然只有 `vector` / `hybrid`，那是 Java 对浏览器
+    的接口面，与这里无关；它若哪天把 `auto` 放行，本服务也能给出合理反应而不是 400。
+    """
     if raw is None or not str(raw).strip():
-        return DEFAULT_MODE
+        return _auto_mode(provider)
+
     value = str(raw).strip().lower()
-    if value not in SUPPORTED_MODES:
+    if value not in ACCEPTED_MODES:
         raise bad_request(
-            f"retrievalMode 只能是 {' 或 '.join(SUPPORTED_MODES)}，收到 {raw!r}"
+            f"retrievalMode 只能是 {' 或 '.join(ACCEPTED_MODES)}，收到 {raw!r}"
         )
+    if value == AUTO_MODE:
+        return _auto_mode(provider)
     return value
+
+
+def _auto_mode(provider: EmbeddingProvider) -> str:
+    """`auto` 的落点：**按当前部署能力挑**，并把"挑了哪条、为什么"记进日志。
+
+    为什么要记这一条日志：解析结果会体现在 `SearchResult.mode` 上（`mode=bm25`），
+    但那只回答了"最后用了什么"，答不了"我明明说的是 auto，怎么变成 bm25 了"。
+    而这句话正是排查"换台机器结果不一样"时要问的。
+
+    接上 embedding 之后这里会自动变成 `hybrid`，**不需要改任何调用方** ——
+    这也正是把挑的责任放在本服务的好处。
+    """
+    if provider.configured:
+        return AUTO_TARGET_MODE
+    logger.info(
+        "retrievalMode=auto 解析为 %s：当前 embedding=%s（未配置向量检索），"
+        "hybrid 在此能力下会 503，故走唯一能真跑通的通道 traceId=%s",
+        AUTO_FALLBACK_MODE, provider.name, tracing.current(),
+    )
+    return AUTO_FALLBACK_MODE
 
 
 def dedupe(values: Iterable[str] | None) -> list[str]:
