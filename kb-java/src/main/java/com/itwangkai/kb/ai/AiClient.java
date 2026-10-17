@@ -31,9 +31,12 @@ import java.util.function.Supplier;
  *
  * <p>路径写在本类的常量里，{@code baseUrl} 只在配置里出现一次（见 {@link AiProperties}）。
  *
- * <p>本类<b>现在还没有生产调用方</b>：{@code /api/doc}（上传后投递 ingest）与
- * {@code /api/ai}（问答）整片接口都还没写。现阶段它的价值是把"怎么调、怎么失败"
- * 这件事先钉死并测出来，等那两个接口落地时不必再临时设计。
+ * <p><b>哪些调用要带每用户凭据</b>（待定项 ⑬ 的定案，方案 A）：只有 {@link #chat}。
+ * {@code ingest} 用的是 embedding 模型、{@code retrieve} 压根不碰模型，两者都不需要
+ * 用户那把 Key；而 {@code chat} 的 {@link AiCredential} 是<b>必填参数</b> ——
+ * 不给默认值、不留两参数重载，就是为了让"忘了代传"在编译期就报错。
+ * 这个选择有代价（每条调用点都要显式想一遍"这里要不要带"），换来的是不会出现
+ * "编译通过、运行时静默回落到系统级 Key"这种情况 —— 那属于本项目反复踩过的静默失效族。
  */
 @Slf4j
 @Component
@@ -115,6 +118,10 @@ public class AiClient {
     /**
      * RAG 问答（文档 §4.3）：把 Python 的 SSE 流<b>原样</b>透传到 {@code sink}。
      *
+     * <p>{@code credential} 是这一轮要代传给 kb-ai 的模型凭据（待定项 ⑬ 方案 A）；
+     * 用户没配时传 {@link AiCredential#none()}，此时<b>一个头都不发</b>，
+     * 由 kb-ai 回落到它的系统级配置。详见 {@link AiCredential}。
+     *
      * <p>调用方通常是 {@code /api/ai/chat} 的 Controller，把 {@code HttpServletResponse}
      * 的输出流传进来（先设好 {@code Content-Type: text/event-stream}）。
      * 本方法只搬字节，不解析事件 —— 事件定义属于 §3.6.5，解析它反而会引入
@@ -133,7 +140,7 @@ public class AiClient {
      *
      * @throws com.itwangkai.kb.common.exception.BizException 超时 {@code 40001}、不可用 {@code 40002}
      */
-    public void chat(AiChatReq request, OutputStream sink) {
+    public void chat(AiChatReq request, AiCredential credential, OutputStream sink) {
         // 强制 true：本方法是逐字透传，没有"一次性拿完整答案"的分支（文档 §4.3 的字段表也写着 stream=true）
         request.setStream(Boolean.TRUE);
         try {
@@ -141,6 +148,8 @@ public class AiClient {
                     .uri(PATH_CHAT)
                     .contentType(MediaType.APPLICATION_JSON)
                     .accept(MediaType.TEXT_EVENT_STREAM)
+                    // 三个 X-Ai-* 头在这里落地。空凭据 → 一个都不设（理由见 AiCredential 的类注释）
+                    .headers(credential::applyTo)
                     .body(request)
                     .exchange((httpRequest, httpResponse) -> {
                         if (httpResponse.getStatusCode().isError()) {

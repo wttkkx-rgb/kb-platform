@@ -1,5 +1,6 @@
 package com.itwangkai.kb.modules.aiconfig.service;
 
+import com.itwangkai.kb.ai.AiCredential;
 import com.itwangkai.kb.modules.aiconfig.dto.AiConfigSaveReq;
 import com.itwangkai.kb.modules.aiconfig.dto.AiConfigTestReq;
 import com.itwangkai.kb.modules.aiconfig.dto.AiConfigTestVO;
@@ -18,6 +19,12 @@ import com.itwangkai.kb.modules.aiconfig.dto.AiConfigVO;
  * 那条链怎么走（Python 直连库自己解密 / 走 Java 的内部接口拿）属于待定项，
  * 记在 {@code docs/跨服务契约待定项.md}。**这里刻意不为它预留方法** ——
  * 没有调用方的方法没人测，等真要用的时候再按当时的形态加。
+ *
+ * <p><b>2026-10-17：⑬ 定了方案 A，{@link #credential()} 就是那个"真要用"的时刻。</b>
+ * 形态是"返回一个可直接挂到出站请求上的值对象"，而不是"返回实体"或"返回解密后的字符串"：
+ * 前者的后果是明文 Key 顺着实体流到无处（实体的规矩见 {@code UserAiConfig} 类注释），
+ * 后者则是把这个秘密交给每一个调用方自己保管 —— 而只有一处调用方的时候，
+ * 谁也不会想起"这东西不能进日志"。
  */
 public interface UserAiConfigService {
 
@@ -37,4 +44,20 @@ public interface UserAiConfigService {
 
     /** 用我的配置（或请求里临时覆盖的值）真发一次探测，验证凭据并列出可用模型 */
     AiConfigTestVO test(AiConfigTestReq req);
+
+    /**
+     * 取出「我的」凭据，准备代传给 {@code kb-ai}（待定项 ⑬ 方案 A）。
+     *
+     * <p><b>没配过 → {@link AiCredential#none()}，不抛异常。</b> 这条与 {@link #test}
+     * 刻意不同：测试连接的前提是"你得先有 Key"，而问答不是 —— 系统级 {@code KB_AI_LLM_*}
+     * 配着的时候，新用户不填 Key 也该能问。所以"没配"在这里是正常返回值；
+     * 真两处都没有时由 {@code kb-ai} 报"没接模型"，Java 不预判。
+     *
+     * <p><b>配了但解不开 → 抛 {@code 40006}。</b> 也不能静默回落：那意味着用户以为在用
+     * 自己那把（自己的钱、自己的模型），实际走的是系统级配置 —— 一个不报错、不记录、
+     * 只有对账时才发现的分歧。文案让用户"重新填写一次"，是这件事唯一的出路。
+     *
+     * <p>归属同样取 {@code UserContext}，<b>不接受 userId 参数</b>（同本接口的口径）。
+     */
+    AiCredential credential();
 }

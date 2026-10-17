@@ -1,6 +1,7 @@
 package com.itwangkai.kb.modules.chat.service.impl;
 
 import com.itwangkai.kb.ai.AiClient;
+import com.itwangkai.kb.ai.AiCredential;
 import com.itwangkai.kb.ai.dto.AiChatMessage;
 import com.itwangkai.kb.ai.dto.AiChatReq;
 import com.itwangkai.kb.common.context.LoginUser;
@@ -23,6 +24,7 @@ import com.itwangkai.kb.modules.chat.support.ChatSseWriter;
 import com.itwangkai.kb.modules.chat.support.RetrievalScope;
 import com.itwangkai.kb.modules.chat.support.SseEvents;
 import com.itwangkai.kb.modules.chat.support.VisibleScopeResolver;
+import com.itwangkai.kb.modules.aiconfig.service.UserAiConfigService;
 import com.itwangkai.kb.modules.internal.dto.RetrievalLogReq;
 import com.itwangkai.kb.modules.internal.service.RetrievalLogService;
 import jakarta.servlet.http.HttpServletResponse;
@@ -63,9 +65,11 @@ import java.util.Set;
  *       （§3.3.6 的覆盖率/命中率/拒答率都靠那张表）。</li>
  * </ol>
  *
- * <p><b>没做的两件事</b>（都在权威文档 §3.6.5 的落地状态里记着）：
- * 会话标题的自动改写（§3.6.1 说"首轮问答后改写为问题摘要"，改写规则未定）；
- * 给 Python 带每用户的 AI 凭据（待定项 ⑬，不定的话生成路径一律 503）。
+ * <p><b>没做的一件事</b>（在权威文档 §3.6.5 的落地状态里记着）：
+ * 会话标题的自动改写（§3.6.1 说"首轮问答后改写为问题摘要"，改写规则未定）。
+ *
+ * <p><b>待定项 ⑬ 已落地</b>（2026-10-17，方案 A）：每用户凭据由本类在<b>开流前</b>取出来，
+ * 交给 {@code AiClient} 挂到出站请求头上。取凭据的位置是刻意的 —— 见 {@link #chat} 里的注释。
  */
 @Slf4j
 @Service
@@ -100,6 +104,7 @@ public class ChatStreamServiceImpl implements ChatStreamService {
     private final ChatJsonCodec jsonCodec;
     private final ChatSseWriter sseWriter;
     private final RetrievalLogService retrievalLogService;
+    private final UserAiConfigService userAiConfigService;
 
     /** Jackson 3（{@code tools.jackson.databind}，Boot 4 的默认 JSON 库） */
     private final ObjectMapper objectMapper;
@@ -113,6 +118,15 @@ public class ChatStreamServiceImpl implements ChatStreamService {
 
         // ---- 0. 纯参数校验：在任何写库之前做掉，免得为一个非法参数留下一个空会话 ----
         String mode = normalizeMode(req.getRetrievalMode());
+
+        // ---- 0.5 每用户的模型凭据（待定项 ⑬ 方案 A）----
+        // 位置是刻意的，两个理由：
+        // ① 它只读"我自己那一行"，与会话/权限无关，所以可以最早做；
+        // ② 它的唯一失败形态是"密文解不开"（主密钥换过）—— 那是**每条消息都会失败**的
+        //    状态故障，必须在开流前变成一个可读的 JSON。放进 relayFromPython 的话，
+        //    用户看到的是流里冒出一个 error 帧，而这一轮还白建了一个会话、写了一行占位消息。
+        // 代价：可见范围为空、本轮注定拒答时也会先查一次这张表。一条主键查询，接受。
+        AiCredential credential = userAiConfigService.credential();
 
         // ---- 1. 会话：不传就新建；传了就验归属（10004 / 10003）----
         ChatSession session = resolveSession(req);
@@ -139,7 +153,8 @@ public class ChatStreamServiceImpl implements ChatStreamService {
         } else if (scope.isEmpty()) {
             collected = writePreFlightRejection(out, session, messageId, traceId, startedAt, scope, current);
         } else {
-            collected = relayFromPython(out, req, session, scope, history, messageId, traceId, question, mode);
+            collected = relayFromPython(out, req, session, scope, history, messageId, traceId, question, mode,
+                    credential);
         }
 
         // ---- 6. 收尾：无论上面走哪条路、成功还是失败，都要落库（见类注释第 4 条）----
@@ -409,7 +424,7 @@ public class ChatStreamServiceImpl implements ChatStreamService {
     private ChatSseTee.Collected relayFromPython(OutputStream out, ChatReq req, ChatSession session,
                                                  RetrievalScope scope, List<AiChatMessage> history,
                                                  long messageId, String traceId, String question,
-                                                 String mode) {
+                                                 String mode, AiCredential credential) {
         AiChatReq aiRequest = new AiChatReq();
         aiRequest.setQuestion(question);
         aiRequest.setSessionId(String.valueOf(session.getId()));
@@ -433,7 +448,7 @@ public class ChatStreamServiceImpl implements ChatStreamService {
 
         ChatSseTee tee = new ChatSseTee(out, objectMapper);
         try {
-            aiClient.chat(aiRequest, tee);
+            aiClient.chat(aiRequest, credential, tee);
         } catch (RuntimeException e) {
             int code = e instanceof BizException biz
                     ? biz.getResultCode().getCode() : ResultCode.SYSTEM_ERROR.getCode();

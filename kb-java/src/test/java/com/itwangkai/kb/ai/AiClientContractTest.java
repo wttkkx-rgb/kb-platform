@@ -242,7 +242,7 @@ class AiClientContractTest {
                 request.setStream(Boolean.FALSE); // 故意传 false，验证 AiClient 会纠正它
 
                 ByteArrayOutputStream sink = new ByteArrayOutputStream();
-                context.getBean(AiClient.class).chat(request, sink);
+                context.getBean(AiClient.class).chat(request, AiCredential.none(), sink);
 
                 assertThat(sink.toString(StandardCharsets.UTF_8))
                         .as("Java 只搬字节，不解析事件 —— 一旦重新拼装就会引入第二套事件口径")
@@ -258,6 +258,58 @@ class AiClientContractTest {
     }
 
     @Test
+    @DisplayName("★ chat 把每用户凭据挂到三个 X-Ai-* 头上（待定项 ⑬ 方案 A 的落点）")
+    void chatForwardsUserCredentialInHeaders() throws IOException {
+        try (StubHttpServer stub = StubHttpServer.start(
+                request -> StubHttpServer.Answer.sse("event: done\ndata: {}\n\n"))) {
+            contextFor(stub).run(context -> {
+                AiChatReq request = new AiChatReq();
+                request.setQuestion("年假怎么计算？");
+
+                context.getBean(AiClient.class).chat(request,
+                        AiCredential.of("sk-forward-me-1234", "https://api.example.com/v1", "gpt-4o-mini"),
+                        new ByteArrayOutputStream());
+
+                // 三个头名与 kb-ai/app/llm/credentials.py 的常量一一对应。**写错不会报任何错** ——
+                // 只会安静地退化成"用户没配 Key"，然后 503，排查方向会偏到"他是不是真没配"。
+                // 所以这条断言是跨语言契约的一部分，不是"顺手测一下头"。
+                assertThat(stub.lastRequest().header(AiCredential.HEADER_API_KEY))
+                        .isEqualTo("sk-forward-me-1234");
+                assertThat(stub.lastRequest().header(AiCredential.HEADER_BASE_URL))
+                        .isEqualTo("https://api.example.com/v1");
+                assertThat(stub.lastRequest().header(AiCredential.HEADER_MODEL))
+                        .isEqualTo("gpt-4o-mini");
+
+                // Key 只能走头。请求体会被完整记进排查日志（ChatSseTee 就是这么干的），
+                // 一旦它也在 body 里，这份日志就成了凭据泄漏现场
+                assertThat(stub.lastRequest().body())
+                        .as("明文 Key 不许出现在请求体里")
+                        .doesNotContain("sk-forward-me-1234");
+            });
+        }
+    }
+
+    @Test
+    @DisplayName("没有凭据 → 三个 X-Ai-* 头一个都不发（不是发空值）")
+    void noCredentialSendsNoAiHeaders() throws IOException {
+        try (StubHttpServer stub = StubHttpServer.start(
+                request -> StubHttpServer.Answer.sse("event: done\ndata: {}\n\n"))) {
+            contextFor(stub).run(context -> {
+                AiChatReq request = new AiChatReq();
+                request.setQuestion("年假怎么计算？");
+
+                context.getBean(AiClient.class).chat(request, AiCredential.none(), new ByteArrayOutputStream());
+
+                // 发三个空头在 kb-ai 那边会走同一个分支（`from_headers` 判成"没收到"），
+                // 但中间任何一层代理/日志采集都会记一笔 —— 而"用户没配"这件事不需要被记录
+                assertThat(stub.lastRequest().header(AiCredential.HEADER_API_KEY)).isNull();
+                assertThat(stub.lastRequest().header(AiCredential.HEADER_BASE_URL)).isNull();
+                assertThat(stub.lastRequest().header(AiCredential.HEADER_MODEL)).isNull();
+            });
+        }
+    }
+
+    @Test
     @DisplayName("chat：Python 返回错误状态 → 40002，且不重试")
     void chatErrorStatusBecomes40002() throws IOException {
         try (StubHttpServer stub = StubHttpServer.start(
@@ -268,7 +320,7 @@ class AiClientContractTest {
 
                 BizException failure = catchThrowableOfType(
                         () -> context.getBean(AiClient.class)
-                                .chat(request, new ByteArrayOutputStream()),
+                                .chat(request, AiCredential.none(), new ByteArrayOutputStream()),
                         BizException.class);
 
                 assertThat(failure.getResultCode()).isEqualTo(ResultCode.AI_UNAVAILABLE);
@@ -290,7 +342,7 @@ class AiClientContractTest {
 
                 BizException failure = catchThrowableOfType(
                         () -> context.getBean(AiClient.class)
-                                .chat(request, new ByteArrayOutputStream()),
+                                .chat(request, AiCredential.none(), new ByteArrayOutputStream()),
                         BizException.class);
 
                 assertThat(failure.getResultCode())

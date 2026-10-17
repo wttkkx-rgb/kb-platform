@@ -1,6 +1,7 @@
 package com.itwangkai.kb.modules.aiconfig.service.impl;
 
 import com.baomidou.mybatisplus.core.toolkit.Wrappers;
+import com.itwangkai.kb.ai.AiCredential;
 import com.itwangkai.kb.common.context.UserContext;
 import com.itwangkai.kb.common.exception.BizException;
 import com.itwangkai.kb.common.result.ResultCode;
@@ -146,6 +147,26 @@ public class UserAiConfigServiceImpl implements UserAiConfigService {
 
         AiEndpointProbe.ProbeResult result = probe.listModels(baseUrl, plainKey);
         return new AiConfigTestVO(result.models(), result.latencyMs(), baseUrl, result.message());
+    }
+
+    @Override
+    public AiCredential credential() {
+        long userId = UserContext.currentUserId();
+        UserAiConfig row = findByUserId(userId);
+        if (row == null) {
+            // 没配过。这里只记 debug：问答时每条消息都会走一次，
+            // INFO 级别的"某用户没配 Key"在日志里等于噪音，而且它不是异常
+            log.debug("取凭据：该用户没有 AI 配置，本轮不代传（由 kb-ai 用系统级配置）userId={}", userId);
+            return AiCredential.none();
+        }
+        // 解密只在"真有密文"时才做。允许 baseUrl + model 而没 Key（本地推理服务就是这种），
+        // 所以不能因为 apiKeyCipher 为空就整份作废
+        String plainKey = StringUtils.hasText(row.getApiKeyCipher()) ? decryptOrThrow(row, userId) : "";
+        AiCredential credential = AiCredential.of(plainKey, row.getBaseUrl(), row.getChatModel());
+        // 日志走 AiCredential#toString（只有 baseUrl / model / "有 Key"），不打 Key 的任何片段 ——
+        // 连打码值都不打：要认"是哪一把"看 api_key_hint，那是专门为展示生成的
+        log.debug("取凭据 userId={} {}", userId, credential);
+        return credential;
     }
 
     // ------------------------------------------------------------------

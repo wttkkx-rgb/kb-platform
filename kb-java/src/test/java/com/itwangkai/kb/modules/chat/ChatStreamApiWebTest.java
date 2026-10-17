@@ -1,5 +1,6 @@
 package com.itwangkai.kb.modules.chat;
 
+import com.itwangkai.kb.ai.AiCredential;
 import com.itwangkai.kb.security.TestHttp;
 import com.itwangkai.kb.support.StubHttpServer;
 import org.junit.jupiter.api.AfterAll;
@@ -86,6 +87,13 @@ class ChatStreamApiWebTest {
      * 于是"本轮问题被混进历史"这个 bug 测不出来。
      */
     private static final String QUESTION = "年假有多少天？";
+
+    /**
+     * 代传用例用的假 Key。长度 26（≥12）所以会走"留前 3 后 4"的打码分支，
+     * 且**整串断言** —— 断言里出现明文是有意的：它本来就是编的，而"传的是不是同一串"
+     * 只有整串比对才靠得住（拿打码值去断等于什么都没断）。
+     */
+    private static final String FORWARDED_KEY = "sk-chat-forward-aaaa-bbbb-9999";
 
     private static final Pattern MESSAGE_ID = Pattern.compile("\"messageId\":\"(\\d+)\"");
     private static final Pattern SESSION_ID = Pattern.compile("\"sessionId\":\"(\\d+)\"");
@@ -202,6 +210,10 @@ class ChatStreamApiWebTest {
     @AfterEach
     void cleanUp() {
         jdbc.update("DELETE FROM ai_retrieval_log WHERE trace_id = ?", TRACE_ID);
+        // 代传那一组会往 user_ai_config 写行（走的是真实接口，顺带覆盖了加密入库那条路）。
+        // 不清的话它会活到下一个用例 —— 于是"没配过就不发头"那条会被上一个用例污染成假红，
+        // 而报出来的现象是"用户没配 Key 却发了头"，看着像被测代码坏了。
+        jdbc.update("DELETE FROM user_ai_config WHERE user_id = ?", USER_ZHANGSAN);
     }
 
     // ==================================================================
@@ -563,12 +575,101 @@ class ChatStreamApiWebTest {
     }
 
     // ==================================================================
+    // 六、每用户凭据的代传（待定项 ⑬ 的方案 A：Java 出站时挂 X-Ai-* 头）
+    //
+    // 这一组的断言对象是**桩收到的请求头**，不是"看起来传过去了"：
+    // §3.8 把 Key 加密入库之后，它到底有没有变成下游能用的东西，只有这一层能证明。
+    // ==================================================================
+
+    @Test
+    @DisplayName("★ 配了自己的 Key → 三个 X-Ai-* 头原样代传给 kb-ai，明文只出现在头里")
+    void userCredentialIsForwardedToPython() throws Exception {
+        saveAiConfig(FORWARDED_KEY, "https://user-a.example.com/v1", "user-model-a", zhangsan);
+
+        TestHttp.Resp r = chat(sessionBody(SESSION_MINE, QUESTION), zhangsan);
+
+        assertThat(r.status()).as(r.body()).isEqualTo(200);
+        StubHttpServer.Request sent = STUB.lastRequest();
+        assertThat(sent.header(AiCredential.HEADER_API_KEY))
+                .as("库里存的是密文，出站传的是解密后的明文 —— 这一跳是 ⑬ 的全部内容")
+                .isEqualTo(FORWARDED_KEY);
+        assertThat(sent.header(AiCredential.HEADER_BASE_URL)).isEqualTo("https://user-a.example.com/v1");
+        assertThat(sent.header(AiCredential.HEADER_MODEL)).isEqualTo("user-model-a");
+        assertThat(sent.body()).as("Key 只能走头：body 会被排查日志完整打点").doesNotContain(FORWARDED_KEY);
+        assertThat(r.body()).as("响应里当然也不该有").doesNotContain(FORWARDED_KEY);
+    }
+
+    @Test
+    @DisplayName("没配过 AI 配置 → 一个 X-Ai-* 头都不发（交给 kb-ai 用它自己的系统级配置）")
+    void absentAiConfigSendsNoHeaders() throws Exception {
+        chat(sessionBody(SESSION_MINE, QUESTION), zhangsan);
+
+        StubHttpServer.Request sent = STUB.lastRequest();
+        assertThat(sent.header(AiCredential.HEADER_API_KEY)).isNull();
+        assertThat(sent.header(AiCredential.HEADER_BASE_URL)).isNull();
+        assertThat(sent.header(AiCredential.HEADER_MODEL)).isNull();
+    }
+
+    @Test
+    @DisplayName("★ 清空 Key 但留着地址与模型 → 仍发两个头（本地推理服务不要 Key，不能判成没配）")
+    void clearedKeyStillForwardsBaseUrlAndModel() throws Exception {
+        saveAiConfig(FORWARDED_KEY, "http://127.0.0.1:11434/v1", "qwen2.5", zhangsan);
+        assertThat(http.delete("/api/user/ai-config/api-key", zhangsan).status()).isEqualTo(200);
+
+        chat(sessionBody(SESSION_MINE, QUESTION), zhangsan);
+
+        StubHttpServer.Request sent = STUB.lastRequest();
+        assertThat(sent.header(AiCredential.HEADER_API_KEY)).as("已经清空了").isNull();
+        assertThat(sent.header(AiCredential.HEADER_BASE_URL)).isEqualTo("http://127.0.0.1:11434/v1");
+        assertThat(sent.header(AiCredential.HEADER_MODEL)).as("vLLM / Ollama 这类就是不要 Key 的").isEqualTo("qwen2.5");
+    }
+
+    @Test
+    @DisplayName("★ 配了但密文解不开 → 开流前失败：不调 Python、不留消息，也不静默回落系统 Key")
+    void undecryptableKeyFailsBeforeStreaming() throws Exception {
+        // 造"主密钥换过"的现场：一段合法 base64，但长度不足以容纳 IV(12) + 认证标签(16)
+        jdbc.update("INSERT INTO user_ai_config "
+                        + "(id, user_id, provider, base_url, chat_model, api_key_cipher, api_key_hint) "
+                        + "VALUES (9871, ?, 'custom', 'https://user-a.example.com/v1', 'user-model-a', 'AAAA', "
+                        + "'sk-****9999')", USER_ZHANGSAN);
+        long messagesBefore = aliveMessagesOf(SESSION_MINE);
+
+        TestHttp.Resp r = chat(sessionBody(SESSION_MINE, QUESTION), zhangsan);
+
+        // 40006 的 httpStatus 按全项目约定是 200（"纯业务规则冲突"那一档），
+        // 所以这里是一条 200 + JSON 的响应。**前端做问答界面时必须先看 Content-Type 再决定要不要当流读** ——
+        // 记在这里，因为前端那一步很容易只按 status 判断，然后对着一条 JSON 干等事件。
+        assertThat(r.status()).as(r.body()).isEqualTo(200);
+        assertThat(r.body()).contains("\"code\":40006");
+        assertThat(r.body()).as("文案得告诉用户该干什么").contains("重新填写");
+        assertThat(r.header("Content-Type")).as("开流前失败，照旧是 JSON").contains("application/json");
+
+        assertPythonNotCalled();
+        assertThat(aliveMessagesOf(SESSION_MINE))
+                .as("凭据在写库之前就解不出来，不该留下半轮消息").isEqualTo(messagesBefore);
+    }
+
+    // ==================================================================
     // 工具
     // ==================================================================
 
     /** 所有请求都带同一个 X-Trace-Id：它是 {@code @AfterEach} 精确清理检索日志的依据 */
     private TestHttp.Resp chat(String json, String token) throws Exception {
         return http.postJson("/api/ai/chat", json, token, Map.of("X-Trace-Id", TRACE_ID));
+    }
+
+    /**
+     * 走<b>真实接口</b>写一份 AI 配置，而不是直接 INSERT 一行。
+     *
+     * <p>理由：代传的前提是"库里那份密文能被解回原文"，而那串密文正是这个接口
+     * 用 {@code ApiKeyCipher} 加密写进去的。直接 INSERT 一坨假密文，等于把这一跳
+     * （加密 → 解密）换成手写的常量 —— 两边一起错也能绿。
+     */
+    private void saveAiConfig(String apiKey, String baseUrl, String model, String token) throws Exception {
+        TestHttp.Resp r = http.putJson("/api/user/ai-config",
+                "{\"provider\":\"custom\",\"baseUrl\":\"" + baseUrl + "\",\"chatModel\":\"" + model
+                        + "\",\"apiKey\":\"" + apiKey + "\"}", token);
+        assertThat(r.status()).as("保存 AI 配置失败：" + r.body()).isEqualTo(200);
     }
 
     /** 这条路径<b>不该</b>打 Python（见 {@link #stubCallsBefore}） */
