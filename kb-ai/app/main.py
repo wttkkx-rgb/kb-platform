@@ -23,7 +23,7 @@ from .api import ingest as ingest_api
 from .api import retrieve as retrieve_api
 from .config import Settings, get_settings
 from .embedding import build_provider
-from .llm import LlmCredential, build_provider as build_llm_provider
+from .llm.capability import system_provider as llm_system_provider
 from .store import bm25, db
 
 
@@ -103,10 +103,11 @@ def create_app() -> FastAPI:
     # 启动时用"空凭据"探一次，只为把结论打进启动日志 —— 真判断在每次请求里
     # （凭据可以来自请求头，启动时看不到）。分成两条 WARN 而不是一条，
     # 是因为它们的处置方式不同：embedding 影响检索模式，LLM 影响"要不要生成"。
-    if not build_llm_provider(settings, LlmCredential()).configured:
+    if not llm_system_provider(settings).configured:
         logger.warning(
-            "llm provider = none：/ai/chat 的**生成**路径会返回 503（有召回、要生成时才拦），"
-            "**拒答路径照常可用**。摘要/问答这类需要模型的接口现在都不可用，这是刻意的。"
+            "系统级 llm 配置 = none：只有请求头带齐 X-Ai-Base-Url + X-Ai-Model 时才会真调模型"
+            "（每用户 Key，待定项 ⑬ 的方案 A）；两者都没有时 /ai/chat 的**生成**路径返回 503，"
+            "**拒答路径照常可用**。"
         )
 
     app = FastAPI(
@@ -130,7 +131,10 @@ def create_app() -> FastAPI:
         """
         summary = db.summary(settings.db_path)
         provider = build_provider(settings)
-        llm = build_llm_provider(settings, LlmCredential())
+        # ★ 必须走 `system_provider`（它内部用 system_credential 装配），不能传空凭据 ——
+        #   传空的会让这里永远报 configured=false（2026-10-17 真机踩到：
+        #   /health 说没模型，而同一台机器上问答答得好好的，验收脚本按错的支路跑了四条）。
+        llm = llm_system_provider(settings)
         return {
             "status": "UP",
             "version": __version__,

@@ -102,6 +102,11 @@ class Settings:
     llm_model: str = ""
     llm_base_url: str = ""
     llm_api_key: str = ""
+    # 连不上模型服务要尽快失败（connect 超时固定 3s），但**读超时**是"两个增量之间的最长间隔"，
+    # 不是整段回答的总时长 —— 流式响应里它是逐次读的，所以 60s 只意味着
+    # "上游 60 秒一个字都没吐"才算超时。可调是因为不同上游的首字延迟差很多
+    # （本地小模型可能 30s 才吐第一个字）。
+    llm_timeout_seconds: float = 60.0
 
     # ---- 切片默认值（Java 侧每篇文档可以覆盖）----
     default_chunk_size: int = 500
@@ -183,12 +188,15 @@ class Settings:
                 f"可选：{', '.join(sorted(KNOWN_LLM_PROVIDERS))}"
             )
         if self.llm_provider != "none":
+            # 【这里**不**要求 api_key 必填 —— 与 `LlmCredential.configured` 对齐】
+            # 原先三个都必填，但本地推理服务（vLLM / Ollama 的 OpenAI 兼容口）通常不要 Key，
+            # 那会把一条完全合法的部署判成"配置不全"，而症状是"配了还是起不来"。
+            # 真正该在启动时就拦住的是"地址和模型名没给" —— 那两样缺了必然调不通。
             missing_llm = [
                 name
                 for name, value in (
                     ("KB_AI_LLM_MODEL", self.llm_model),
                     ("KB_AI_LLM_BASE_URL", self.llm_base_url),
-                    ("KB_AI_LLM_API_KEY", self.llm_api_key),
                 )
                 if not value
             ]
@@ -196,6 +204,11 @@ class Settings:
                 raise RuntimeError(
                     f"KB_AI_LLM_PROVIDER={self.llm_provider} 时，"
                     f"以下配置不能为空：{', '.join(missing_llm)}"
+                    "（KB_AI_LLM_API_KEY 可空 —— 本地推理服务通常不要 Key）"
+                )
+            if not self.llm_base_url.startswith(("http://", "https://")):
+                raise RuntimeError(
+                    f"KB_AI_LLM_BASE_URL 必须以 http:// 或 https:// 开头，当前 = {self.llm_base_url!r}"
                 )
 
     def callback_url(self, raw: str) -> str:
@@ -217,8 +230,9 @@ class Settings:
 # 其余取值等真正接向量检索时再实现（加实现时同步加到这里，且 validate() 会校验必要配置）。
 KNOWN_EMBEDDING_PROVIDERS: frozenset[str] = frozenset({"none"})
 
-# 已知的 LLM provider 取值。与 embedding 同一套做法：`none` = 明确报错的插槽。
-KNOWN_LLM_PROVIDERS: frozenset[str] = frozenset({"none"})
+# 已知的 LLM provider 取值。`none` = 明确报错的插槽；`openai` = OpenAI 兼容的流式实现
+# （一处实现覆盖 OpenAI / DeepSeek / 通义 / vLLM / Ollama 等，见 app/llm/openai_compat.py）。
+KNOWN_LLM_PROVIDERS: frozenset[str] = frozenset({"none", "openai"})
 
 _settings: Settings | None = None
 
@@ -239,6 +253,7 @@ def _build_from_env() -> Settings:
         llm_model=_env_str("KB_AI_LLM_MODEL"),
         llm_base_url=_env_str("KB_AI_LLM_BASE_URL"),
         llm_api_key=_env_str("KB_AI_LLM_API_KEY"),
+        llm_timeout_seconds=_env_float("KB_AI_LLM_TIMEOUT", 60.0),
         default_chunk_size=_env_int("KB_AI_CHUNK_SIZE", 500),
         default_chunk_overlap=_env_int("KB_AI_CHUNK_OVERLAP", 80),
         max_document_chars=_env_int("KB_AI_MAX_DOCUMENT_CHARS", 5_000_000),

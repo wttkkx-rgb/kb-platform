@@ -109,3 +109,19 @@ def insert_chunk(
             }
         ],
     )
+
+
+@pytest.fixture
+def llm_stub():
+    """一个**真 HTTP** 的 OpenAI 兼容流式桩（见 `tests/llm_stub.py`）。
+
+    每个用例一个新桩（端口随机、状态干净）：它的行为是可变状态（状态码 / 字节流 / 延迟），
+    共享一个实例就会出现"上一个用例留下的 401"这种跨用例污染 —— 本项目在静态计数器上踩过。
+    """
+    from tests.llm_stub import OpenAiStub
+
+    stub = OpenAiStub().start()
+    try:
+        yield stub
+    finally:
+        stub.stop()

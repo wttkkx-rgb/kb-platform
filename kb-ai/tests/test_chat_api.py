@@ -217,25 +217,30 @@ def test_generate_path_is_503_without_llm(client, db_path):
     assert "KB_AI_LLM_PROVIDER" in body["message"]
 
 
-def test_503_message_distinguishes_missing_credentials_from_missing_implementation(client, db_path):
-    """带齐 X-Ai-* 头时，报错要说"凭据收到了、缺实现类"。
+def test_503_message_distinguishes_incomplete_headers_from_missing_configuration(client, db_path):
+    """请求头**带了一部分**时，报错要说"凭据不完整"，而不是"本服务没接模型"。
 
-    这两种情况的排查方向完全不同（一个是 Java 没传、一个是 kb-ai 没写），
-    混成一句话的后果是：Java 明明传了 Key，看 503 的人还在查"是不是没配 Key"。
+    这两种情况的排查方向完全不同（一个是 Java 漏传 / 用户只填了半份配置，
+    一个是部署没配），混成一句话的后果是：Java 明明把 Key 传下来了，
+    看 503 的人还在查"是不是没配 Key"。
+
+    ★ 本用例在 2026-10-17 接上真实现后改过口径：原先它发的是**三个头都齐**的请求，
+      断言"已收到可用配置，但缺实现类"—— 现在实现类有了，那种请求会**真的去调上游**
+      （见 `tests/test_llm_openai.py::test_chat_generates_a_real_answer_from_per_user_credentials`），
+      所以"不完整"才是这条 503 路径现在唯一可能的情形。
     """
     insert_chunk(db_path, "seg-1", kb_id="5001", dept_id="1001", content="年假按工龄计算")
     resp = client.post(
         _ENDPOINT,
         json=_payload(deptIds=["1001"]),
         headers={
+            # 只有 Key，没有 base_url / model —— 正是"Java 漏传了两个头"的形状
             API_KEY_HEADER: "sk-real-machine-key-3f2a",
-            BASE_URL_HEADER: "https://api.example.com/v1",
-            MODEL_HEADER: "deepseek-chat",
         },
     )
     assert resp.status_code == 503
     message = resp.json()["message"]
-    assert "已收到可用的大模型配置" in message
+    assert "不完整" in message
     assert f"source={SOURCE_REQUEST_HEADER}" in message
     # 而且**不能出现明文 Key**
     assert "sk-real-machine-key-3f2a" not in message

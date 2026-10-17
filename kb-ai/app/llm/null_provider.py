@@ -22,24 +22,24 @@ from typing import Iterator, Sequence
 
 from ..errors import not_configured
 from .base import LlmProvider
-from .credentials import SOURCE_NONE, LlmCredential
+from .credentials import SOURCE_NONE, SOURCE_REQUEST_HEADER, LlmCredential
 
 
 def not_configured_message(credential: LlmCredential | None, llm_provider: str = "none") -> str:
     """503 的正文。**测试要断言它的关键字** —— 一条不被人读的报错等于没有报错。
 
     分两种情况说，因为排查方向完全不同：
-      - 凭据已经拿到、只差实现类（⑬ 解决了"凭据从哪来"，没解决"谁来调模型"）；
-      - 凭据压根没有。
+      - **请求头带了一部分**（比如有 `X-Ai-Api-Key` 但没有 `X-Ai-Base-Url`）：
+        真实现已经就位（`KB_AI_LLM_PROVIDER=openai`），这条 503 是"凭据不完整"，
+        该去查 Java 的出站是否漏传、或用户的配置是否只存了一半；
+      - **压根没凭据**：系统级没配、请求也没带，该去配环境变量或让用户在界面上填。
+
     混成一句话的后果是：Java 明明把 Key 传下来了，看到 503 的人还在查"是不是没配 Key"。
     """
-    if credential is not None and credential.configured:
+    if credential is not None and credential.source == SOURCE_REQUEST_HEADER:
         head = (
-            "已收到可用的大模型配置（base_url + model，本次请求的来源见下），"
-            "但**本服务还没有任何 LLM 实现类**"
-            f"（KB_AI_LLM_PROVIDER={llm_provider}，KNOWN_LLM_PROVIDERS 里目前只有 none）。"
-            "也就是说待定项 ⑬ 只解决了「凭据怎么传到 kb-ai」，"
-            "还差照着 app/llm/base.py 的接口把真实调用写出来。"
+            "请求头里的模型配置**不完整**（需要 X-Ai-Base-Url + X-Ai-Model，"
+            "X-Ai-Api-Key 可空），所以无法调用模型。"
         )
     else:
         head = (
@@ -52,8 +52,8 @@ def not_configured_message(credential: LlmCredential | None, llm_provider: str =
         f"{head}本次请求的凭据：{credential_line}。"
         "两条路：① 由 Java 在出站请求里带 X-Ai-Api-Key / X-Ai-Base-Url / X-Ai-Model"
         "（待定项 ⑬ 的方案 A，每用户配置生效的那条）；"
-        "② 配系统级 KB_AI_LLM_PROVIDER + KB_AI_LLM_MODEL + KB_AI_LLM_BASE_URL + "
-        "KB_AI_LLM_API_KEY。详见 kb-ai/README.md 的「接入大模型」一节。"
+        "② 配系统级 KB_AI_LLM_PROVIDER=openai + KB_AI_LLM_MODEL + KB_AI_LLM_BASE_URL"
+        "（+ 可选的 KB_AI_LLM_API_KEY）。详见 kb-ai/README.md 的「接入大模型」一节。"
     )
 
 

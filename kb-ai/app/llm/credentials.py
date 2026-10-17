@@ -27,7 +27,10 @@ Java 侧 `⑬` 的倾向就是走请求头，理由是不进 body、也就不容
 from __future__ import annotations
 
 from dataclasses import dataclass
-from typing import Mapping
+from typing import TYPE_CHECKING, Mapping
+
+if TYPE_CHECKING:  # 只为类型标注：config 会 import 本模块的常量，运行期循环 import
+    from ..config import Settings
 
 #: 三个头的名字。改这里必须双方同步 —— Java 侧在 `AiClient` 的出站拦截器里写这几个键，
 #: 而**名字写错不会报错**：只会安静地变成"用户没配 Key"，报 40006/503，
@@ -112,4 +115,26 @@ def from_headers(headers: Mapping[str, str]) -> LlmCredential:
         base_url=base_url,
         model=model,
         source=SOURCE_REQUEST_HEADER,
+    )
+
+
+def system_credential(settings: "Settings") -> LlmCredential:
+    """系统级凭据（`KB_AI_LLM_*`）。`llm_provider=none` 时返回空凭据。
+
+    【为什么单独抽成一个函数，而不是在需要的地方各拼一次】
+    2026-10-17 接上真实现时踩到的：`main.py` 的启动探测与 `/health` 各自
+    `build_provider(settings, LlmCredential())` —— 传的是**空凭据**，
+    于是"系统级配了 openai"也照样报 `configured: false`。
+    症状是 `/health` 长期撒谎，而**真机验收脚本正是靠这个字段决定断言哪一支**，
+    结果四条断言按"没模型"去跑、报了一堆假失败。
+    → 结论：**能力探测必须走与真实请求同一条装配逻辑**，否则它探的不是生产路径。
+    """
+    if settings.llm_provider == "none":
+        # `none` 的含义是"没有系统级默认"，不是"禁止用模型"（每用户 Key 走请求头那条路）
+        return LlmCredential()
+    return LlmCredential(
+        api_key=settings.llm_api_key,
+        base_url=settings.llm_base_url,
+        model=settings.llm_model,
+        source=SOURCE_SYSTEM,
     )

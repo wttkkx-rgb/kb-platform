@@ -1,27 +1,24 @@
 """LLM provider 的抽象 —— 与 `app/embedding/` 同一套思路。
 
-【为什么这一轮只写接口 + 一个"明确报错"的实现】
-`/ai/chat` 的 `grade`（上下文够不够）与 `answer`（带引用生成）必须调模型，
-而本机现状是：**项目里不存在任何系统级 LLM 凭据**
-（Java 的 `kb.ai` 只有 `base-url` / 超时 / `crypto-key`；唯一的模型凭据是
-`user_ai_config` 里每用户那把，而"kb-ai 怎么拿到它"= 待定项 ⑬ 还没定）。
+【现在的两个实现】
+| `KB_AI_LLM_PROVIDER` | 实现 | 说明 |
+|-|-|-|
+| `none`（默认） | `NoneLlmProvider` | 明确报 503 的插槽。**唯一的作用**就是让"没有这个能力"响亮地说出来 |
+| `openai` | `OpenAiCompatLlmProvider` | OpenAI 兼容的 `POST /chat/completions` 流式（2026-10-17 接入） |
 
-那就只有两条路可走：
-  - 接一个真 provider：做不到 —— 没有 Key，写了也验证不了，
-    而"写了但没跑通"的代码在这个项目里等于不存在；
-  - 造一个假 provider（固定回复 / 随机文本）：**这是最坏的一种假实现**。
-    它比假向量更糟 —— 假向量只是让检索变差，假答案会**直接骗到看演示的人**，
-    而且它长得跟真答案一模一样、还能被"看起来挺合理"糊过去。
+另外有一条容易看漏的规则：`none` 时**若请求头带齐了 `X-Ai-*`（每用户 Key）**，
+仍然走真实现 —— 见 `build_provider` 的注释（那是待定项 ⑬ 方案 A 能生效的前提）。
 
-所以这一轮的价值就是那条 503：把"没有这个能力"这件事**响亮地说出来**，
-并告诉排查的人该配哪一项。等 Key 到位（⑬ 定下来）再补实现类。
+【为什么不造假 provider（固定回复 / 随机文本）】
+**这是最坏的一种假实现**：假向量只是让检索变差，假答案会**直接骗到看演示的人**，
+而且它长得跟真答案一模一样、还能被"看起来挺合理"糊过去。
+所以 2026-10-16 那一轮宁可只留一个 503 的插槽，也不放一个会说话的桩进主干。
+测试里当然要用桩 provider —— 但那是在 `tests/` 里，靠依赖覆盖注入，不进产品路径。
 
-【接真实现时要改哪些地方】
-  1. 写一个实现类（`stream_answer`），典型是 OpenAI 兼容的 `POST /v1/chat/completions`
-     带 `stream: true`，用 `httpx` 的流式响应逐块 yield 文本增量；
-  2. 把它的名字加进 `config.KNOWN_LLM_PROVIDERS`，并在 `Settings.validate()` 里
-     校验它需要的配置（model / base_url / api_key）非空；
-  3. 在 `app/llm/__init__.py` 的 `build_provider` 里加一个分支。
+【接下一个实现时要改哪些地方】
+  1. 写实现类（`stream_answer`），照着 `openai_compat.py` 的形状；
+  2. 把名字加进 `config.KNOWN_LLM_PROVIDERS`，并在 `Settings.validate()` 里校验它需要的配置；
+  3. 在 `build_provider` 里加一个分支。
   `api/chat.py` 与 `chat/pipeline.py` **一行都不用改** —— 它们只依赖下面这个接口。
 """
 
@@ -76,10 +73,26 @@ def build_provider(settings: "Settings", credential: "LlmCredential") -> LlmProv
     """按配置 + 本次请求的凭据产出 provider。
 
     未知取值在 `Settings.validate()` 就被挡下了，这里只做分派。
-    """
-    # 局部 import：`null_provider` 依赖 `errors`，而 `errors` 间接依赖 `tracing`/`config`。
-    from .null_provider import NoneLlmProvider
 
+    【`llm_provider=none` 但请求带了完整 `X-Ai-*` 时，**仍然走真实现**】
+    这条是 2026-10-17 接上实现类时定下的，理由很具体：`KB_AI_LLM_PROVIDER`
+    回答的是"本服务部署了哪个实现/协议"，而不是"允不允许用模型"。
+    待定项 ⑬ 的方案 A 是"Java 在出站请求头里代传每用户的 Key"——
+    如果 `none` 会把这把 Key 拦掉，那方案 A 就永远只对"服务端也配了一把系统级 Key"
+    的部署有效，而每用户配置这个功能等于白做（症状还是 503，且报错说"本服务没有实现类"）。
+
+    反过来也守住了：**没有凭据时仍然是那个明确报错的 `none` 实现**，
+    启动时的能力探测（空凭据）与 `/health` 的口径都不变。
+    """
+    # 局部 import：实现类依赖 `errors`，而 `errors` 间接依赖 `tracing`/`config`。
+    from .null_provider import NoneLlmProvider
+    from .openai_compat import OpenAiCompatLlmProvider
+
+    if settings.llm_provider == "openai":
+        return OpenAiCompatLlmProvider(credential, timeout_seconds=settings.llm_timeout_seconds)
     if settings.llm_provider == "none":
+        # 请求头带来了完整凭据 = 调用方明确要求用自己的那把（⑬ 方案 A）
+        if credential.configured:
+            return OpenAiCompatLlmProvider(credential, timeout_seconds=settings.llm_timeout_seconds)
         return NoneLlmProvider(credential=credential)
     raise RuntimeError(f"未实现的 llm provider：{settings.llm_provider}")

@@ -29,7 +29,7 @@ from ..chat import fallback_message_id, stream_events
 from ..config import Settings, get_settings
 from ..errors import not_configured
 from ..llm import LlmCredential, LlmProvider, build_provider
-from ..llm.credentials import SOURCE_REQUEST_HEADER, SOURCE_SYSTEM, from_headers
+from ..llm.credentials import SOURCE_REQUEST_HEADER, from_headers, system_credential
 from ..llm.null_provider import not_configured_message
 from ..retrieval import dedupe, search
 from ..schemas import ChatReq
@@ -72,12 +72,9 @@ def _resolve_credential(settings: Settings, headers: Mapping[str, str]) -> LlmCr
                 "请检查 Java 侧是否漏传了 base-url / model",
                 from_request.masked(),
             )
-        return LlmCredential(
-            api_key=settings.llm_api_key,
-            base_url=settings.llm_base_url,
-            model=settings.llm_model,
-            source=SOURCE_SYSTEM,
-        )
+        # 系统级凭据的装配只有 `system_credential` 一处 —— 启动探测与 /health 也用它，
+        # 否则那两处会拿空凭据去判断"有没有配模型"，报出一个假的 configured=false。
+        return system_credential(settings)
     # 系统级也没配：把请求头那份原样返回（哪怕是残缺的），
     # 让 503 的消息能如实说出"本次请求带了什么"。
     return from_request
