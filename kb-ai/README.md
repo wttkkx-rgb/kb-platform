@@ -4,12 +4,12 @@ Java 管**业务与权限**，这里管**AI 计算**。两边通过 HTTP 说话�
 Java 出站调 `/ai/ingest`、`/ai/retrieve`、`/ai/chat`；这里回调 Java 的 `/internal/ai/**`。
 
 - 现在能真跑通的是：**解析 → 切片 → 落 SQLite → bm25 检索 → 回调 Java**，
-  以及 `/ai/chat` 里**不需要模型**的那半条链路（`start`/`stage`/`retrieval`/拒答）。
-- 两个**插槽**（都不降级、都在开流前报错）：
-  `embedding_provider=none` 时 `vector` / `hybrid` 返回 **503**；
-  **没有任何 LLM 实现类**，所以 `/ai/chat` 的**生成**路径返回 **503**（`llm_not_configured`），
-  而**拒答路径照常可用**（它不需要模型）。
-- 插槽存在的理由见 `docs/跨服务契约待定项.md` 的 ⑬（"kb-ai 怎么拿到每用户的 Key"）。
+  以及 `/ai/chat` 的**整条链路**（`start`/`stage`/`retrieval`/`delta`/`citation`/`done`，
+  含拒答）—— 生成需要模型，接上 `KB_AI_LLM_PROVIDER=openai` 或由 Java 在请求头里
+  代传每用户 Key 就能真答（2026-10-17 起）。
+- 一个**还没接的插槽**（不降级、在开流前报错）：
+  `embedding_provider=none` 时 `vector` / `hybrid` 返回 **503**；`bm25` 与 `auto` 照常可用。
+- 凭据怎么来的**两条路**见 `docs/跨服务契约待定项.md` 的 ⑬（方案 A 已在 kb-ai 侧落地）。
 
 ## 快速开始
 
@@ -41,8 +41,9 @@ curl -X POST http://127.0.0.1:8000/ai/retrieve -H 'Content-Type: application/jso
 | `KB_AI_INTERNAL_TOKEN` | 无 | **必填，≥16 字节**，与 Java 的 `kb.internal.token` 必须逐字相同 |
 | `KB_AI_CALLBACK_TIMEOUT` | 10 | 单次回调超时（秒），连接超时固定 3s |
 | `KB_AI_EMBEDDING_PROVIDER` | `none` | 目前只认 `none`；非 `none` 时必须同时给 model / base_url / api_key |
-| `KB_AI_LLM_PROVIDER` | `none` | 目前只认 `none`；非 `none` 时必须同时给 model / base_url / api_key。**没有实现类** → 生成路径 503 |
-| `KB_AI_LLM_MODEL` / `KB_AI_LLM_BASE_URL` / `KB_AI_LLM_API_KEY` | 无 | 系统级 LLM 凭据（全站一把）。它与"Java 在请求头里传的每用户凭据"是**两条路**，规则见下 |
+| `KB_AI_LLM_PROVIDER` | `none` | `none` = 只有请求头带齐 `X-Ai-*` 时才调模型；`openai` = 用系统级 `KB_AI_LLM_*`。两者都没有 → 生成路径 503 |
+| `KB_AI_LLM_MODEL` / `KB_AI_LLM_BASE_URL` / `KB_AI_LLM_API_KEY` | 无 | 系统级 LLM 凭据（全站一把）。`PROVIDER=openai` 时**模型与地址必填、Key 可空**（本地推理服务通常不要 Key）。它与"Java 在请求头里传的每用户凭据"是**两条路**，规则见下 |
+| `KB_AI_LLM_TIMEOUT` | 60 | 读超时（秒）。它是"两个增量之间的最长间隔"，不是整段回答的总时长 |
 | `KB_AI_CHUNK_SIZE` / `KB_AI_CHUNK_OVERLAP` | 500 / 80 | 切片默认值，Java 侧每篇文档可以覆盖 |
 | `KB_AI_MAX_DOCUMENT_CHARS` | 5000000 | 单文档正文上限，超了拒收（422） |
 | `KB_AI_BM25_K1` / `KB_AI_BM25_B` | 1.5 / 0.75 | BM25 打分参数（原论文口径） |
@@ -64,7 +65,7 @@ app/
   chat/             pipeline.py：产出 (事件名, payload) 二元组，**不碰字节**（帧化归 sse.py）
   api/              ingest.py / retrieve.py / chat.py 三个 router
   main.py           create_app()：日志、traceId 中间件、建表、挂路由、/health
-tests/              96 条单测（见「测试」）
+tests/              120 条单测（见「测试」）+ llm_stub.py（薄壳，真桩在 tools/verify/lib/）
 ```
 
 > `retrieval.py` 是单独抽出来的一层，理由很具体：抄第二份的代价不是"多几个字"，
@@ -207,9 +208,35 @@ embedding 没接就报 503，不悄悄用 BM25 顶替：后者会让"我要的�
 
 ## 接入大模型（LLM）
 
-**现状：`KNOWN_LLM_PROVIDERS` 里只有 `none`，没有任何实现类。** 所以 `/ai/chat` 只在
-"有召回、要生成"时返回 `503 + llm_not_configured`；拒答路径、检索、ingest 全不受影响。
-插槽放在 `app/llm/`，形状与 `app/embedding/` 一致：`base.py` 抽象 + `null_provider.py`（负责报 503）。
+**现状（2026-10-17）：`KB_AI_LLM_PROVIDER=openai` 是一个能真跑的实现**
+（`app/llm/openai_compat.py`，OpenAI 兼容的 `POST {base_url}/chat/completions` + `stream: true`）。
+一处实现覆盖 OpenAI / DeepSeek / 通义 / 火山 / vLLM / Ollama —— 因为平台上每用户的配置
+本来就是 `base_url` + `model` + `api_key` 那套形状（"测试连接"打的是 `GET /models`）。
+
+| 配置 | 谁在用 | 结果 |
+|-|-|-|
+| `KB_AI_LLM_PROVIDER=openai` + `KB_AI_LLM_MODEL` + `KB_AI_LLM_BASE_URL` | 系统级一把 Key | 所有请求都能生成 |
+| `KB_AI_LLM_PROVIDER=none`（默认）+ 请求头带齐 `X-Ai-*` | 每用户 Key（待定项 ⑬ 方案 A） | **也能生成** —— `none` 的含义是"没有系统级默认"，不是"禁止用模型" |
+| 两者都没有 | —— | 生成路径 `503 + llm_not_configured`，拒答/检索/ingest 不受影响 |
+
+> ⚠️ 第三行那个 503 是**开流之前**抛的（`api/chat.py` 先检查 `configured` 再开流），
+> 因为"我没有模型"应该体现在 HTTP 状态码上；而生成**中途**失败只能变成流内 `error`
+> （`40001` 超时 / `40002` 其它），并保留已输出的正文。
+
+### 一次生成做了什么
+
+`prompt.py` 拼 messages（system → 历史 → 本轮）→ `openai_compat.py` 流式读 SSE →
+`chat/pipeline.py` 攒增量、解析 `[n]` 成 `citation`、发 `done`。
+
+两条**必须记住**的口径：
+
+- **片段编号是跨文件契约**：`prompt.py` 把片段编成 `1..N` 并要求模型标注 `[n]`，
+  `chat/pipeline.py::_citations` 按 `segments[n-1]` 反查。跳号或从 0 开始都会让
+  "引用指到错的那一条"——而**不会报错**。片段正文可以截断（`MAX_SEGMENT_CHARS`），
+  但**绝不能少给某一条**。
+- **一律不重试**：走到这里时 SSE 已经开给浏览器，部分正文可能已经在用户眼前。
+  重发会把两段答案拼在一起，用户看到的是"说到一半突然从头开始"。
+  （`#36` 回调能重试是因为那边重发幂等 —— 判据始终是"重发安不安全"。）
 
 ### 凭据从哪来 —— 两条路，谁优先写死在一处
 
@@ -226,7 +253,7 @@ embedding 没接就报 503，不悄悄用 BM25 顶替：后者会让"我要的�
 换方案 B（kb-ai 拿 `userId` 反查 Java）**只需要改这一个文件的 `from_headers`**，
 `chat/pipeline.py` 与 `llm/base.py` 一行不动。
 
-### 加一个实现类要动什么
+### 再加一个实现类要动什么
 
 1. 在 `app/llm/` 新建一个类继承 `LlmProvider`，实现 `configured` 与 `stream_answer`。
    `stream_answer` 是**生成器**，逐块 `yield` 文本；失败时抛 `ApiError`
@@ -234,12 +261,14 @@ embedding 没接就报 503，不悄悄用 BM25 顶替：后者会让"我要的�
    `40002` / `40001` 并**保留已输出的内容**。
 2. 在 `build_provider()` 里按 `settings.llm_provider` 挂上，并把取值加进
    `config.py` 的 `KNOWN_LLM_PROVIDERS`（不加的话 `validate()` 会拒绝启动 —— 这是故意的）。
-3. 如果它要求 Key，就在 `config.py` 的 `validate()` 里加"非 `none` 时必须给哪些配置"。
+3. 在 `config.py` 的 `validate()` 里加"非 `none` 时必须给哪些配置"。
    **注意 `LlmCredential.configured` 只要求 `base_url` + `model`**：
    本地推理服务（vLLM / Ollama 的 OpenAI 兼容口）通常不要 Key，要求 Key 必填会把
-   这条合法路径判成"未配置"，症状是"配了还是 503"。
-4. 打一个真机上能看的证据：**带齐三个头时 503 的文案要从"没凭据"变成"缺实现类"**
-   （`tools/verify/kb_ai_live.py` 的 E 组已经钉住这一点，加实现类后要跟着改成真流）。
+   这条合法路径判成"未配置"。`validate()` 必须与它同一口径（原先不一致，2026-10-17 修）。
+4. 补一条真机证据：`tools/verify/chat_stream.py` 的 E 组已经按"模型配没配"分两支
+   （`/health` 的 `llm.configured` 决定），加了新实现后它照样适用 —— 不需要再改脚本。
+5. 如果新协议**不是** OpenAI 兼容，先改 `/health` 的 `llm.provider` 语义说明，
+   否则排查的人会以为 `name` 就是协议名。
 
 ### 不许泄露明文 Key（三处，少一个等于没管）
 
@@ -252,28 +281,35 @@ embedding 没接就报 503，不悄悄用 BM25 顶替：后者会让"我要的�
 
 ## 已验收 / 已知缺口
 
-**验收**（2026-10-16，`tools/verify/kb_ai_live.py`）：**42 通过 / 0 失败 / 1 跳过**。
+**验收**（2026-10-17，`tools/verify/chat_stream.py` 更新为 **44 通过 / 0 失败 / 0 跳过**；
+`tools/verify/kb_ai_live.py` 仍是 2026-10-16 的 **42 通过 / 0 失败 / 1 跳过**）。
 
 - B 组（ingest）：真 md/docx/pdf 进 → 真切片落库 → 真 `#36` 回调。
 - C 组（检索）：bm25 命中、**换部门查不到**、空 `kbIds` 200 + 空列表、`vector`/`hybrid` 503、
   `auto` 按能力落到 bm25（改之前是 400）。
 - E 组（`/ai/chat` 真 SSE）：帧被客户端解析器还原、**帧以空行结束且每帧只有一行 `data:`**、
   **中文非 `\uXXXX` 转义**、拒答 `done.rejected=true` + `code=40003`、
-  **有召回时 503（不是一条坏掉的流）**、**换个 `deptIds` 就拒答**（权限过滤在 chat 里同样生效）、
-  带齐 `X-Ai-*` 三个头时 503 文案变成"缺 LLM 实现类"且**响应体不含明文 Key**。
-- 跳过的那 1 条是 D 组（要真 Java 后端）—— 那次 8081 没起，**如实 SKIP 而不是 PASS**。
+  **有召回时按能力分两支**（没模型 → 503；有模型 → 真 `delta` + `citation`）、
+  **换个 `deptIds` 就拒答**（权限过滤在 chat 里同样生效）、
+  上游拒绝时**响应体不含明文 Key**。
+- **生成路径的真机证据**（2026-10-17）：用一个本地 OpenAI 兼容桩当上游，
+  经 Java 的 `/api/ai/chat` 问一句 → 流里 `delta`×2 + `citation` + `done(rejected=false)`，
+  库里 assistant 正文是真实答案、`rejected=0`、`latency_ms=69`，检索日志 `hit=1`。
+  **这一轮之前"经 Java 的真答案"从未跑通过**。
+- 跳过的那 1 条是 `kb_ai_live.py` 的 D 组（要真 Java 后端）—— 那次 8081 没起，**如实 SKIP 而不是 PASS**。
 
 **缺口，都不藏着：**
 
 | 缺口 | 后果 | 什么时候必须补 |
 |-|-|-|
 | 后台任务用 `BackgroundTasks`，跑在同一进程 | 进程重启/崩溃 → 在途任务丢失，**文档永远 PARSING 且无痕迹** | 上生产前换持久队列（Celery/RQ/自己的任务表） |
+| 生成**没有重试**（刻意） | 上游偶发 429/5xx 时这一轮直接失败，用户要手动再问一次 | 要自动重试就得先解决"重发不幂等"——见下方"一律不重试" |
+| **开流前失败时检索日志 `hit` 记 0** | Java 一帧都没收到，不知道有没有召回；统计看板会把这种轮次算成"未命中"，**系统性低估命中率** | 有模型之后这种轮次会很少；真要修得让 kb-ai 在 503 的响应头/体里回传候选数 |
 | 没有 OCR | 扫描件解析出 0 正文 → 422 而不是"就绪却搜不到" | 需要扫描件时 |
 | 没有 embedding / 向量检索 | `vector` / `hybrid` 503 | 下一个迭代 |
 | 没有精排 | `enableRerank=true` 时 `rerankScore` 恒为 `null` | 需要精排时 |
-| **没有任何 LLM 实现类** | `/ai/chat` 的生成路径一律 503；`delta` / `citation` / 流内 `error` 在真机上跑不到 | 定下 ⑬（凭据怎么传）之后 |
-| **语义级 `grade` 未实现** | "召回了但答不上来"不会被判成拒答，只会让模型自由发挥；**拒答率会被高估** | 接入 LLM 后 |
-| **没有 `route` 节点** | 永远走检索（与 §3.6.5 的默认一致，但"闲聊类问题也要检索一轮"） | 需要省这份开销时 |
+| **语义级 `grade` 未实现** | "召回了但答不上来"不会被判成拒答，只会让模型自由发挥；**拒答率会被高估** | 现在有模型了 —— 下一轮补 |
+| **`route` 节点未实现** | 永远走检索（与 §3.6.5 的默认一致，但"闲聊类问题也要检索一轮"） | 需要省这份开销时 |
 | **`ApiError`（400 / 503 等）不打日志** | 拿 traceId 去 grep kb-ai 日志**一无所获**，只能看 Java 侧 `AiFallbackHandler` 记的片断 | 待定 —— 它会同时影响已提交的 `retrieve` 路径，所以不在这轮顺手改 |
 | SSE 读超时只覆盖"等到开始响应" | **流中途卡死不设防**（Java 侧 120s 只管到响应头） | 需要时加心跳（`sse.comment()` 已经写好） |
 | SQLite 单文件、单进程写 | 多实例部署会互抢 | 上生产前换 PG/MySQL |
@@ -293,7 +329,7 @@ embedding 没接就报 503，不悄悄用 BM25 顶替：后者会让"我要的�
 ## 测试
 
 ```bash
-# 单测（96 条，走真实 FastAPI TestClient + 本地桩 Java，不 mock 被测代码）
+# 单测（120 条，走真实 FastAPI TestClient + 本地桩 Java + 本地 OpenAI 兼容桩，不 mock 被测代码）
 C:\Users\ASUS\.workbuddy\binaries\python\envs\default\Scripts\python.exe -m pytest -q
 
 # 真机验收（要 kb-ai 已起；D 组要真 Java 后端，缺了就 SKIP 不算失败）
@@ -304,8 +340,8 @@ python tools/verify/kb_ai_live.py
 
 - **断言要能变红**。每条关键断言都配了一个"把实现改坏一处"的变异，改坏后它必须红。
   写新断言时先问"改成什么它会红"——答不上来就说明它只是一句注释。
-  `/ai/chat` 那一轮造了 **15 个变异**，⑮（`auto` 由谁挑）那一轮又造了 **5 个**；
-  每个都有对应用例变红、还原后 **96/96** 全绿。
+  `/ai/chat` 那一轮造了 **15 个变异**，⑮（`auto` 由谁挑）**5 个**，
+  LLM 实现类那一轮 **8 个**；每个都有对应用例变红、还原后 **120/120** 全绿。
   其中"能力齐了之后 `auto` 自动改走 `hybrid`"那一条，靠的是**分支特有的错误码**
   （`vector_not_implemented`）而不是看日志 —— 响应体里看不出版本用了哪条通道，
   但两条路的失败长得完全不一样。

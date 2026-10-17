@@ -114,9 +114,9 @@ KB_SKIP_JAVA=1 python tools/verify/kb_ai_live.py    # 后端没起时跳过 D �
 - **E 组第 17 条会把"没有 LLM"这件事当成前提**：先读 `/health` 的 `llm.configured`，
   如果这台实例真的配了模型，这条会 **SKIP**（说明对该实例不适用）而不是假红。
 
-### `chat_stream.py` —— Java 的 `/api/ai/chat`（SSE 透传 + 落库）（通过 41 / 0 失败 / 0 跳过）
+### `chat_stream.py` —— Java 的 `/api/ai/chat`（SSE 透传 + 落库 + 生成路径）（通过 44 / 0 失败 / 0 跳过）
 
-**2026-10-16 新增；2026-10-17 随 ⑮ 定案改写 B/E 两组（37→41，SKIP 清零）。**
+**2026-10-16 新增；10-17 随 ⑮ 定案改写 B/E 两组（37→41，SKIP 清零），同日接上大模型实现类后又补了 E-20（经 Java 的生成路径）与 E 组的分支断言（41→44）。**
 它验的是**三方**联动：浏览器 → Java → kb-ai，外加两张表
 （`chat_message` / `ai_retrieval_log`）。所以它要 **kb-ai 与后端都起来**（只起一个就把 B/D/E 组记 SKIP）。
 
@@ -126,7 +126,7 @@ KB_SKIP_JAVA=1 python tools/verify/kb_ai_live.py    # 后端没起时跳过 D �
 | C | ★ **Java 短路**（请求里给一个不在可见集合里的 `kbId`）：四帧 `start→retrieval→delta→done`、**没有 `stage`**；`rejected=true`/`code=40003`；库里 `rejected=1`；★ 流里的 `messageId` == 库里 assistant 那一行的 `id`；★ 再问一轮后 `updated_at` 真的往前走了 |
 | B | ★ **B-0（⑮ 的判据、与环境无关）**：直连 kb-ai、不传模式、`kbIds` 传空数组 → **200 + 拒答流**（⑮ 之前这里固定是 503）。之后经 Java 打一轮，断言**结局与落库自洽**：流里拒答→库里 `rejected=1`、流里 `error`→`rejected=0`、检索日志同口径；并把"这一轮走到了哪个结局"打印出来 |
 | D | ★ **跨语言契约比对**：直连 kb-ai（空 `kbIds`）拿它自己产的拒答流，与 C 组那条 Java 短路流比 —— 事件名序列是**子序列**、同名事件的 JSON **键集合一致**、文案与 `code` 一致 |
-| E | 「有召回」这个前提 + 三条 503 各自缺什么：ingest 一篇 md → 直连 bm25 能召回 → **bm25 报 `llm_not_configured`**、**显式 `hybrid` 报 `embedding_not_configured`**、**不传模式报的也是缺模型**（正面证明 `auto` 真的落到了 bm25 且检索跑通了） |
+| E | 「有召回」这个前提 + 每条路各是什么结果。**按 `/health` 的 `llm.configured` 分两支**（模型配没配是部署事实，不是契约）：没模型 → bm25 与 auto 都报 `llm_not_configured`、显式 `hybrid` 报 `embedding_not_configured`；有模型 → bm25 与 auto 都拿到 `delta`+`citation`。**E-20 是唯一覆盖「经 Java 真的答出来」的用例**（流 + 库里正文 + 检索日志 `hit=1` 三处都断） |
 
 ```bash
 # 要 kb-ai 与后端起；kb-ai 必须起在临时数据目录上（E 组要往它库里写切片，而它没有删除接口）
@@ -150,6 +150,9 @@ KB_AI_APP=http://127.0.0.1:8123 KB_APP=http://127.0.0.1:8081 python tools/verify
   兜底断言，专抓这种漏网。
 - **`KB_AI_DATA_DIR` 必须显式传**（同 `kb_ai_live.py` 的理由：kb-ai 没有删除接口，
   不确认"验的是临时库"就不动手）；不传或不在临时目录上 → E 组 SKIP。
+- **★ E 组的两支都必须能跑**：模型配了断言「能答」，没配断言「503 缺模型」。
+  只验其中一支的脚本会在换台机器时给出误导性结论（B 组上一版就吃过这个亏）。
+  铺两支的办法是用 `/health` 的 `llm.configured` 探一下，而不是靠人去记住「这台机器有没有配模型」。
 - **★ B 组不写"必须是拒答 / 必须是 40002"**。⑮ 定案后 `auto` 由 kb-ai 按能力挑，最终结局取决于
   **本机有没有语料、有没有模型**——那是环境事实，不是契约。把它写成断言，换台机器就会无意义地变红
   （上一版正是这么写的，还因此留了一条 SKIP）。真正的契约是"Java 的落库口径与流里的结局一致"。
