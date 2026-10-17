@@ -22,12 +22,16 @@
        7. SSE 该有的三个响应头都在
        8. 库里 assistant 的 rejected=1
     B. 经 Java 的默认链路（不传 retrievalMode = §3.6.5 的 auto）—— 需要 kb-ai 在线
-       9. 会话的两个时间戳：last_message_at 被推非 NULL、**再问一轮后 updated_at 真的往前走了**
-          （★ 后一条 H2 验不了：schema-kbdemo 里那一列故意没带 ON UPDATE）
-      10. ★ 流里的 messageId 就是 assistant 那一行的 id（待定项 ⑭ 的落点）
-      11. 检索日志的 sessionId / messageId 都对得上
-      12. ★ 现在的真实结果是「流内 error(40002)」而不是一条拒答流 ——
-          原因见 E 组的两条对照，脚本会把「经 Java 的真拒答流在本机不可达」如实记为 SKIP
+       9. ★ B-0（待定项 ⑮ 的判据，**与环境无关**）：直连 kb-ai、不传 retrievalMode、
+          kbIds 传空数组（fail-closed，必然无召回）→ 必须是 200 + 拒答流。
+          ⑮ 之前这里是 **503 embedding_not_configured**：那时"不传模式"写死落到 hybrid，
+          而本机没有 embedding，于是 Java 的 auto 让整条问答在检索那一步就死掉。
+      10. 经 Java 打同一句问题 → 200 + 事件流（不是 JSON）
+      11. ★ 结局与落库口径自洽：流里说拒答 → 库里 rejected=1；流里说 error → rejected=0
+          （把"失败"记成"拒答"会污染统计看板的拒答率，而这两者只差一个布尔）
+      12. 检索日志一行，其 rejected 与流里的结局一致
+      **这一组刻意不写"必须是拒答 / 必须是 40002"**：⑮ 定案后 auto 由 kb-ai 按能力挑，
+      结局取决于本机有没有语料、有没有模型 —— 那是环境事实，不是契约。
     D. ★ 跨语言契约比对（需要 kb-ai 在线）
       13. 直连 kb-ai（kbIds 传空数组）拿它自己产的拒答流，与 C 组那条 Java 短路流比：
           事件名序列必须是它的子序列 / 同名事件的 JSON 键集合必须一致 /
@@ -37,9 +41,12 @@
       14. 往 kb-ai ingest 一篇 md（kbId 指向本脚本建的库、deptId=1001）
       15. 直连 kb-ai 用 bm25 能召回它（**先把"有召回"这个前提证明出来**）
       16. ★ 直连 kb-ai（bm25、有召回）→ 503 + `llm_not_configured`（缺的是模型）
-      17. ★ 直连 kb-ai（不传模式 = hybrid）→ 503 + `embedding_not_configured`
-          —— 这正是 Java 的 auto 走到的分支，也是 B 组那条 40002 的根因
+      17. ★ 直连 kb-ai（**显式** hybrid）→ 503 + `embedding_not_configured`
+          —— 注意这里必须显式传：不传模式已经不是 hybrid 了（见 B-0）
       18. 两条 503 的 error 码不同 → "问答失败"不能只看状态码
+      19. ★ 不传模式 + 有召回 → 也是 `llm_not_configured` 而不是 `embedding_not_configured`：
+          这一条从正面证明 auto 真的落到了 bm25、检索真的跑通了。
+          它同时解释了"为什么换台有语料的机器跑 B 组会看到 40002"
 
 环境变量
     KB_APP          后端直连地址，默认 http://127.0.0.1:8081
@@ -424,45 +431,84 @@ def create_session(token, kb_ids):
 
 
 def run_default_chain(zhangsan):
-    """不传 {@code retrievalMode}（= §3.6.5 的 auto）时，经 Java 的真实结果。
+    """`retrievalMode` 不传（= §3.6.5 的 auto）时，经 Java 的真实结局。
 
-    ★ 这里断言的是"它现在确实失败了"，不是"它应该失败"。根因在 E 组的对照里：
-      Java 的 auto 落到 kb-ai 的默认模式 hybrid，而本机没有 embedding ——
-      hybrid 在读**检索**那一步就 503，于是 Java 收到非 2xx，转成流内 error(40002)。
+    ★ 待定项 ⑮ 定案（方案 B）之后，这一组**不再断言"它必须失败"**。
+      auto 由 kb-ai 按自己的能力挑模式（没 embedding 走 bm25、有了走 hybrid），
+      所以最后的结局取决于两件环境事实：本机有没有语料（能不能召回）、有没有模型
+      （能不能答）。把它们写成断言，等于让脚本在"换台机器"时无意义地变红。
+
+      这里断言的是**结局与落库口径自洽** —— 这才是 Java 那一层的责任：
+      流里说拒答，库里就必须 rejected=1；流里说 error，库里就必须 rejected=0
+      （把失败记成拒答会直接污染统计看板的拒答率，而两者只差一个布尔）。
+
+      而"⑮ 真的生效了"由 B-0 单独钉住，那条**与环境无关**。
     """
+    # ---- B-0：⑮ 的判据。kbIds 传空数组 → kb-ai fail-closed，必然 0 候选 ----
+    # 不依赖库里有没有语料、不依赖 zhangsan 的部门集合，所以任何环境都该是这个结果。
+    status, _, frames, raw = read_sse(AI_BASE + "/ai/chat", {
+        "question": QUESTION, "deptIds": ["1001"], "kbIds": [],
+    })
+    parsed = frames_of(frames)
+    check("★ B-0 不传模式 + 必然无召回 → 200 + 拒答流（⑮ 之前这里固定是 503 embedding）",
+          status == 200 and (payload_of(parsed, "done") or {}).get("code") == 40003,
+          "HTTP=%s 事件=%s raw=%s" % (status, events(parsed), str(raw)[:140]))
+
+    # ---- B-1：经 Java 打一轮 ----
     session_id = create_session(zhangsan, [str(KB_ID)])
     if not check("先建一个会话（用 §3.6.1 的接口，好在跑完能确定地删掉）", session_id is not None):
         return
 
     status, headers, frames, raw = chat({"sessionId": str(session_id), "question": QUESTION}, zhangsan)
     parsed = frames_of(frames)
-    check("→ HTTP 200 + 流内 error(40002)（**不是**一条拒答流）",
-          status == 200 and events(parsed) == ["error"]
-          and (payload_of(parsed, "error") or {}).get("code") == 40002,
-          "HTTP=%s 事件=%s raw=%s" % (status, events(parsed), str(raw)[:120]))
-    check("失败也在流里表达（Content-Type 仍是我事件流，不是 JSON）",
+    check("经 Java 的 auto → 200 + 事件流", status == 200 and bool(frames),
+          "HTTP=%s 事件=%s raw=%s" % (status, events(parsed), str(raw)[:140]))
+    check("失败也在流里表达（Content-Type 仍是事件流，不是 JSON）",
           "text/event-stream" in headers.get("content-type", ""),
           "content-type=%s" % headers.get("content-type"))
 
-    check("user 消息也落了（这一轮在历史里看得见）",
-          scalar("SELECT content FROM chat_message WHERE session_id = %s AND role = 'user';" % session_id)
-          == QUESTION)
-    assistant = scalar("SELECT CONCAT(content, '|', rejected) FROM chat_message "
-                       "WHERE session_id = %s AND role = 'assistant';" % session_id)
-    check("库里 assistant 的正文是那句错误文案、**rejected=0（失败不是拒答）**",
-          assistant is not None and assistant.endswith("|0") and "暂不可用" in assistant,
-          "实际=%s" % assistant)
-    check("检索日志落一行且 rejected=0（把它记成拒答会污染拒答率）",
-          scalar("SELECT CONCAT(hit, '|', rejected) FROM ai_retrieval_log "
-                 "WHERE trace_id = '%s' AND session_id = %s;" % (TRACE, session_id)) == "0|0",
-          "实际=%s" % scalar("SELECT CONCAT(hit, '|', rejected) FROM ai_retrieval_log "
-                           "WHERE trace_id = '%s' AND session_id = %s;" % (TRACE, session_id)))
+    done = payload_of(parsed, "done") or {}
+    error = payload_of(parsed, "error") or {}
+    if done:
+        outcome = "reject" if done.get("rejected") else "answer"
+    elif error:
+        outcome = "error(%s)" % error.get("code")
+    else:
+        outcome = "unknown"
+    # 这条打印是给人看的：同一句问题在不同机器上会走到不同结局，得能一眼看出来为什么
+    print("     结局=%s  事件=%s  文案=%r" % (
+        outcome, events(parsed), (payload_of(parsed, "delta") or {}).get("text") or error.get("message")))
+    check("得到了一个明确结局（拒答 / 回答 / 流内 error），而不是一条没有终点的流",
+          outcome != "unknown", "事件=%s" % events(parsed))
 
-    skip("经 Java 的**真拒答流**（六帧那种、kb-ai 产出）",
-         "本机到不了：Java 的 auto 落到 kb-ai 的默认模式 hybrid，而没有 embedding 时 hybrid 在**检索**那一步就 503。"
-         "要让它可达，二选一 —— ① §3.6.5 的 retrievalMode 放开 bm25（kb-ai 已经收，Java 的白名单没放）；"
-         "② kb-ai 的「不传模式」改成按能力挑（有 embedding 用 hybrid、否则 bm25），也就是把 auto 的语义真正实现出来。"
-         "两条都要先定契约。另：Java 自己那条拒答流（C 组）已经与 kb-ai 的拒答流逐项比对过（D 组）。")
+    # ---- B-2：结局 ↔ 落库，两边口径必须一致 ----
+    assistant = scalar("SELECT CONCAT(IFNULL(content,'NULL'), '|', rejected) FROM chat_message "
+                       "WHERE session_id = %s AND role = 'assistant';" % session_id)
+    check("user 消息也落了（这一轮在历史里看得见）",
+          scalar("SELECT content FROM chat_message WHERE session_id = %s AND role = 'user';"
+                 % session_id) == QUESTION)
+    if outcome in ("reject", "answer"):
+        check("★ 流里是拒答/回答 → 库里 rejected=%s 且正文非空" % ("1" if outcome == "reject" else "0"),
+              assistant is not None and assistant.endswith("|" + ("1" if outcome == "reject" else "0"))
+              and not assistant.startswith("NULL|"),
+              "实际=%s" % assistant)
+        if outcome == "reject":
+            check("拒答的正文就是流里那句 delta（两边逐字一致）",
+                  assistant is not None and assistant.startswith(
+                      (payload_of(parsed, "delta") or {}).get("text", "\0")),
+                  "实际=%s" % assistant)
+    else:
+        check("★ 流里是 error → 库里 rejected=0（**失败不是拒答**，记错会污染拒答率）",
+              assistant is not None and assistant.endswith("|0") and not assistant.startswith("NULL|"),
+              "实际=%s" % assistant)
+
+    # ---- B-3：检索日志与流里的结局同口径 ----
+    log_row = scalar("SELECT CONCAT(hit, '|', rejected) FROM ai_retrieval_log "
+                     "WHERE trace_id = '%s' AND session_id = %s;" % (TRACE, session_id))
+    expected_rejected = "1" if outcome == "reject" else "0"
+    check("检索日志一行，其 rejected 与流里的结局一致（拒答才算拒答）",
+          log_row is not None and log_row.endswith("|" + expected_rejected),
+          "实际=%s 期望以 |%s 结尾" % (log_row, expected_rejected))
 
 
 def run_contract_compare(short_circuit):
@@ -540,17 +586,28 @@ def run_recall_failure(zhangsan):
               status_bm25 == 503 and "llm_not_configured" in str(raw_bm25),
               "HTTP=%s raw=%s" % (status_bm25, str(raw_bm25)[:140]))
 
-        # ② 不传模式（= kb-ai 的默认 hybrid）→ 缺的是 **embedding**。Java 的 auto 走的就是这一条
+        # ② **显式**要 hybrid → 缺的是 embedding。
+        #   ★ 这里必须显式传：⑮ 定案后"不传模式"已经不等于 hybrid 了（见下一条）。
+        status_hybrid, _, _, raw_hybrid = read_sse(AI_BASE + "/ai/chat", {
+            "question": RECALL_QUESTION, "deptIds": ["1001"], "kbIds": [str(KB_ID)],
+            "retrievalMode": "hybrid",
+        })
+        check("★ 直连 kb-ai（**显式** hybrid）→ 503 + embedding_not_configured",
+              status_hybrid == 503 and "embedding_not_configured" in str(raw_hybrid),
+              "HTTP=%s raw=%s" % (status_hybrid, str(raw_hybrid)[:140]))
+
+        check("★ 两条 503 的原因不同（缺模型 vs 缺 embedding）—— 所以「问答失败」不能只看状态码",
+              "llm_not_configured" in str(raw_bm25) and "embedding_not_configured" in str(raw_hybrid))
+
+        # ③ ★ 不传模式 + 有召回 → 缺的同样是**模型**，不是 embedding。
+        #   这一条从正面证明 auto 真的落到了 bm25、检索真的跑通了；也解释了
+        #   "换台有语料的机器跑 B 组会看到 40002"—— 那是缺模型，不是缺 embedding。
         status_auto, _, _, raw_auto = read_sse(AI_BASE + "/ai/chat", {
             "question": RECALL_QUESTION, "deptIds": ["1001"], "kbIds": [str(KB_ID)],
         })
-        check("★ 直连 kb-ai（不传模式 = hybrid）→ 503 + embedding_not_configured"
-              "（这就是 Java 的 auto 走到的分支）",
-              status_auto == 503 and "embedding_not_configured" in str(raw_auto),
+        check("★ 不传模式 + 有召回 → llm_not_configured（auto 落到 bm25 且检索跑通了）",
+              status_auto == 503 and "llm_not_configured" in str(raw_auto),
               "HTTP=%s raw=%s" % (status_auto, str(raw_auto)[:140]))
-
-        check("★ 两条 503 的原因不同（缺模型 vs 缺 embedding）—— 所以「问答失败」不能只看状态码",
-              "llm_not_configured" in str(raw_bm25) and "embedding_not_configured" in str(raw_auto))
     finally:
         shutil.rmtree(workspace, ignore_errors=True)
 
