@@ -64,7 +64,7 @@ app/
   chat/             pipeline.py：产出 (事件名, payload) 二元组，**不碰字节**（帧化归 sse.py）
   api/              ingest.py / retrieve.py / chat.py 三个 router
   main.py           create_app()：日志、traceId 中间件、建表、挂路由、/health
-tests/              93 条单测（见「测试」）
+tests/              96 条单测（见「测试」）
 ```
 
 > `retrieval.py` 是单独抽出来的一层，理由很具体：抄第二份的代价不是"多几个字"，
@@ -93,12 +93,16 @@ tests/              93 条单测（见「测试」）
 
 请求 `{question, deptIds[], kbIds[], topK, retrievalMode, enableRerank}`，响应 `{segments[], costMs}`。
 
-| `retrievalMode` | 本轮行为 |
+| `retrievalMode` | 行为 |
 |-|-|
 | `bm25` | 可用（纯关键词通道，不需要 embedding） |
-| `vector` / `hybrid` | **503 + `embedding_not_configured`**（没接就是不接，不降级） |
-| 不传 | 默认 `hybrid` —— **与 Java 保持一致**，代价是现在不传模式也会 503 |
-| `auto` | 400（与 Java 的 `ChatProxyServiceImpl` 同一口径：`auto` 是问答接口的值，这里不收） |
+| `vector` / `hybrid` | **503 + `embedding_not_configured`**（点名要了就必须给或者报错，不降级） |
+| `auto` 或不传 | **按本服务的能力挑**：有 embedding → `hybrid`，没有 → `bm25`，并记一条 INFO 说明挑了哪条、为什么（待定项 ⑮ 的方案 B，2026-10-17 定案） |
+
+**为什么 `auto` 不 503**：`auto` 的字面语义就是"我不管你怎么做"。在 `auto` 上抛
+"缺 embedding"等于把"我懒得挑"翻译成"不可用"，而这台机器上 bm25 明明是可用的。
+"没有的能力就报错、不降级"约束的是**显式点名**的情形，两者不冲突。
+判据见 `tools/verify/chat_stream.py` 的 B-0 与 E-19。
 
 `enableRerank=true` 只记一条 WARN、`rerankScore` 保持 `null`：精排是可选增强，
 报错会让检索调试页一勾选就失败。
@@ -251,7 +255,8 @@ embedding 没接就报 503，不悄悄用 BM25 顶替：后者会让"我要的�
 **验收**（2026-10-16，`tools/verify/kb_ai_live.py`）：**42 通过 / 0 失败 / 1 跳过**。
 
 - B 组（ingest）：真 md/docx/pdf 进 → 真切片落库 → 真 `#36` 回调。
-- C 组（检索）：bm25 命中、**换部门查不到**、空 `kbIds` 200 + 空列表、`vector`/`hybrid` 503、`auto` 400。
+- C 组（检索）：bm25 命中、**换部门查不到**、空 `kbIds` 200 + 空列表、`vector`/`hybrid` 503、
+  `auto` 按能力落到 bm25（改之前是 400）。
 - E 组（`/ai/chat` 真 SSE）：帧被客户端解析器还原、**帧以空行结束且每帧只有一行 `data:`**、
   **中文非 `\uXXXX` 转义**、拒答 `done.rejected=true` + `code=40003`、
   **有召回时 503（不是一条坏掉的流）**、**换个 `deptIds` 就拒答**（权限过滤在 chat 里同样生效）、
@@ -288,7 +293,7 @@ embedding 没接就报 503，不悄悄用 BM25 顶替：后者会让"我要的�
 ## 测试
 
 ```bash
-# 单测（93 条，走真实 FastAPI TestClient + 本地桩 Java，不 mock 被测代码）
+# 单测（96 条，走真实 FastAPI TestClient + 本地桩 Java，不 mock 被测代码）
 C:\Users\ASUS\.workbuddy\binaries\python\envs\default\Scripts\python.exe -m pytest -q
 
 # 真机验收（要 kb-ai 已起；D 组要真 Java 后端，缺了就 SKIP 不算失败）
@@ -299,7 +304,11 @@ python tools/verify/kb_ai_live.py
 
 - **断言要能变红**。每条关键断言都配了一个"把实现改坏一处"的变异，改坏后它必须红。
   写新断言时先问"改成什么它会红"——答不上来就说明它只是一句注释。
-  `/ai/chat` 那一轮一共造了 **15 个变异**，每个都有对应用例变红、还原后 93/93 全绿。
+  `/ai/chat` 那一轮造了 **15 个变异**，⑮（`auto` 由谁挑）那一轮又造了 **5 个**；
+  每个都有对应用例变红、还原后 **96/96** 全绿。
+  其中"能力齐了之后 `auto` 自动改走 `hybrid`"那一条，靠的是**分支特有的错误码**
+  （`vector_not_implemented`）而不是看日志 —— 响应体里看不出版本用了哪条通道，
+  但两条路的失败长得完全不一样。
 - **别只断言结果，要断言机制**。例如 fail-closed 有 api 与存储两层，
   变异验证发现"只破坏一层时端到端断言照样绿"（SQLite 容忍 `IN ()`，自己就返回 0 行），
   所以两层各自有一条直接断言（`test_empty_kb_ids_does_not_even_touch_the_store`、

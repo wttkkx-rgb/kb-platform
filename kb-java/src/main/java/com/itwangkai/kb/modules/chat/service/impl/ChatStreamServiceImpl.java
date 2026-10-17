@@ -78,7 +78,7 @@ public class ChatStreamServiceImpl implements ChatStreamService {
     /** {@code retrievalMode} 的白名单，与 §3.6.5 的字段表一致（**含 auto，与 §3.6.6 不同**） */
     private static final Set<String> RETRIEVAL_MODES = Set.of("auto", "vector", "hybrid");
 
-    /** {@code auto} = 让服务端挑。Java 不下发这个值，由 kb-ai 用它的默认模式 */
+    /** {@code auto} = 让服务端挑。Java 不下发这个值 —— <b>由 kb-ai 按自己的能力挑</b> */
     private static final String MODE_AUTO = "auto";
 
     /** 最多带多少条历史消息（约 10 轮）。§4.3 明确要求"长度由调用方截断" */
@@ -419,7 +419,10 @@ public class ChatStreamServiceImpl implements ChatStreamService {
         aiRequest.setKbIds(scope.kbIds());
         aiRequest.setTopK(req.getTopK() == null ? TOP_K_DEFAULT : req.getTopK());
         if (!MODE_AUTO.equals(mode)) {
-            // auto 不下发：由 kb-ai 用它的默认模式（它才知道自己有没有向量检索能力）
+            // auto 不下发（待定项 ⑮ 的定案，方案 B）：**挑模式的责任放在 kb-ai** ——
+            // 只有它知道自己的部署里有没有向量检索。Java 这边只能猜，而猜错的代价是
+            // "没接 embedding 的机器上，经 Java 的问答在检索那一步就 503"。
+            // 显式要了 vector/hybrid 的照旧下发，改由 kb-ai 在缺能力时 503（不降级）。
             aiRequest.setRetrievalMode(mode);
         }
         // §3.6.5 的默认是 true。kb-ai 目前没有精排实现，传 true 只会让它记一条 WARN —— 但

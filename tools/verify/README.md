@@ -114,18 +114,19 @@ KB_SKIP_JAVA=1 python tools/verify/kb_ai_live.py    # 后端没起时跳过 D �
 - **E 组第 17 条会把"没有 LLM"这件事当成前提**：先读 `/health` 的 `llm.configured`，
   如果这台实例真的配了模型，这条会 **SKIP**（说明对该实例不适用）而不是假红。
 
-### `chat_stream.py` —— Java 的 `/api/ai/chat`（SSE 透传 + 落库）（通过 37 / 0 失败 / 1 跳过）
+### `chat_stream.py` —— Java 的 `/api/ai/chat`（SSE 透传 + 落库）（通过 41 / 0 失败 / 0 跳过）
 
-**2026-10-16 新增。** 它验的是**三方**联动：浏览器 → Java → kb-ai，外加两张表
+**2026-10-16 新增；2026-10-17 随 ⑮ 定案改写 B/E 两组（37→41，SKIP 清零）。**
+它验的是**三方**联动：浏览器 → Java → kb-ai，外加两张表
 （`chat_message` / `ai_retrieval_log`）。所以它要 **kb-ai 与后端都起来**（只起一个就把 B/D/E 组记 SKIP）。
 
 | 组 | 验什么 |
 |-|-|
 | A | 开流之前就该拒绝的：未登录 401/`10002`、`question` 空 400/`10001`、会话不存在 404/`10004`、拿别人的会话 403/`10003`（**且没往那个会话里写任何消息**） |
 | C | ★ **Java 短路**（请求里给一个不在可见集合里的 `kbId`）：四帧 `start→retrieval→delta→done`、**没有 `stage`**；`rejected=true`/`code=40003`；库里 `rejected=1`；★ 流里的 `messageId` == 库里 assistant 那一行的 `id`；★ 再问一轮后 `updated_at` 真的往前走了 |
-| B | 不传 `retrievalMode`（= `auto`）时经 Java 的**真实结果**：`200` + 流内 `error(40002)`；库里有 user 与 assistant 两条（`rejected=0`，**失败不是拒答**）；检索日志 `0\|0` |
+| B | ★ **B-0（⑮ 的判据、与环境无关）**：直连 kb-ai、不传模式、`kbIds` 传空数组 → **200 + 拒答流**（⑮ 之前这里固定是 503）。之后经 Java 打一轮，断言**结局与落库自洽**：流里拒答→库里 `rejected=1`、流里 `error`→`rejected=0`、检索日志同口径；并把"这一轮走到了哪个结局"打印出来 |
 | D | ★ **跨语言契约比对**：直连 kb-ai（空 `kbIds`）拿它自己产的拒答流，与 C 组那条 Java 短路流比 —— 事件名序列是**子序列**、同名事件的 JSON **键集合一致**、文案与 `code` 一致 |
-| E | 「有召回」这个前提 + 两条 503 各自缺什么：ingest 一篇 md → 直连 bm25 能召回 → **bm25 走 `/ai/chat` 报 `llm_not_configured`**、**不传模式（hybrid）报 `embedding_not_configured`** ← 后者正是 B 组那条 40002 的根因 |
+| E | 「有召回」这个前提 + 三条 503 各自缺什么：ingest 一篇 md → 直连 bm25 能召回 → **bm25 报 `llm_not_configured`**、**显式 `hybrid` 报 `embedding_not_configured`**、**不传模式报的也是缺模型**（正面证明 `auto` 真的落到了 bm25 且检索跑通了） |
 
 ```bash
 # 要 kb-ai 与后端起；kb-ai 必须起在临时数据目录上（E 组要往它库里写切片，而它没有删除接口）
@@ -133,7 +134,7 @@ KB_AI_DATA_DIR="C:/Users/ASUS/AppData/Local/Temp/kbai-live-x" python tools/verif
 KB_AI_APP=http://127.0.0.1:8123 KB_APP=http://127.0.0.1:8081 python tools/verify/chat_stream.py
 ```
 
-六条要知道的：
+七条要知道的：
 
 - **`Accept: text/event-stream` 是可选的习惯写法**，服务端不依赖它；而**失败时返回的仍是 JSON + 真实
   HTTP 状态码**。这一点是真机踩出来的：客户端带这个头时，走 Spring 的内容协商会让失败响应变成
@@ -149,9 +150,12 @@ KB_AI_APP=http://127.0.0.1:8123 KB_APP=http://127.0.0.1:8081 python tools/verify
   兜底断言，专抓这种漏网。
 - **`KB_AI_DATA_DIR` 必须显式传**（同 `kb_ai_live.py` 的理由：kb-ai 没有删除接口，
   不确认"验的是临时库"就不动手）；不传或不在临时目录上 → E 组 SKIP。
-- **★ 有一条 SKIP 是"真拒答流经 Java 走不到"**：Java 的 `auto` 落到 kb-ai 的默认 `hybrid`，
-  而没 embedding 时 `hybrid` 在检索那一步就 503。这不是脚本的问题，是"两个能力都还没接"的直接后果；
-  要收它得先定契约（见工作区 `docs/跨服务契约待定项.md` 的 **⑮**）。
+- **★ B 组不写"必须是拒答 / 必须是 40002"**。⑮ 定案后 `auto` 由 kb-ai 按能力挑，最终结局取决于
+  **本机有没有语料、有没有模型**——那是环境事实，不是契约。把它写成断言，换台机器就会无意义地变红
+  （上一版正是这么写的，还因此留了一条 SKIP）。真正的契约是"Java 的落库口径与流里的结局一致"。
+- **★ 那条老 SKIP 已经删掉了**：以前"经 Java 的真拒答流在本机不可达"，因为 Java 的 `auto` 落到
+  kb-ai 写死的 `hybrid`、而没有 embedding 时 `hybrid` 在检索那一步就 503。⑮ 改完后 B 组能拿到
+  **六帧拒答流**（`start, stage, retrieval, stage, delta, done`），`rejected=1`、检索日志 `0|1`。
 - **它同时覆盖 `kb-ai` 与 `Java` 两端**，所以 D 组是唯一能把"Java 自己产的 SSE"与"Python 产的 SSE"
   放在一起比的地方 —— 两份实现各自漂移（少一个字段、改一个文案）在这里会立刻暴露。
 
