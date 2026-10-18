@@ -280,6 +280,20 @@ function formatSize(bytes) {
   return `${(bytes / 1024 / 1024).toFixed(1)} MB`
 }
 
+/**
+ * `2026-10-19T00:32:58.164+08:00` → `2026-10-19 00:32:58`。
+ *
+ * 后端下发的是带时区的 ISO 串（`OffsetDateTime`），直接显示会带 `T` 和毫秒，
+ * 在 170px 的列里还会折成两行。**不做时区换算** —— 那个 `+08:00` 就是本机时区，
+ * 截取即可；真要做多时区展示，该由后端带上用户偏好，不该在前端猜。
+ */
+function formatTime(iso) {
+  if (!iso) return '—'
+  const s = String(iso)
+  const i = s.indexOf('T')
+  return i > 0 ? `${s.slice(0, i)} ${s.slice(i + 1, i + 9)}` : s
+}
+
 function statusMeta(s) {
   return STATUS_META[s] || { text: s || '—', type: 'info' }
 }
@@ -381,7 +395,13 @@ onMounted(async () => {
         <el-table-column label="标题 / 文件名" min-width="230">
           <template #default="{ row }">
             <div class="doc-title">{{ row.title || row.fileName || '—' }}</div>
-            <div class="doc-file muted">{{ row.fileName }}</div>
+            <!--
+              标题默认就是文件名（后端 title 为空时取 fileName），所以大多数行这里是空字符串。
+              以前不加判断地渲染第二行，效果是同一个名字上下各显示一遍 —— 看着像没渲染完。
+            -->
+            <div v-if="row.title && row.fileName && row.title !== row.fileName" class="doc-file muted">
+              {{ row.fileName }}
+            </div>
           </template>
         </el-table-column>
         <el-table-column label="知识库" min-width="130" show-overflow-tooltip>
@@ -421,7 +441,9 @@ onMounted(async () => {
             </span>
           </template>
         </el-table-column>
-        <el-table-column prop="createdAt" label="上传时间" min-width="170" />
+        <el-table-column label="上传时间" min-width="170">
+          <template #default="{ row }">{{ formatTime(row.createdAt) }}</template>
+        </el-table-column>
         <el-table-column label="操作" width="130" fixed="right">
           <template #default="{ row }">
             <el-button
