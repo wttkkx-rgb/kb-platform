@@ -468,6 +468,31 @@ class DocUploadApiWebTest {
     }
 
     @Test
+    @DisplayName("★ 删除文档会把对象文件一起删掉（不是只删库表 —— 否则磁盘只增不减）")
+    void deleteRemovesStoredFile() throws Exception {
+        TestHttp.Resp up = upload(KB_RD, "to-delete.md", CONTENT.getBytes(StandardCharsets.UTF_8),
+                TITLE_PREFIX + "删除靶子", Map.of());
+        String docId = value(up, "docId");
+        long id = Long.parseLong(docId);
+
+        String ossKey = jdbc.queryForObject("SELECT oss_key FROM kb_doc WHERE id = ?", String.class, id);
+        Path stored = storageProperties.rootPath().resolve(ossKey).normalize();
+        assertThat(Files.isRegularFile(stored)).as("上传成功后文件应当真的落盘：" + stored).isTrue();
+
+        // guardNotBusy 只允许删终态文档，所以先把状态推到 READY（模拟回调已到）
+        jdbc.update("UPDATE kb_doc SET status = 'READY' WHERE id = ?", id);
+
+        TestHttp.Resp r = http.delete("/api/doc/" + docId, zhangsan);
+        assertThat(r.status()).as(r.body()).isEqualTo(200);
+
+        // AfterCommit 把这个删除放在事务提交之后，而 HTTP 响应是在提交之后才返回的，
+        // 所以到这里文件必须已经不在了。
+        assertThat(Files.exists(stored)).as("文件必须跟着删掉，否则磁盘只增不减").isFalse();
+        assertThat(jdbc.queryForObject("SELECT deleted FROM kb_doc WHERE id = ?", Integer.class, id))
+                .as("库里是逻辑删除（行留着，补偿任务还能照着 oss_key 找孤儿）").isEqualTo(1);
+    }
+
+    @Test
     @DisplayName("下载中文文件名：filename* 里是百分号编码，filename 那份降级成下划线")
     void downloadEncodesChineseFileName() throws Exception {
         TestHttp.Resp up = upload(KB_RD, "员工手册.md", CONTENT.getBytes(StandardCharsets.UTF_8),

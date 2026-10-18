@@ -178,4 +178,21 @@ public interface KbDocMapper extends BaseMapper<KbDoc> {
      * @return 删掉的行数（可能是 0：文档还没走到 EMBEDDING 就被删了，本来就没有切片行）
      */
     int deleteSegmentsByDocId(@Param("docId") Long docId);
+
+    /**
+     * 取某个知识库下所有未删除文档的对象键。<b>只有删库级联用它</b>
+     * （单个删文档在 Service 里已经读到实体了，不需要再查一次）。
+     *
+     * <p><b>为什么返回 {@code List<String>} 而不是实体</b>：这里只要对象键。
+     * 把整行读回来，只会让 {@code oss_key} 多一个"可以被某个 DTO 顺手带出去"的机会 ——
+     * 详情接口刻意不查这一列，是同一个理由。
+     *
+     * <p><b>为什么必须在删除之前调</b>：{@code logicDeleteDocsByKbId} 之后这些行
+     * 的 {@code deleted} 变成 1，而这条 SQL 带 {@code deleted = 0}，再查就是空列表。
+     * 换句话说顺序错了不会报错，只会"静默地一个文件都不删"。
+     *
+     * @param kbId 知识库 ID
+     * @return 对象键列表；没有文档 / 都是历史空键时返回空列表（不返回 null）
+     */
+    List<String> selectOssKeysByKbId(@Param("kbId") Long kbId);
 }

@@ -6,6 +6,7 @@ import com.itwangkai.kb.common.context.UserContext;
 import com.itwangkai.kb.common.exception.BizException;
 import com.itwangkai.kb.common.result.PageResult;
 import com.itwangkai.kb.common.result.ResultCode;
+import com.itwangkai.kb.common.tx.AfterCommit;
 import com.itwangkai.kb.modules.kb.convert.KbConverter;
 import com.itwangkai.kb.modules.kb.dto.KbCreateReq;
 import com.itwangkai.kb.modules.kb.dto.KbDetailVO;
@@ -19,6 +20,8 @@ import com.itwangkai.kb.modules.kb.mapper.KbGrantMapper;
 import com.itwangkai.kb.modules.kb.mapper.KbInfoMapper;
 import com.itwangkai.kb.modules.kb.service.KbService;
 import com.itwangkai.kb.modules.kb.support.KbCodes;
+import com.itwangkai.kb.modules.doc.mapper.KbDocMapper;
+import com.itwangkai.kb.infra.storage.StorageService;
 import com.itwangkai.kb.modules.perm.service.KbPermissionService;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
@@ -55,6 +58,22 @@ public class KbServiceImpl implements KbService {
     private final KbInfoMapper kbInfoMapper;
     private final KbGrantMapper kbGrantMapper;
     private final KbPermissionService permissionService;
+
+    /**
+     * 删库时清文件用。**直接依赖 {@code KbDocMapper} 而不是 {@code DocService}**：
+     * 后者已经依赖本类（删文档要判库权限），反过来依赖会形成循环。
+     * 这里只需要"取一批对象键"这一件小事，Mapper 足够。
+     */
+    private final KbDocMapper kbDocMapper;
+
+    /**
+     * 同一个理由，直接用 {@code StorageService} 而不是走 {@code DocService}。
+     *
+     * <p><b>删库时删文件，是"必须做"而不是"顺手做"</b>：`force=true` 的语义就是
+     * 连文档一起删，而文档的字节在存储里 —— 只删库表等于磁盘只增不减，
+     * 且没有任何入口能看到那些孤儿文件（它们在存储根目录的日期子目录里）。
+     */
+    private final StorageService storage;
 
     @Override
     @Transactional
@@ -234,6 +253,10 @@ public class KbServiceImpl implements KbService {
 
         int segDeleted = 0;
         int docDeleted = 0;
+        // 对象键必须在**删之前**取：logicDeleteDocsByKbId 之后那些行的 deleted = 1，
+        // 而 selectOssKeysByKbId 带 deleted = 0 —— 顺序错了不会报错，
+        // 只会"静默地一个文件都不删"（这是最难受的一类失败：日志一切正常）。
+        List<String> ossKeys = docCount > 0 ? kbDocMapper.selectOssKeysByKbId(id) : List.of();
         if (docCount > 0) {
             // 先删切片再删文档：万一中途失败，留下的是"文档在、切片没了"，
             // 重跑一次就能收敛；反过来会留下"切片在、文档没了"，
@@ -245,24 +268,57 @@ public class KbServiceImpl implements KbService {
         // 逻辑删除本行。MyBatis-Plus 的 deleteById 会按逻辑删除配置生成 UPDATE ... SET deleted = 1
         kbInfoMapper.deleteById(id);
 
-        log.info("删除知识库 id={} force={} 文档={} 切片={} 授权={} 操作者={}",
-                id, force, docDeleted, segDeleted, grantDeleted, current.id());
+        // 对象文件删在事务提交之后，理由见 AfterCommit 的类注释：文件删除不可回滚，
+        // 提交失败时数据库会回到"库还在"、文件却已经没了 —— 那是"库在、文档的字节没了"，
+        // 下载 10004 且无法修复。推迟之后最坏是"库已删、磁盘剩孤儿"，而库里的
+        // deleted = 1 行还留着 oss_key，补偿任务能照着清。
+        AfterCommit.run(() -> deleteFilesQuietly(ossKeys, id));
 
-        // 【必须说清楚，不要让人以为已经删干净了】文档 §3.3.5 的 force 语义包含
-        // 砍 OSS 文件和通知 Python 删向量，这两步现在都做不到：
-        // 对象存储还没接入（infra/oss），kb-ai 也还没建。所以这里打一条 WARN，
-        // 把"没做的那部分"显式记下来 —— 否则日志里一句"删除成功"，
-        // 事后排查"为什么文件还占着空间""为什么向量库里还能检索到"会毫无线索。
+        log.info("删除知识库 id={} force={} 文档={} 切片={} 授权={} 待清对象文件={} 操作者={}",
+                id, force, docDeleted, segDeleted, grantDeleted, ossKeys.size(), current.id());
+
+        // 【必须说清楚，不要让人以为已经删干净了】文档 §3.3.5 的 force 语义还包含
+        // "通知 Python 删向量"，这一步现在做不到：kb-ai 没有按库/按文档删除的接口。
+        // 打一条 WARN 显式记下来 —— 否则日志里一句"删除成功"，
+        // 事后排查"为什么还能检索到这库里的内容"会毫无线索。
         if (docCount > 0) {
-            log.warn("知识库 {} 的数据库记录已清理，但**对象存储文件未删除、Python 侧向量未清理**"
-                    + "（infra/oss 与 kb-ai 均未接入）。接入后需要回来补这两步，"
-                    + "或写一个补偿任务把历史遗留清掉。", id);
+            log.warn("知识库 {} 的数据库记录与对象文件都已清理，但**Python 侧向量/切片仍未清理**"
+                    + "（kb-ai 没有删除接口）。在它提供删除能力之前，被删库的内容仍可能被检索到。", id);
         }
     }
 
     // ------------------------------------------------------------------
     // 下面都是私有工具。放到这里而不是散在各处，是为了让上面几个方法的
     // 主流程能一眼读完。
+
+    /**
+     * 逐个删对象文件。**逐项兜住异常**，不让一个失败的文件挡住其余文件。
+     *
+     * <p>这里吞异常是刻意的：调用点已经在事务提交之后（{@code AfterCommit}），
+     * 往外抛既不会回滚任何东西，还会让"库已删除"这个结果被一个 500 盖掉。
+     * 代价是失败只留在日志里 —— 所以最后一定要有一句汇总，把"清了几个 / 一共几个"写出来：
+     * 只有单个 ERROR 的话，排查时数不清到底还剩多少孤儿。
+     */
+    private void deleteFilesQuietly(List<String> ossKeys, Long kbId) {
+        if (ossKeys == null || ossKeys.isEmpty()) {
+            return;
+        }
+        int ok = 0;
+        for (String key : ossKeys) {
+            try {
+                storage.delete(key);
+                ok++;
+            } catch (RuntimeException e) {
+                log.error("删库 {} 的对象文件删不掉：key={} —— 它会成为孤儿，需要人工清理", kbId, key, e);
+            }
+        }
+        if (ok == ossKeys.size()) {
+            log.info("删库 {} 的对象文件已清 {}/{}", kbId, ok, ossKeys.size());
+        } else {
+            log.warn("删库 {} 的对象文件只清掉 {}/{}，其余成为孤儿（见上面的 ERROR）",
+                    kbId, ok, ossKeys.size());
+        }
+    }
 
     /** 按 ID 取实体，不存在（或已逻辑删除）抛 10004 */
     private KbInfo requireById(Long id) {

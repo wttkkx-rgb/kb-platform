@@ -262,10 +262,11 @@ curl --noproxy '*' http://127.0.0.1/api/health
 
 ## 验证脚本
 
-自动化部分：`cd kb-java && mvn test`，**469 条**（含 actuator 暴露面、登录限流、客户端 IP 解析、
+自动化部分：`cd kb-java && mvn test`，**475 条**（含 actuator 暴露面、登录限流、客户端 IP 解析、
 改密流程、知识库 CRUD、知识库授权、内部回调闸门、内部回调 `#36`/`#37`（30 条）、
 文档接口 `/api/doc`（41 条真 HTTP + 7 条桩）、
 **文档上传与下载（18 条真 HTTP + 2 条限额 + 10 条存储层单测）**、
+**删除时清对象文件（事务提交后，含 5 条 `AfterCommit` 单测）**、
 会话与检索调试 `/api/chat/sessions*`、`POST /api/ai/retrieve`（36 条真 HTTP + 6 条 JSON 编解码 +
 10 条代理短路/请求拼装 + 4 条权限方向）、
 **SSE 问答 `/api/ai/chat`（23 条真 HTTP + 11 条 tee 单测 + 8 条帧化单测）**、

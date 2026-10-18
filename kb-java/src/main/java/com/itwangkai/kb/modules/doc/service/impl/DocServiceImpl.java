@@ -9,6 +9,7 @@ import com.itwangkai.kb.common.enums.DocStatus;
 import com.itwangkai.kb.common.exception.BizException;
 import com.itwangkai.kb.common.result.PageResult;
 import com.itwangkai.kb.common.result.ResultCode;
+import com.itwangkai.kb.common.tx.AfterCommit;
 import com.itwangkai.kb.common.util.IdUtils;
 import com.itwangkai.kb.config.properties.StorageProperties;
 import com.itwangkai.kb.infra.storage.StorageService;
@@ -262,6 +263,15 @@ public class DocServiceImpl implements DocService {
 
         guardNotBusy(row, "删除");
 
+        // 对象键要在删除**之前**读。两个理由：
+        // ① deleteById 是逻辑删除，行还在，但"先读后删"让这段不依赖
+        //    "逻辑删除会不会顺手清别的列"这种假设；
+        // ② 这里单独查一次实体，而不是把 oss_key 加进 DocStatusRow —— 那个 DTO 被
+        //    状态轮询（每 2 秒一次）和重建索引共用，为了一次删除给它加一列对象键，
+        //    等于给 oss_key 多开一条泄露路径（详情接口刻意不查它，就是同一个理由）。
+        KbDoc doc = kbDocMapper.selectById(id);
+        String ossKey = doc == null ? null : doc.getOssKey();
+
         // 先删切片再删文档，与 KbServiceImpl#delete 同一个顺序、同一个理由：
         // 中途失败时留下的是"文档在、切片没了"，重跑一次就能收敛；
         // 反过来会留下"切片在、文档没了"，那些切片永远不会再被任何查询引用到。
@@ -272,13 +282,25 @@ public class DocServiceImpl implements DocService {
         log.info("删除文档 id={} kbId={} 切片元数据={} 行 操作者={}",
                 id, row.getKbId(), segDeleted, current.id());
 
-        // 【必须说清楚，不要让人以为已经删干净了】§3.5.8 的语义包含"投递删向量任务 + 异步删 OSS 对象"，
-        // 这两步现在都做不到：infra/oss 与 kb-ai 都还没接入。
+        // 【对象文件删在事务提交之后，失败不回滚】本方法带 @Transactional，
+        // 而文件删除回滚不了：先删文件、再提交失败，数据库会回到"文档还在"、
+        // 磁盘上却没有字节了 —— 下载立刻 10004，重建索引也救不回来（源文件没了）。
+        // 推迟到提交后，最坏结果是"库已删、磁盘剩一个孤儿"，而那条 deleted = 1 的行
+        // 还留着 oss_key，补偿任务能照着它清。判据见 AfterCommit 的类注释。
+        AfterCommit.run(() -> deleteQuietly(ossKey, "删除文档 docId=" + id));
+
+        // 【向量仍然清不掉，必须说清楚】§3.5.8 的语义包含"投递删向量任务"，
+        // 而 kb-ai 至今没有删除接口（也没有按 docId 清切片的命令）。
         // 打一条 WARN 把"没做的那部分"显式记下来 —— 否则日志里一句"删除成功"，
-        // 事后排查"为什么还能检索到这份文档的内容""为什么对象存储还占着空间"会毫无线索。
-        log.warn("文档 {} 的数据库记录已清理，但**对象存储文件未删除、Python 侧向量未清理**"
-                + "（infra/oss 与 kb-ai 均未接入）。接入后需要回来补这两步，"
-                + "或写一个补偿任务把历史遗留清掉。", id);
+        // 事后排查"为什么还能检索到这份文档的内容"会毫无线索。
+        if (StringUtils.hasText(ossKey)) {
+            log.warn("文档 {} 的数据库记录已清理（对象文件在事务提交后删除），"
+                    + "但**Python 侧向量/切片仍未清理**（kb-ai 没有删除接口）。"
+                    + "在它提供删除能力之前，被删文档的内容仍可能被检索到。", id);
+        } else {
+            log.warn("文档 {} 的数据库记录已清理；它没有对象键（历史上传未完成），对象存储无需清理。"
+                    + "Python 侧向量仍未清理（kb-ai 没有删除接口）。", id);
+        }
     }
 
     @Override

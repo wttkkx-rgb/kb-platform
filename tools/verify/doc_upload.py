@@ -22,7 +22,9 @@
        ★ 后一条比前一条重要：只验"能召回"的话，一个完全不做权限过滤的
          实现也能通过
     E. 下载：字节与上传的完全一致 + Content-Disposition 的 RFC 5987 编码
-    F. 清理：删文档、删库、删落盘文件，并核对真库真的回到 0 行
+    F. 清理：删文档、删库，核对真库回到 0 行，并断言**对象文件是 Java 自己删的**
+       ★ 这一条必须由被测代码负责：脚本若自己 os.remove，F2 就永远绿，
+         「删除留孤儿」这个缺口再也查不出来（2026-10-18 之前就是那样写的）
 
 环境变量
 
@@ -446,6 +448,25 @@ def main():
         else:
             skip("F1 清理核对", "拿不到 mysql 客户端")
 
+        # F2 必须在 _cleanup_quietly 之后、且脚本**不再自己删文件**才有意义：
+        # 它断言的是"Java 的 force 删库真的把对象文件清了"，不是"脚本打扫干净了"。
+        # 2026-10-18 之前这里是脚本手动 os.remove 的 —— 那种写法永远绿，
+        # 而磁盘其实一直在攒孤儿（lessons：清理动作与被测行为必须分开）。
+        oss_key = _state.get("oss_key")
+        if STORAGE_ROOT and oss_key:
+            stored = stored_path_of(oss_key)
+            gone = not os.path.isfile(stored)
+            check("F2 ★ 删库 force 级联把对象文件也删了（Java 自己删的，不是脚本代劳）",
+                  gone, stored)
+            if not gone:
+                # 兜底：断言红了也不能把垃圾留在磁盘上。但先记 FAIL，别让兜底掩盖问题。
+                try:
+                    os.remove(stored)
+                except OSError:
+                    pass
+        else:
+            skip("F2 对象文件清理", "不传 KB_STORAGE_ROOT 或没拿到 oss_key")
+
     print("-" * 78)
     print("通过 %d / 失败 %d / 跳过 %d" % (len(_passed), len(_failed), len(_skipped)))
     if _failed:
@@ -461,8 +482,8 @@ def _cleanup_quietly(kb_id=None):
     三层，缺一层就会留垃圾：
       1. 走接口删（顺带验证 force 级联）；
       2. 库里硬删（接口删是逻辑删除，行还在表里，F1 会数到）；
-      3. 磁盘上那个文件（**当前 delete 不清理对象存储**，这是已知缺口，
-         所以这里自己动手，否则每跑一次 .data/storage 就多一个孤儿文件）。
+      3. **不在这里删磁盘文件** —— 那由被测代码负责，F2 断言它真的做了。
+         脚本自己动手的话 F2 永远绿，而"删除留孤儿"这个缺口就再也查不出来了。
     """
     target_kb = kb_id or _state.get("kb_id")
     try:
@@ -482,11 +503,6 @@ def _cleanup_quietly(kb_id=None):
                 sql("DELETE FROM kb_grant WHERE kb_id = %s;" % int(target_kb))
                 sql("DELETE FROM kb_info WHERE id = %s;" % int(target_kb))
             sql("DELETE FROM kb_info WHERE code LIKE '%s%%';" % KB_CODE_PREFIX)
-        oss_key = _state.get("oss_key")
-        if STORAGE_ROOT and oss_key:
-            stored = stored_path_of(oss_key)
-            if os.path.isfile(stored):
-                os.remove(stored)
     except Exception:  # noqa: BLE001
         pass
 

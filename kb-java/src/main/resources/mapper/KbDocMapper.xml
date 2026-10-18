@@ -191,6 +191,26 @@
     </update>
 
     <!--
+      删库时取"要清哪些文件"。只有删库级联会用它（单个删文档在 Service 里已经读到实体了）。
+
+      三条条件都不能少：
+      - deleted = 0：已经删过的文档不该再被清一次（它的文件在删文档那一步就删了）；
+      - oss_key IS NOT NULL：历史上传只完成一半的行没有对象；
+      - oss_key <> ''：空串会让 StorageService#delete 直接被跳过，留着它只是噪音，但排掉更干净。
+
+      返回 List<String> 而不是实体：这里只需要对象键，把整行读回来会让 oss_key 有机会
+      随某个 DTO 漏出去（详情接口刻意不查它的理由同此）。
+    -->
+    <select id="selectOssKeysByKbId" resultType="string">
+        SELECT d.oss_key
+        FROM kb_doc d
+        WHERE d.kb_id = #{kbId}
+          AND d.deleted = 0
+          AND d.oss_key IS NOT NULL
+          AND d.oss_key &lt;&gt; ''
+    </select>
+
+    <!--
       物理删除切片元数据。故意不带 deleted 条件，也不写 deleted = 1，
       理由见 KbDocMapper#deleteSegmentsByDocId 的注释。走 idx_doc_version_chunk 的最左列。
     -->
