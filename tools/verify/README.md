@@ -15,7 +15,7 @@
 - **断言落在具体元素/具体字段上**，不拿整页文本蒙。
 - 关键修复要能**反向回退**证明断言会变红（`static_proxy.py` 就是给这件事用的）。
 
-## 十五个脚本 + 两个共用模块
+## 十六个脚本 + 两个共用模块
 
 ### `http_matrix.py` —— HTTP 状态码 / 业务码矩阵
 
@@ -204,6 +204,53 @@ KB_APP=http://127.0.0.1:8082 python tools/verify/doc_api.py     # 后端在别�
 
 > ★ **中文 keyword 走 `urllib.parse.urlencode`**：查询串里的中文必须 percent-encode，
 > 直接拼进 URL 会让 `urllib` 抛异常。顺带这条也验了 utf8mb4 下的 `LIKE` 能搜到中文。
+
+### `doc_upload.py` —— 上传 → 解析 → 回调 → READY → 检索（两个服务串起来，通过 29 / 0 跳过）
+
+**2026-10-18 新增。** `doc_api.py` 验的是"元数据侧"，它的靶子文档是**直接 INSERT 进库的**，
+从不经过 Python。这一篇要验的是**两个服务串起来的那条链路**：上传落盘 → 投递 `/ai/ingest` →
+kb-ai 真解析真切片 → `#36` 回调 → Java 把状态推到 `READY` → 检索真的能召回那一段。
+中间任何一环断了，症状都是"文档一直 PENDING"或"READY 但搜不到"，
+**而这两种现象在 H2 测试里都造不出来**。
+
+```bash
+# 先起 kb-ai（KB_AI_INTERNAL_TOKEN 与 Java 的 kb.internal.token 一致、KB_AI_JAVA_BASE_URL 指向 Java）
+# 再起 Java（★ 必须显式 --kb.ai.base-url=...，jar 里默认是 8000）
+KB_STORAGE_ROOT=F:/temp/kb-e2e/storage KB_AI_DATA_DIR=F:/temp/kb-e2e/data \
+  python tools/verify/doc_upload.py
+```
+
+六组：**A** 前置（两个服务活着、`dataDir` 是环境变量显式告知的）、
+**B** 上传（响应字段 / 真库那一行 / 磁盘上那个文件，三处一致）、
+**C** 解析与回调（状态真到 READY、`chunk_count > 0`、kb-ai 的切片数真的涨了）、
+**D** 检索（有权的人召回得到 + **无权的人召回不到**，后者两个入口都验）、
+**E** 下载（字节逐字一致、Content-Length 精确、RFC 5987 中文名）、**F** 清理。
+
+几个只有这里能验的点：
+
+- **`fileUrl` 是 `file://` 且指向刚写的对象键。** 这是 Java 与 kb-ai 之间
+  "本机没有对象存储也能验通"的接缝 —— 换成 MinIO 之后这一条会变，其余不变。
+- **`C1` 才是"投递链路接上了"的证据。** §3.5.9 的 `reindex` 至今不投递（待定项 ①），
+  所以"上传后能 READY"这件事在单元测试里没有替代品。
+- **`D4/D5` 钉的是 Java 侧的 fail-closed**（zhangsan 没有可见库 → 可见范围为空 →
+  短路、根本不给 Python 发请求）。**别把它读成"kb-ai 的跨库过滤生效"** ——
+  那一条由 kb-ai 自己的测试覆盖（它那边是 120 条单测 + 28 个变异）。
+  想在这里直验 Python 侧过滤，得先给第二个账号授一个别的库，本脚本不做（授权归 `kb_authorize.py`）。
+
+> ★ **第一次跑红了 3 条，只有 1 条是产品 bug** —— 记下来当范例：
+> ① `A3` 断言 `/actuator/health` 里有 `"db"`：匿名**拿不到明细分**（`show-details: when-authorized`
+> 是刻意的，为了不暴露磁盘绝对路径），所以这条红描述的是权限设计、不是故障。
+> **别把环境事实写成断言**（LESSONS 87）。
+> ② `B1` 拿到 `10002 登录已过期`：脚本的上传走了 `call_raw`，而它当时**没有 token 参数** ——
+> 一个看起来像"对话过期"、实际是"脚本没带鉴权头"的假象。
+> ③ `D1` 拿到 `10001 retrievalMode 只能是 vector 或 hybrid`：**这条是真 bug**，
+> 见提交 `fix(chat): §3.6.6 检索调试收 auto`。没有向量检索时，那个接口的两个合法值
+> 全被 kb-ai 503，等于调试工具在开发机上完全不可用。
+
+> ★ 另一个坑：`sqlcli.sql()` 返回的是**行列表**，不是字符串。对它调 `.strip()` 会
+> `AttributeError`；用 `scalar()` 取多列 `SELECT` 则只会**静默**拿到第一列。
+> 多列一律用本脚本里的 `cells()`，并且 `NULL` 要归一化（`mysql -N -B` 把它打成字面量
+> `NULL`，`bool("NULL")` 为真 —— 一条"字段非空"的断言会在空值上假绿）。
 
 ### `chat_api.py` —— 会话四件套 + 检索调试在真 MySQL 上（通过 39 / 1 跳过）
 
