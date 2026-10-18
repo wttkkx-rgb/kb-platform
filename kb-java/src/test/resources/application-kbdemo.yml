@@ -57,6 +57,13 @@ kb:
     # 缺失/不是 32 字节 → 启动失败。测试用固定值，跟任何真实环境无关
     # （值是 "kb-platform-test-only-crypto-key" 的 base64，正好 32 字节）。
     crypto-key: a2ItcGxhdGZvcm0tdGVzdC1vbmx5LWNyeXB0by1rZXk=
+  # 上传落盘目录。**必须显式指定**，不能用默认的 ./.data/storage ——
+  # 那会让跑一次测试就在模块目录下留下一个数据目录（工作目录是 kb-java）。
+  # target/ 本来就被版本控制忽略，测试产物写在那里最干净。
+  # 每个用真存储的用例自己清这一棵子树（见 DocApiWebTest 的 @BeforeEach）。
+  storage:
+    root: ./target/test-storage
+    max-file-size: 50MB
   login-rate-limit:
     # 关掉限流：测试里会故意用错密码/连续登录，别让限流把无关的用例弄红。
     # 限流本身有它自己的一整套测试（LoginRateLimitWebTest / LoginRateLimiterTest）。
