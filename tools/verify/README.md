@@ -205,7 +205,7 @@ KB_APP=http://127.0.0.1:8082 python tools/verify/doc_api.py     # 后端在别�
 > ★ **中文 keyword 走 `urllib.parse.urlencode`**：查询串里的中文必须 percent-encode，
 > 直接拼进 URL 会让 `urllib` 抛异常。顺带这条也验了 utf8mb4 下的 `LIKE` 能搜到中文。
 
-### `doc_upload.py` —— 上传 → 解析 → 回调 → READY → 检索（两个服务串起来，通过 29 / 0 跳过）
+### `doc_upload.py` —— 上传 → 解析 → 回调 → READY → 检索 → 删除清文件（两个服务串起来，通过 30 / 0 跳过）
 
 **2026-10-18 新增。** `doc_api.py` 验的是"元数据侧"，它的靶子文档是**直接 INSERT 进库的**，
 从不经过 Python。这一篇要验的是**两个服务串起来的那条链路**：上传落盘 → 投递 `/ai/ingest` →
@@ -224,7 +224,13 @@ KB_STORAGE_ROOT=F:/temp/kb-e2e/storage KB_AI_DATA_DIR=F:/temp/kb-e2e/data \
 **B** 上传（响应字段 / 真库那一行 / 磁盘上那个文件，三处一致）、
 **C** 解析与回调（状态真到 READY、`chunk_count > 0`、kb-ai 的切片数真的涨了）、
 **D** 检索（有权的人召回得到 + **无权的人召回不到**，后者两个入口都验）、
-**E** 下载（字节逐字一致、Content-Length 精确、RFC 5987 中文名）、**F** 清理。
+**E** 下载（字节逐字一致、Content-Length 精确、RFC 5987 中文名）、
+**F** 清理（库回到 0 行 + **Java 自己把对象文件也删了**）。
+
+> ★ `F2` 断的是"**Java 删的**，不是脚本代劳"。脚本上一版在清理段自己 `os.remove`，
+> 于是"删除留孤儿"这个缺陷**永远绿** —— 清理动作必须与被测行为分开：
+> 先断言文件已不在，断言失败才兜底删掉（且兜底不掩盖断言）。
+> 删文件走的是 `AfterCommit`：删文件撤不回，所以必须等事务真提交（LESSONS 100）。
 
 几个只有这里能验的点：
 

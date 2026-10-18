@@ -235,7 +235,7 @@ curl --noproxy '*' http://127.0.0.1/api/health
 | 内部回调 `#37`（检索日志上报） | ✅ 落 `ai_retrieval_log`（append-only）。**辅助字段一律降级落库、不拒收整条**（只有 `question`/`hit`/`rejected`/`latencyMs` 缺失或 `latencyMs` 为负才 `10001`）—— bad case 恰恰和异常数据高度相关，整条拒掉会丢掉最有价值的样本。V4 起多收一个可选 `kbId`（落 `ai_retrieval_log.kb_id`），它是 `§3.3.6` 按库统计的唯一依据 |
 | Java → Python 出站调用（`ai/AiClient`：ingest / retrieve / chat SSE） | ✅ 契约按文档 §4.1~§4.4 建好并验过（真起 HTTP 桩 + **真 kb-ai**）；出站带 `X-Trace-Id`。调用方：`/api/doc` 的读/写接口、`/api/ai/retrieve`、**`/api/ai/chat`（2026-10-16 接上，`AiClient.chat` 现在有真实调用方）**。`chat` 不自动重试（一旦开始往响应写字节，重发 = 用户看到重复内容） |
 | 文档元数据接口 `/api/doc`（列表 / 详情 / 状态 / 删除 / 重建索引） | ✅ 五个。列表按 `accessibleKbIds` 过滤 + `status`/`keyword` + 三种排序（`ORDER BY ..., id DESC` 兜底）；详情**不下发 `ossKey`**；状态接口带 ETag/304；删除需库 `WRITE` 且非终态拒（`30003`）；重建走 `status + index_version` 乐观锁 |
-| 文档上传 / 下载（§3.5.1 / §3.5.10） | ✅ **2026-10-18 落地**。`infra/storage` 抽象 + `LocalDiskStorage`（`file://` 是"没有 MinIO 也能验通"的接缝，代价是 kb-ai 必须同机）。上传顺序：权限 → 部门 → 文件名 → 后缀 → 大小 → `extraMeta` **全在写盘前**，然后一遍读算 MD5 → 落库 `PENDING` → 投递 `/ai/ingest`；**投递失败回滚（删文件 + 逻辑删记录 + `50002`）而不是标 `FAILED`** —— reindex 不重新投递，标了就是永远卡住。下载直接流字节（不是预签名 URL），`Content-Length` 用真实长度，`Content-Disposition` 双份 + `+`→`%20`。**`fastUpload` 恒 `false`**（跨库复用 MD5 是权限事故），**`.doc` 明确拒绝**（kb-ai 只解析 docx）。真机链路 29 条断言全过 |
+| 文档上传 / 下载（§3.5.1 / §3.5.10） | ✅ **2026-10-18 落地**。`infra/storage` 抽象 + `LocalDiskStorage`（`file://` 是"没有 MinIO 也能验通"的接缝，代价是 kb-ai 必须同机）。上传顺序：权限 → 部门 → 文件名 → 后缀 → 大小 → `extraMeta` **全在写盘前**，然后一遍读算 MD5 → 落库 `PENDING` → 投递 `/ai/ingest`；**投递失败回滚（删文件 + 逻辑删记录 + `50002`）而不是标 `FAILED`** —— reindex 不重新投递，标了就是永远卡住。下载直接流字节（不是预签名 URL），`Content-Length` 用真实长度，`Content-Disposition` 双份 + `+`→`%20`。**`fastUpload` 恒 `false`**（跨库复用 MD5 是权限事故），**`.doc` 明确拒绝**（kb-ai 只解析 docx）。真机链路 30 条断言全过（含"删库 force 级联把对象文件也删了"） |
 | — 未实现：分片上传 3 个（§3.5.2~4）、切片原文（§3.5.11） | 卡在"本地磁盘没有多段上传"与"kb-ai 没有 `/ai/segment`"，**不占位也不返回假数据** |
 | 新增 `KbPermissionService` 的 **WRITE 档** | ✅ `canWrite` / `requireWrite`。与 `canRead`/`canManage` 共用同一份 `hasPermission`，不另写 SQL。**INTERNAL 库满足 READ 但不满足 WRITE**（公共库人人可读、不该人人可写） |
 | 会话接口 `/api/chat/sessions`（创建 / 列表 / 历史消息 / 删除） | ✅ 四个。列表 `ORDER BY COALESCE(last_message_at, created_at) DESC, id DESC`（裸用 `last_message_at` 会让没提问过的会话因 `NULL` 沉底）；`messageCount` 用标量子查询且排除软删消息；归属校验拆 `10004`（不存在）/ `10003`（别人的）两段；删除先软删消息、再软删会话 |
@@ -288,7 +288,7 @@ curl --noproxy '*' http://127.0.0.1/api/health
 python tools/verify/http_matrix.py       # 9 条契约 × 直连后端/经 nginx 两个入口
 python tools/verify/internal_gate.py     # /internal/** 闸门 + #36/#37 契约，31 条通过 / 1 组跳过，× 直连后端 / 经 nginx
 python tools/verify/doc_api.py           # /api/doc 五个接口 40 条（含真库的 ON UPDATE 与 JSON 列），自建自清
-python tools/verify/doc_upload.py        # 上传→解析→回调→READY→检索→下载整条链路 29 条（要 kb-ai 与后端都起），自建自清
+python tools/verify/doc_upload.py        # 上传→解析→回调→READY→检索→下载→删除清文件 整条链路 30 条（要 kb-ai 与后端都起），自建自清
 python tools/verify/chat_api.py          # /api/chat/sessions 四件套 + /api/ai/retrieve，39 条通过 / 1 条 SKIP（真库的 JSON 列与 ON UPDATE 在这验）
 python tools/verify/kb_stats.py           # §3.3.6 统计看板 + V4 迁移，48 条全通过，自建自清
 python tools/verify/user_ai_config.py    # 每用户 AI 配置 + V5 迁移，43 条全通过，自建自清（自己起本地上游桩，不打公网）
