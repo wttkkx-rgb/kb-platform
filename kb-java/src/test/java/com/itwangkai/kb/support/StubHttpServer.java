@@ -118,6 +118,20 @@ public final class StubHttpServer implements AutoCloseable {
         }
     }
 
+    /**
+     * 清空已记录的请求。
+     *
+     * <p>给"每个用例都要断言'这次只发了一次'"的场景用：{@code requestCount()} 是<b>累积</b>的，
+     * 而同一个桩是 {@code static} 的（整个测试类共用一个），不清的话第二个用例看到的
+     * 计数里还含着第一个用例的请求 —— 断言会写成一堆"基数 + 1"的减法规避，
+     * 那种写法在用例顺序变化时很容易错。
+     */
+    public void clearRequests() {
+        synchronized (requests) {
+            requests.clear();
+        }
+    }
+
     @Override
     public void close() {
         server.stop(0);

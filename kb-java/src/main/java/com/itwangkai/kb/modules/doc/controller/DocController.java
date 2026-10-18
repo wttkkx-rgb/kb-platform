@@ -4,16 +4,22 @@ import com.itwangkai.kb.common.result.PageResult;
 import com.itwangkai.kb.common.result.Result;
 import com.itwangkai.kb.common.util.IdUtils;
 import com.itwangkai.kb.modules.doc.dto.DocDetailVO;
+import com.itwangkai.kb.modules.doc.dto.DocDownload;
 import com.itwangkai.kb.modules.doc.dto.DocQuery;
 import com.itwangkai.kb.modules.doc.dto.DocStatusSnapshot;
 import com.itwangkai.kb.modules.doc.dto.DocStatusVO;
+import com.itwangkai.kb.modules.doc.dto.DocUploadForm;
+import com.itwangkai.kb.modules.doc.dto.DocUploadVO;
 import com.itwangkai.kb.modules.doc.dto.DocVO;
 import com.itwangkai.kb.modules.doc.dto.ReindexVO;
 import com.itwangkai.kb.modules.doc.service.DocService;
+import jakarta.servlet.http.HttpServletResponse;
 import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
+import lombok.extern.slf4j.Slf4j;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpStatus;
+import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
 import org.springframework.util.StringUtils;
 import org.springframework.web.bind.annotation.DeleteMapping;
@@ -22,26 +28,104 @@ import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestHeader;
 import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
+import org.springframework.web.multipart.MultipartFile;
+
+import java.io.IOException;
+import java.io.InputStream;
+import java.net.URLEncoder;
+import java.nio.charset.StandardCharsets;
 
 /**
- * 文档接口（文档 §3.5.5 ~ §3.5.9）。
+ * 文档接口（文档 §3.5.1、§3.5.5 ~ §3.5.10）。
  *
  * <p><b>类上没有 {@code @PreAuthorize}</b>，与 {@code KbController} 同样的理由：
  * 这几个接口只要求"已登录"，再往下是<b>按库</b>判权限（读要 READ、写要 WRITE），
  * 不是按角色。写成注解就会出现两套权限来源。
  *
- * <p><b>§3.5 另外六个接口没有实现</b>：§3.5.1~3.5.4（上传）与 §3.5.10（下载地址）
- * 需要对象存储（{@code infra/oss} 未建，本机也没有 MinIO）；§3.5.11（切片原文）
- * 需要调 Python。这里不占位、不返回假数据 —— 一个"永远返回空"的上传接口
- * 比 404 更容易误导人。
+ * <p><b>§3.5 还有五个接口没有实现</b>：§3.5.2~3.5.4（分片上传的 init / 上传 / 合并）
+ * 与 §3.5.11（切片原文）。前者需要对象存储的多段上传能力（
+ * {@code infra/storage} 目前只有本地磁盘实现，它没有"分片"这个概念）；
+ * 后者要调 Python 的 {@code /ai/segment}，而 kb-ai 侧还没有这个接口。
+ * 这里不占位、不返回假数据 —— 一个"永远返回空"的接口比 404 更容易误导人。
+ *
+ * <p><b>§3.5.1 收窄了一处，必须知道</b>：契约的后缀白名单里写了 {@code .doc}，
+ * 但 kb-ai 只能解析 {@code docx}（Word 97-2003 的二进制格式它读不了）。
+ * 收下 {@code .doc} 的结果是"上传成功、解析必失败"，所以这里明确拒绝并提示另存为
+ * {@code .docx}。判定与文案在 {@code DocServiceImpl#resolveFileType}。
  */
+@Slf4j
 @RestController
 @RequestMapping("/api/doc")
 @RequiredArgsConstructor
 public class DocController {
 
     private final DocService docService;
+
+    /**
+     * 上传文档（§3.5.1）。需目标库 WRITE 权限。
+     *
+     * <p>返回 {@code PENDING} 后前端<b>必须改用</b>
+     * {@code GET /api/doc/{id}/status} 轮询，不要拿这个响应当作"解析完了"。
+     *
+     * <p><b>失败路径都不留半成品</b>：后缀/大小/JSON 不合法在写盘前就拒绝；
+     * 落库失败会删掉刚写的文件；<b>投递失败会删文件 + 撤回记录</b>并抛 {@code 50002}。
+     * 所以前端收到 {@code 50002} 时正确的动作是"提示重传"，而不是"去列表里找那条记录" ——
+     * 它已经被撤回了。理由见 {@code DocServiceImpl#upload}。
+     *
+     * <p>表单字段用 {@code @RequestParam} 一个个接，不直接绑到 record 上：
+     * multipart 里混着 {@code MultipartFile} 和文本，绑 record 走的构造器参数名匹配
+     * 依赖编译期保留参数名，而"能不能跑取决于编译器开关"的事不该出现在这里。
+     */
+    @PostMapping(value = "/upload", consumes = MediaType.MULTIPART_FORM_DATA_VALUE)
+    public Result<DocUploadVO> upload(@RequestParam("kbId") String kbId,
+                                      @RequestParam("file") MultipartFile file,
+                                      @RequestParam(value = "title", required = false) String title,
+                                      @RequestParam(value = "tags", required = false) String tags,
+                                      @RequestParam(value = "extraMeta", required = false) String extraMeta) {
+        return Result.ok(docService.upload(new DocUploadForm(kbId, file, title, tags, extraMeta)));
+    }
+
+    /**
+     * 下载原始文件（§3.5.10）。需所属库 READ 权限。
+     *
+     * <p><b>与契约原文的差别：直接返回字节流，不是"返回一个预签名 URL"。</b>
+     * §3.5.10 写的是后者，但本机没有对象存储 —— 唯一的存储实现是本地磁盘，
+     * 给它签一个 {@code file://} 地址是没用的（浏览器会拒绝打开），
+     * 所以这里把字节直接流出去。换成 MinIO / OSS 之后本方法会变成
+     * "签发 302 到预签名地址"，但<b>接口形状不变</b>，前端不用改。
+     *
+     * <p><b>为什么手写响应流而不是返回 {@code ResponseEntity<Resource>}</b>：
+     * {@code InputStreamResource} 的 {@code contentLength()} 恒为 -1，
+     * 而 {@code ResourceHttpMessageConverter} 会用它去设 {@code Content-Length} ——
+     * 结果是"长度未知"的下载，浏览器只能显示一个没有进度条的转圈。
+     * 手动 {@code setContentLengthLong} 再 {@code transferTo} 是唯一能保证
+     * 长度精确的写法，而精确的长度对几十 MB 的文件是必须的。
+     *
+     * <p><b>异常顺序是刻意的</b>：{@code docService.download(...)} 在设置任何响应头
+     * <b>之前</b>调用。所以 10004 / 10003 这类失败发生时响应还没提交，
+     * 全局异常处理器能正常写出统一返回体。一旦先设了头再抛异常，
+     * 响应就已提交，返回值要么被吞掉、要么变成一个"200 + 空文件"。
+     */
+    @GetMapping("/{id}/download")
+    public void download(@PathVariable String id, HttpServletResponse response) throws IOException {
+        DocDownload file = docService.download(IdUtils.parseLong(id, "文档 ID"));
+
+        response.setContentType(file.contentType());
+        response.setContentLengthLong(file.size());
+        response.setHeader(HttpHeaders.CONTENT_DISPOSITION, contentDisposition(file.fileName()));
+
+        try (InputStream content = file.content()) {
+            content.transferTo(response.getOutputStream());
+        } catch (IOException e) {
+            // 走到这里的绝大多数情况是**客户端中途断开**（用户取消下载、关掉标签页、
+            // 或者网络断了）。这不值得记 ERROR —— 那会让真正的问题淹没在噪音里。
+            // 但也不能完全静默：连的是本机磁盘还是对象存储，出问题的排查方向完全不同。
+            log.debug("下载中断 docId={}：{}", id, e.getMessage());
+            throw e;
+        }
+    }
 
     /** 文档列表（§3.5.5）。只返回当前用户有权访问的知识库下的文档 */
     @GetMapping
@@ -117,6 +201,32 @@ public class DocController {
     @PostMapping("/{id}/reindex")
     public Result<ReindexVO> reindex(@PathVariable String id) {
         return Result.ok(docService.reindex(IdUtils.parseLong(id, "文档 ID")));
+    }
+
+    /**
+     * 构造 {@code Content-Disposition}（RFC 6266 + RFC 5987）。
+     *
+     * <p><b>为什么要给两份文件名</b>：
+     * <ul>
+     *   <li>{@code filename="..."} 是传统字段，按 RFC 2616 只能是 ASCII(ish)，
+     *       直接把中文写进去会被某些客户端截断或变成乱码，而且不同浏览器解码方式还不一样
+     *       （UTF-8 / GBK 各显神通）；</li>
+     *   <li>{@code filename*=UTF-8''...} 是 RFC 5987 的百分号编码字段，现代浏览器都认它，
+     *       中文名能原样落地。</li>
+     * </ul>
+     * 老客户端只认前者，至少能拿到一个"用下划线替换过中文"的名字 —— 不好看，但不是乱码。
+     * 只给后者的话，那批客户端会得到空文件名，直接存成 {@code download}。
+     *
+     * <p><b>{@code +} 必须换回 {@code %20}</b>：{@code URLEncoder} 是按
+     * {@code application/x-www-form-urlencoded} 的规则把空格编成 {@code +} 的，
+     * 而在 RFC 5987 里 {@code +} 就是一个**字面的加号**。不换的话，
+     * 文件名里的空格会在下载后变成 {@code +}，而文件名里本来有 {@code +} 的用户则看不出差别。
+     */
+    private static String contentDisposition(String fileName) {
+        String name = StringUtils.hasText(fileName) ? fileName : "download";
+        String ascii = name.replaceAll("[^\\x20-\\x7E]", "_").replace("\"", "_");
+        String encoded = URLEncoder.encode(name, StandardCharsets.UTF_8).replace("+", "%20");
+        return "attachment; filename=\"" + ascii + "\"; filename*=UTF-8''" + encoded;
     }
 
     /**

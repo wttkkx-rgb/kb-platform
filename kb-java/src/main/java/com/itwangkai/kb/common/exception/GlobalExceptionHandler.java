@@ -16,6 +16,7 @@ import org.springframework.web.ErrorResponse;
 import org.springframework.web.bind.MissingServletRequestParameterException;
 import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.RestControllerAdvice;
+import org.springframework.web.multipart.MaxUploadSizeExceededException;
 import org.springframework.web.servlet.resource.NoResourceFoundException;
 
 import java.util.stream.Collectors;
@@ -169,6 +170,33 @@ public class GlobalExceptionHandler {
     }
 
     /**
+     * multipart 上传超限（容器层闸门）。
+     *
+     * <p><b>不接这个异常的后果（很容易漏）</b>：{@code MaxUploadSizeExceededException} 是
+     * 容器在**进入 Controller 之前**抛的，它跟业务代码一点关系都没有。不单独接的话会掉进
+     * 下面的兜底分支 —— 用户传了一个 60MB 的 PDF，看到的是「系统繁忙，请稍后重试」，
+     * 于是他会以为服务挂了、反复重试，而真正的原因只是"文件超过 50MB"。
+     * 映射成 {@code 30002} 之后，前端能直接说清"文件太大"。
+     *
+     * <p>用 {@code DOC_TOO_LARGE} 而不是 {@code PARAM_INVALID}：这是文档域自己的语义，
+     * 与业务层那道闸门（{@code LocalDiskStorage#save}）用同一个码 ——
+     * 用户无论撞到哪一层，看到的提示必须一样，否则"我传 60MB 说文件太大、
+     * 传 51MB 说系统繁忙"这种事会把人绕晕。
+     *
+     * <p>文案里刻意带上限值：{@code 30002} 的默认文案是"文件超过大小限制"，
+     * 但没说上限是多少，用户只能靠猜。
+     */
+    @ExceptionHandler(MaxUploadSizeExceededException.class)
+    public ResponseEntity<Result<Void>> handleMaxUploadSize(MaxUploadSizeExceededException e) {
+        long maxBytes = e.getMaxUploadSize();
+        String limit = maxBytes > 0 ? (maxBytes / 1024 / 1024) + " MB" : "配置的上限";
+        // 记 warn 不记 error：这是用户输入导致的正常拒绝，不是系统故障
+        log.warn("上传文件超过容器限制 maxUploadSize={} bytes", maxBytes);
+        return ResponseEntity.status(ResultCode.DOC_TOO_LARGE.getHttpStatus())
+                .body(Result.fail(ResultCode.DOC_TOO_LARGE, "文件超过大小限制（上限 " + limit + "）"));
+    }
+
+    /**
      * 兜底：未预期的异常。
      * <p>这里才记 error 并打完整堆栈 —— 只有走到这儿才是真正的系统故障。
      * <p><b>不要把 e.getMessage() 返回给前端</b>：可能包含 SQL、文件路径等内部信息。
@@ -237,6 +265,9 @@ public class GlobalExceptionHandler {
         }
         if (e instanceof HttpMessageNotReadableException unreadable) {
             return handleUnreadableBody(unreadable);
+        }
+        if (e instanceof MaxUploadSizeExceededException tooLarge) {
+            return handleMaxUploadSize(tooLarge);
         }
         return handleUnexpected(e);
     }

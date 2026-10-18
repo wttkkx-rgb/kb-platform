@@ -16,6 +16,32 @@ spring:
       maximum-pool-size: 10
       connection-timeout: 30000
 
+  # ===== 文件上传的容器层闸门（文档 §3.5.1）=====
+  #
+  # 【这里和 kb.storage.max-file-size 是**两层**，不是重复配置】
+  # 这一层是 Servlet 容器的闸门：请求体超限时 Spring 会在**进入 Controller 之前**
+  # 抛 MaxUploadSizeExceededException（已由 GlobalExceptionHandler 映射成 30002）。
+  # 换句话说，它拦住的是"还没来得及被业务代码看一眼"的超大请求 ——
+  # 不设它的话，一个 2GB 的上传会先把 Tomcat 的临时目录写满，再谈业务校验。
+  #
+  # 而 kb.storage.max-file-size 是业务层闸门，拦的是"已经以流的形式交到我们手上"的文件。
+  # 两层都要有：只留容器层的话，将来换对象存储直传（前端直接 PUT 到 OSS、不经过这里）
+  # 就一条都不剩；只留业务层的话，超大请求会先压垮容器。
+  #
+  # 【max-request-size 为什么比 max-file-size 大 2MB】
+  # 它是**整个 multipart 请求体**的上限，除了文件本身还包括 boundary、
+  # Content-Disposition 头、以及可能一起提交的其它表单字段。两者写成相等时，
+  # 一个正好 50MB 的文件会因为多了几百字节的头而被拒，报的还是"文件超过大小限制" ——
+  # 用户对着一个"刚好 50MB"的文件反复重试，怎么都想不通。
+  servlet:
+    multipart:
+      max-file-size: 50MB
+      max-request-size: 52MB
+      # 超过这个阈值的文件会先落到容器的临时目录，不占堆内存。
+      # 默认 0 表示"全部写临时文件"，对本项目是最安全的（上传的文件可能几十 MB，
+      # 全留在堆里会在并发上传时直接把 OOM 打出来）。
+      file-size-threshold: 0
+
   # ===== Flyway 迁移（文档 §5.2：改表只走迁移脚本，禁止手工改库）=====
   flyway:
     # 脚本位置。Boot 默认值就是 classpath:db/migration，这里显式写出便于新人看懂
@@ -131,6 +157,27 @@ kb:
     # 表现是用户明明配过 Key、"测试连接"却说没配置（40006）。换之前先想清楚，
     # 换之后让用户重填一遍即可（不需要清表）。
     crypto-key: a2ItcGxhdGZvcm0tZGV2LW9ubHktY3J5cHRvLWtleS0=
+
+  # ===== 文件存储（infra/storage）=====
+  #
+  # 【现状】只有本地磁盘实现（LocalDiskStorage）。这不是占位实现：
+  # 文件真写进磁盘、真能读回来、投递给 kb-ai 的地址它真能打开
+  # （parse.py 的 _materialize() 显式支持 file://），所以整条
+  # 「上传 → 解析 → 切片 → 回调 → 检索」在本机可以完整验通。
+  #
+  # 【它的硬限制】file:// 地址只有和 Java 跑在同一台机器上的进程能读 ——
+  # 也就是本实现下 kb-ai 必须与 Java 同机部署。多机部署的症状很隐蔽：
+  # 投递成功、回调回来说"文件不存在"，而 Java 这边 ls 明明有那个文件。
+  # 接 MinIO / OSS 时只换 StorageService 的实现类，DocService 一行不用改。
+  storage:
+    # 相对路径按**进程工作目录**解析。启动时会打一条 INFO 报告解析后的绝对路径 ——
+    # 因为 IDE 里跑（工作目录 = kb-java）和 java -jar（工作目录 = 你站的地方）
+    # 解析出的目录不同，而日志里都只显示这个相对路径，看不出差别。
+    # 真部署时给绝对路径：set KB__STORAGE__ROOT=D:/kb-data/files
+    root: ./.data/storage
+    # 业务层上限，必须与上面 spring.servlet.multipart.max-file-size 保持一致。
+    # 两者管的是不同层（容器闸门 vs 业务闸门），理由见那里的注释。
+    max-file-size: 50MB
 
   # ===== 登录限流（对应文档 §1.4 的 10005「请求过于频繁」）=====
   #

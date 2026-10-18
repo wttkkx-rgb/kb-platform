@@ -2,8 +2,11 @@ package com.itwangkai.kb.modules.doc.service;
 
 import com.itwangkai.kb.common.result.PageResult;
 import com.itwangkai.kb.modules.doc.dto.DocDetailVO;
+import com.itwangkai.kb.modules.doc.dto.DocDownload;
 import com.itwangkai.kb.modules.doc.dto.DocQuery;
 import com.itwangkai.kb.modules.doc.dto.DocStatusSnapshot;
+import com.itwangkai.kb.modules.doc.dto.DocUploadForm;
+import com.itwangkai.kb.modules.doc.dto.DocUploadVO;
 import com.itwangkai.kb.modules.doc.dto.DocVO;
 import com.itwangkai.kb.modules.doc.dto.ReindexVO;
 
@@ -50,4 +53,37 @@ public interface DocService {
 
     /** 重建索引 / 重试（§3.5.9）。需所属库 WRITE 及以上；非终态时抛 {@code 30003} */
     ReindexVO reindex(Long id);
+
+    /**
+     * 上传一个文件并投递解析（§3.5.1）。需目标库 {@code WRITE} 及以上。
+     *
+     * <p><b>每一步失败都不留半成品</b>，这是本方法唯一的硬约束：
+     * <ul>
+     *   <li>后缀 / 大小 / {@code extraMeta} 不合法 → 在写盘<b>之前</b>就拒绝（{@code 30001 / 30002 / 10001}）；</li>
+     *   <li>写盘失败 → 由 {@code LocalDiskStorage} 清掉自己的临时文件，什么都不留；</li>
+     *   <li>落库失败 → 删掉刚写的文件再抛 {@code 50001}；</li>
+     *   <li>投递失败 → <b>删掉文件 + 逻辑删除刚插的那行</b>，抛 {@code 50002}。</li>
+     * </ul>
+     * 最后一条是刻意的（虽然"标成 FAILED 让用户点重试"看起来更友好）：
+     * 当前 {@code reindex} <b>不会重新投递解析任务</b>（§3.5.9 的已知缺口），
+     * 所以一条"投递失败"的记录在前端会永远停在 {@code FAILED}、点重试也没用 ——
+     * 那比直接告诉用户"投递失败，请重传"更糟。
+     *
+     * @return {@code status = PENDING}；投递成功才有响应，失败一律抛异常
+     */
+    DocUploadVO upload(DocUploadForm form);
+
+    /**
+     * 取原始文件（§3.5.10）。需所属库 {@code READ} 及以上。
+     *
+     * <p>与契约原文的一处差别：§3.5.10 写的是"返回 OSS 预签名 URL"，
+     * 而这里<b>直接把字节流出去</b>。原因是本机没有对象存储（{@code infra/oss} 只有本地磁盘实现），
+     * 预签名 URL 无从签发；而用一个指向 {@code file://} 的"下载地址"回应前端是行不通的 ——
+     * 浏览器会拒绝打开 {@code file://} 链接。
+     *
+     * <p>换成 MinIO / OSS 之后这里会变成一个"签发 302 到预签名地址"的分支，
+     * 但<b>接口形状不变</b>（仍是 {@code GET /api/doc/{id}/download}）：
+     * 前端不该因为后端换了存储就改代码。这一点写在这里，免得将来有人以为是"两条不同的接口"。
+     */
+    DocDownload download(Long id);
 }

@@ -1,19 +1,24 @@
 package com.itwangkai.kb.modules.doc;
 
+import com.itwangkai.kb.ai.AiClient;
 import com.itwangkai.kb.common.context.LoginUser;
 import com.itwangkai.kb.common.context.UserContext;
 import com.itwangkai.kb.common.exception.BizException;
 import com.itwangkai.kb.common.result.ResultCode;
+import com.itwangkai.kb.config.properties.StorageProperties;
+import com.itwangkai.kb.infra.storage.StorageService;
 import com.itwangkai.kb.modules.doc.dto.DocStatusRow;
 import com.itwangkai.kb.modules.doc.dto.ReindexVO;
 import com.itwangkai.kb.modules.doc.mapper.KbDocMapper;
 import com.itwangkai.kb.modules.doc.service.impl.DocServiceImpl;
+import com.itwangkai.kb.modules.kb.service.KbService;
 import com.itwangkai.kb.modules.perm.service.KbPermissionService;
 import com.itwangkai.kb.modules.user.service.UserService;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
+import tools.jackson.databind.ObjectMapper;
 
 import java.util.List;
 
@@ -56,7 +61,20 @@ class DocServiceImplUnitTest {
     void setUp() {
         kbDocMapper = mock(KbDocMapper.class);
         permissionService = mock(KbPermissionService.class);
-        service = new DocServiceImpl(kbDocMapper, permissionService, mock(UserService.class));
+        // 上传/下载那半依赖的 Bean 在本类里用不到（本类只覆盖 reindex 的并发分支），
+        // 但构造器要求它们 —— 用 mock 而不是删掉参数，是因为这些依赖是 DocServiceImpl
+        // 真实需要的，测试不该改变生产类的形状。
+        // ObjectMapper 给真对象而不是 mock：extraMeta 的校验依赖它的真实行为，
+        // mock 出来的 readTree 永远返回 null，会把"非法 JSON"静默放过。
+        service = new DocServiceImpl(
+                kbDocMapper,
+                permissionService,
+                mock(UserService.class),
+                mock(KbService.class),
+                mock(StorageService.class),
+                mock(AiClient.class),
+                new StorageProperties(),
+                new ObjectMapper());
         UserContext.set(new LoginUser(2L, "zhangsan", "张三", 1001L, List.of("USER")));
     }
 

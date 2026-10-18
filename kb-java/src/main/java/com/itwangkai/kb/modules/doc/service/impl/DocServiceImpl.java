@@ -1,5 +1,8 @@
 package com.itwangkai.kb.modules.doc.service.impl;
 
+import com.itwangkai.kb.ai.AiClient;
+import com.itwangkai.kb.ai.dto.AiIngestReq;
+import com.itwangkai.kb.ai.dto.AiIngestResp;
 import com.itwangkai.kb.common.context.LoginUser;
 import com.itwangkai.kb.common.context.UserContext;
 import com.itwangkai.kb.common.enums.DocStatus;
@@ -7,30 +10,51 @@ import com.itwangkai.kb.common.exception.BizException;
 import com.itwangkai.kb.common.result.PageResult;
 import com.itwangkai.kb.common.result.ResultCode;
 import com.itwangkai.kb.common.util.IdUtils;
+import com.itwangkai.kb.config.properties.StorageProperties;
+import com.itwangkai.kb.infra.storage.StorageService;
 import com.itwangkai.kb.modules.doc.convert.DocConverter;
 import com.itwangkai.kb.modules.doc.dto.DocDetailRow;
 import com.itwangkai.kb.modules.doc.dto.DocDetailVO;
+import com.itwangkai.kb.modules.doc.dto.DocDownload;
 import com.itwangkai.kb.modules.doc.dto.DocListRow;
 import com.itwangkai.kb.modules.doc.dto.DocQuery;
 import com.itwangkai.kb.modules.doc.dto.DocStatusRow;
 import com.itwangkai.kb.modules.doc.dto.DocStatusSnapshot;
 import com.itwangkai.kb.modules.doc.dto.DocStatusVO;
+import com.itwangkai.kb.modules.doc.dto.DocUploadForm;
+import com.itwangkai.kb.modules.doc.dto.DocUploadVO;
 import com.itwangkai.kb.modules.doc.dto.DocVO;
 import com.itwangkai.kb.modules.doc.dto.ReindexVO;
+import com.itwangkai.kb.modules.doc.entity.KbDoc;
 import com.itwangkai.kb.modules.doc.mapper.KbDocMapper;
 import com.itwangkai.kb.modules.doc.service.DocService;
+import com.itwangkai.kb.modules.kb.dto.KbDetailVO;
+import com.itwangkai.kb.modules.kb.service.KbService;
 import com.itwangkai.kb.modules.perm.service.KbPermissionService;
 import com.itwangkai.kb.modules.user.service.UserService;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.http.MediaType;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.util.StringUtils;
+import org.springframework.web.multipart.MultipartFile;
+import tools.jackson.databind.ObjectMapper;
 
+import java.io.IOException;
+import java.io.InputStream;
+import java.security.DigestInputStream;
+import java.security.MessageDigest;
+import java.security.NoSuchAlgorithmException;
+import java.time.LocalDate;
+import java.time.format.DateTimeFormatter;
+import java.util.HexFormat;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
+import java.util.UUID;
 
 /**
  * 文档元数据服务实现（文档 §3.5.5 ~ §3.5.9）。
@@ -51,6 +75,16 @@ import java.util.Set;
  *
  * <p><b>3. 重建索引（{@code reindex}）只完成了元数据侧那一半。</b>
  * 见 {@link #reindex} 里的 WARN —— 这一点绝不能让人误以为"点了就真的会重建"。
+ *
+ * <p><b>4. 上传（{@code upload}）会把解析任务真的投递出去，重建索引暂时不会。</b>
+ * 两者的差别不是"漏了"，而是<b>缺一个数据</b>：投递需要 {@code deptId}
+ * （切片元数据里的权限过滤字段，缺了 kb-ai 会直接拒绝），上传时它来自
+ * "当前登录人的部门"；而重建索引要<b>保持文档原来的部门归属</b>，那个值
+ * <b>现在库里没有</b> —— {@code kb_doc} 没有 {@code dept_id} 列，
+ * {@code kb_doc_segment.dept_id} 也没有任何写入方（待定项 ①）。
+ * 拿"操作者的部门"顶替它，会让一份研发部的文档在被市场部的人重建之后
+ * 悄悄换到市场部的可见范围里 —— 那是权限错乱，不是精度损失。
+ * 所以 {@link #reindex} 宁可不投递，把这件事显式记在 WARN 里。
  */
 @Slf4j
 @Service
@@ -75,9 +109,77 @@ public class DocServiceImpl implements DocService {
     /** 重建索引时 {@code index_version} 的兜底起点，与 DDL 的 {@code DEFAULT 1} 一致 */
     private static final int DEFAULT_INDEX_VERSION = 1;
 
+    /** 上传时 {@code kb_doc.index_version} 的起点。与 DDL 的 {@code DEFAULT 1} 一致 */
+    private static final int INITIAL_INDEX_VERSION = 1;
+
+    /**
+     * 回调地址，<b>只用相对路径</b>（待定项 ⑩ 的答案）。
+     *
+     * <p>Java 不拼自己的绝对地址，是因为它<b>不知道自己对外是哪个地址</b> ——
+     * 本机是 {@code 127.0.0.1:8081}、nginx 后面是 {@code /api} 前缀、容器里是服务名。
+     * 让 kb-ai 用它的 {@code KB_AI_JAVA_BASE_URL} 去拼（它本来就知道 Java 在哪，
+     * 因为回调是它发出来的），比在 Java 里维护一份"我自己的地址"可靠得多 ——
+     * 后者一定会和实际部署漂移，而漂移的症状是"回调打到了另一个环境"。
+     * kb-ai 的 {@code Settings#callback_url()} 对相对路径正是这么处理的。
+     */
+    private static final String CALLBACK_PATH = "/internal/ai/callback/ingest";
+
+    /**
+     * 允许上传的后缀 → {@code kb_doc.file_type} 的归一映射。
+     *
+     * <p><b>这张表必须与 kb-ai 的 {@code SUPPORTED_FILE_TYPES} 一致</b>
+     * （{@code app/api/ingest.py}），否则会出现"上传成功、解析必失败"：
+     * 我们收下了文件、落了库、投了任务，Python 回一个 400「不支持的 fileType」，
+     * 文档最终 {@code FAILED} —— 而用户看到的是一条"解析失败"，会以为是文件坏了。
+     *
+     * <p><b>{@code .doc} 被刻意排除</b>，尽管 §3.5.1 的后缀白名单里写了它：
+     * Word 97-2003 的二进制 {@code .doc} 需要 {@code antiword} / LibreOffice 才能取正文，
+     * kb-ai 没有这个能力（它只认 {@code docx} 这条 OOXML 路径）。
+     * 收下它等于制造一批注定失败的文档，所以这里明确拒绝并提示另存为 {@code .docx} ——
+     * 用户改一下另存为就行，比"传上去、等一会、看到解析失败、再猜为什么"好得多。
+     * 这一处收窄要回填权威文档 §3.5.1 的后缀白名单。
+     *
+     * <p>{@code markdown} / {@code text} 归一成 {@code md} / {@code txt}：
+     * kb-ai 收两种写法，但库里只该有一种 —— 否则 {@code file_type} 的取值集合
+     * 会随着用户传什么后缀而变，前端按类型筛选就没法写。
+     */
+    private static final Map<String, String> EXT_TO_FILE_TYPE = Map.of(
+            "pdf", "pdf",
+            "docx", "docx",
+            "md", "md",
+            "markdown", "md",
+            "txt", "txt",
+            "text", "txt");
+
+    /** 下载时按 {@code file_type} 给的 MIME。{@code docx} 是 OOXML 的固定长串，别手打 */
+    private static final Map<String, String> FILE_TYPE_TO_MIME = Map.of(
+            "pdf", "application/pdf",
+            "docx", "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+            "md", "text/markdown;charset=UTF-8",
+            "txt", "text/plain;charset=UTF-8");
+
+    /** {@code kb_doc.file_name} 是 {@code VARCHAR(255)}，超了会被 MySQL 截断或报错，先拦 */
+    private static final int MAX_FILE_NAME_LENGTH = 255;
+
+    /** {@code kb_doc.title} 同样是 {@code VARCHAR(255)} */
+    private static final int MAX_TITLE_LENGTH = 255;
+
     private final KbDocMapper kbDocMapper;
     private final KbPermissionService permissionService;
     private final UserService userService;
+    private final KbService kbService;
+    private final StorageService storage;
+    private final AiClient aiClient;
+    private final StorageProperties storageProperties;
+    /**
+     * 只用来校验 {@code extraMeta} 是不是合法 JSON。
+     *
+     * <p>注入 Spring 那个共享的 {@code ObjectMapper} 而不是自己 {@code new} 一个：
+     * 共享的那个带着全局配置（日期格式、未知字段处理）。这里确实用不上那些配置，
+     * 但自己 new 一个会让人以为"这两个 mapper 的解析结果可能不同"，
+     * 而这个类唯一的用途是判断"能不能解析"，用哪个都一样 —— 那就用现成的，少一个对象。
+     */
+    private final ObjectMapper objectMapper;
 
     // ------------------------------------------------------------------
     // 读
@@ -221,6 +323,173 @@ public class DocServiceImpl implements DocService {
     }
 
     // ------------------------------------------------------------------
+    // 上传 / 下载（§3.5.1 / §3.5.10）
+    // ------------------------------------------------------------------
+
+    /**
+     * 上传（§3.5.1）。
+     *
+     * <p><b>这个方法刻意没有 {@code @Transactional}</b>，两个理由，都不是风格问题：
+     * <ol>
+     *   <li><b>事务里不该有外部 HTTP 调用。</b> 投递 {@code /ai/ingest} 要打一次 Python，
+     *       最坏情况要等满 {@code kb.ai.read-timeout}（60s）。把它放进事务，等于
+     *       让一个数据库连接被占住 60 秒 —— 十来个并发上传就能把连接池耗光，
+     *       而那时全站的所有接口都开始超时，看起来像"数据库挂了"。</li>
+     *   <li><b>数据库这边只有一条 INSERT。</b> 单语句本身就是原子的，加事务不会让它更安全；
+     *       而"文件已经写进磁盘"这件事本来就不在事务里，回滚也管不到它。
+     *       真要保证一致，靠的是下面每一步的<b>显式补偿</b>，不是事务。</li>
+     * </ol>
+     *
+     * <p>顺序也是刻意排的：<b>所有校验都在写盘之前</b>。因为一次拒绝（后缀不对、超限、
+     * extraMeta 不是 JSON）如果发生在写盘之后，就得再删一遍文件 ——
+     * 而"删文件"这个动作本身也会失败，于是失败路径上又长出新的失败路径。
+     */
+    @Override
+    public DocUploadVO upload(DocUploadForm form) {
+        LoginUser current = UserContext.require();
+
+        // ---- 1. 目标库必须存在、且当前用户有 WRITE ----
+        // 先 detail 再 requireWrite：detail 内部先判"存不存在"（10004）再判 READ（10003），
+        // 这样三种失败能分开 —— 库不存在 / 看都不给看 / 能看但不能改。
+        Long kbId = IdUtils.parseLong(form.kbId(), "知识库 ID");
+        KbDetailVO kb = kbService.detail(kbId);
+        permissionService.requireWrite(current, kbId);
+
+        // ---- 2. 部门归属：切片的权限过滤字段，缺了 kb-ai 会直接拒绝 ----
+        Long deptId = current.deptId();
+        if (deptId == null) {
+            // 为什么不"兜底成根部门"或"留空"：
+            // 留空 → kb-ai 的 /ai/ingest 直接 400（它把 deptId 列为必填，理由同样是"缺了就没有权限字段"）；
+            // 兜底成根部门 → 等于让这份文档对全公司可见，那是**往宽的方向猜**，属于泄漏。
+            // 所以拒绝，并把"该怎么办"写进文案 —— 这是个管理员能修的问题，不该让用户干瞪眼。
+            throw new BizException(ResultCode.PARAM_INVALID,
+                    "当前账号没有所属部门，无法上传文档。切片需要部门归属才能参与检索过滤，"
+                            + "请联系管理员为你的账号分配部门后重试。");
+        }
+
+        // ---- 3. 文件本体：全部在写盘之前校验 ----
+        MultipartFile file = form.file();
+        if (file == null || file.isEmpty()) {
+            // MultipartFile#isEmpty 在 size == 0 与"压根没有内容"两种情况下都是 true。
+            // 选出来的空文件（0 字节）也走这里 —— 它的正确归宿是"拒绝"，而不是
+            // "上传成功然后解析失败"。
+            throw new BizException(ResultCode.PARAM_INVALID, "上传文件为空");
+        }
+        String fileName = safeFileName(file.getOriginalFilename());
+        String fileType = resolveFileType(fileName);
+        long size = file.getSize();
+        long maxBytes = storageProperties.getMaxFileSize().toBytes();
+        if (size > maxBytes) {
+            // 与容器层那道闸门（spring.servlet.multipart.max-file-size）用同一个码和同一句文案，
+            // 用户无论撞到哪一层看到的都一样。
+            throw new BizException(ResultCode.DOC_TOO_LARGE,
+                    "文件超过大小限制（上限 " + (maxBytes / 1024 / 1024) + " MB）");
+        }
+        String extraMeta = normalizeExtraMeta(form.extraMeta());
+
+        // ---- 4. 落盘 + 算 MD5（一遍读完，不把文件读进内存）----
+        String ossKey = newOssKey(fileType);
+        String fileMd5 = saveAndDigest(file, ossKey, size);
+
+        // ---- 5. 落库 ----
+        KbDoc doc = new KbDoc();
+        doc.setKbId(kbId);
+        doc.setTitle(titleOf(form.title(), fileName));
+        doc.setFileName(fileName);
+        doc.setFileType(fileType);
+        doc.setFileSize(size);
+        doc.setFileMd5(fileMd5);
+        doc.setOssKey(ossKey);
+        doc.setStatus(KbDoc.STATUS_PENDING);
+        doc.setIndexVersion(INITIAL_INDEX_VERSION);
+        doc.setTags(trimToNull(form.tags()));
+        doc.setExtraMeta(extraMeta);
+        doc.setUploadedBy(current.id());
+        // chunk_count / ocr / heading_path_count 不设：它们是**解析结果**，
+        // 上传这一刻还没有值，交给 DDL 的默认值（0）比在这里写 0 更不容易和解析侧的真值混淆。
+        try {
+            kbDocMapper.insert(doc);
+        } catch (RuntimeException e) {
+            deleteQuietly(ossKey, "元数据落库失败");
+            log.error("文档元数据落库失败，已删除刚写入的文件 docId={} ossKey={}", doc.getId(), ossKey, e);
+            throw new BizException(ResultCode.STORAGE_ERROR, "保存文档元数据失败，请稍后重试");
+        }
+
+        // ---- 6. 投递解析（异步受理，立刻返回）----
+        try {
+            AiIngestResp resp = aiClient.ingest(buildIngestReq(doc, kb, current, deptId));
+            if (resp == null || !Boolean.TRUE.equals(resp.getAccepted())) {
+                // accepted = false 是**正常响应**，不是异常（kb-ai 可能因为版本过期/重复而拒收）。
+                // 但对我们来说这次上传就是失败了 —— 没有人在处理这份文档。
+                log.error("ingest 未被受理 docId={} kbId={} taskId={}",
+                        doc.getId(), kbId, resp == null ? null : resp.getTaskId());
+                throw new BizException(ResultCode.MQ_SEND_FAILED, "解析任务未被受理，请稍后重试");
+            }
+            log.info("文档上传成功 docId={} kbId={} type={} bytes={} md5={} taskId={} 操作者={}",
+                    doc.getId(), kbId, fileType, size, fileMd5, resp.getTaskId(), current.id());
+        } catch (RuntimeException e) {
+            // 【失败即无残留】不把状态标成 FAILED 再返回 200，因为当前 reindex 不会重新投递
+            // （见类注释第 4 点），那样用户会看到一条永远停在 FAILED 的文档，点"重试"也没用。
+            // 删掉记录 + 删掉文件，让用户重传 —— 这是唯一一条真的能走通的路。
+            deleteQuietly(ossKey, "投递失败");
+            rollbackDoc(doc.getId());
+            if (e instanceof BizException biz && biz.getResultCode() == ResultCode.MQ_SEND_FAILED) {
+                throw biz;
+            }
+            log.error("解析任务投递失败，已回滚 docId={} ossKey={}", doc.getId(), ossKey, e);
+            throw new BizException(ResultCode.MQ_SEND_FAILED, "解析任务投递失败，请稍后重试");
+        }
+
+        return new DocUploadVO(
+                DocConverter.str(doc.getId()),
+                KbDoc.STATUS_PENDING,
+                // 秒传没做。恒 false 而不是"装作查了一下" —— 理由见 DocUploadVO 的类注释。
+                false,
+                fileName,
+                size,
+                fileMd5,
+                fileType,
+                INITIAL_INDEX_VERSION);
+    }
+
+    /**
+     * 下载原始文件（§3.5.10）。需所属库 {@code READ} 及以上。
+     *
+     * <p>用 {@code BaseMapper#selectById} 而不是 {@code selectDetailById}：后者
+     * <b>刻意不查 {@code oss_key}</b>（§3.5.6 的"不下发"在 SQL 层面就落实了），
+     * 而这里正需要它。用 {@code selectById} 还有个附带好处 ——
+     * 它自动带 {@code deleted = 0}，已删除文档查出来是 {@code null}，走 10004。
+     */
+    @Override
+    public DocDownload download(Long id) {
+        LoginUser current = UserContext.require();
+
+        KbDoc doc = kbDocMapper.selectById(id);
+        if (doc == null) {
+            throw new BizException(ResultCode.NOT_FOUND, "文档不存在：" + id);
+        }
+        permissionService.requireRead(current, doc.getKbId());
+
+        String ossKey = doc.getOssKey();
+        if (!StringUtils.hasText(ossKey)) {
+            // 这个分支不是"理论上的"：本接口落地之前上传的文档一行都没有 oss_key
+            // （`kb_doc.oss_key` 至今没有写入方），以及"落盘成功但落库前进程被杀"的历史数据。
+            // 给它 10004 而不是 50001：文件确实不存在，不是存储坏了。
+            log.warn("文档没有对象键，无法下载 docId={} status={}", id, doc.getStatus());
+            throw new BizException(ResultCode.NOT_FOUND,
+                    "该文档没有可下载的原始文件（上传未完成或已被清理）");
+        }
+
+        // 先取真实长度再开流：如果文件不在了，size() 就会抛 10004，
+        // 不会出现"已经 open 了一个流、然后在拼响应头时才发现拿不到长度"。
+        long size = storage.size(ossKey);
+        InputStream content = storage.open(ossKey);
+        log.info("下载文档 docId={} kbId={} type={} bytes={} 操作者={}",
+                id, doc.getKbId(), doc.getFileType(), size, current.id());
+        return new DocDownload(doc.getFileName(), contentTypeOf(doc.getFileType()), size, content);
+    }
+
+    // ------------------------------------------------------------------
     // 私有工具
     // ------------------------------------------------------------------
 
@@ -361,5 +630,238 @@ public class DocServiceImpl implements DocService {
 
     private String trimToNull(String raw) {
         return StringUtils.hasText(raw) ? raw.trim() : null;
+    }
+
+    // ------------------------------------------------------------------
+    // 上传 / 下载的私有工具
+    // ------------------------------------------------------------------
+
+    /**
+     * 净化文件名。
+     *
+     * <p><b>这不是安全边界</b>，别把它当防护：对象键由 {@link #newOssKey} 用 UUID 生成，
+     * 文件名的唯一去处是数据库那一列（{@code kb_doc.file_name}）和下载时的
+     * {@code Content-Disposition}。所以这里<b>不</b>需要防 {@code ../} 穿越，
+     * 也没打算靠它防。
+     *
+     * <p>它要做的是三件和"文件名"本身有关的事：
+     * <ol>
+     *   <li><b>剥掉路径</b> —— 老 IE 和某些代理会把整个本地路径塞进 {@code filename=}，
+     *       库里存一个 {@code C:\Users\x\员工手册.pdf} 既难看又暴露客户端目录结构；</li>
+     *   <li><b>去掉控制字符</b> —— 换行符会让日志错行，{@code \0} 在 MySQL 里会被截断，
+     *       之后 {@code file_name} 就变成了半截字符串，而且没有任何报错；</li>
+     *   <li><b>挡住长度</b> —— 超 255 字符时 MySQL 的行为取决于 {@code sql_mode}：
+     *       严格模式报错（用户看到"系统繁忙"），非严格模式<b>静默截断</b>
+     *       （库里是个残缺文件名）。两种都不好，所以在进 SQL 之前拦。</li>
+     * </ol>
+     */
+    private static String safeFileName(String raw) {
+        if (!StringUtils.hasText(raw)) {
+            throw new BizException(ResultCode.PARAM_INVALID,
+                    "读不到文件名 —— 请用 multipart/form-data 上传，并把文件字段命名为 file");
+        }
+        String name = raw.trim();
+        int slash = Math.max(name.lastIndexOf('/'), name.lastIndexOf('\\'));
+        if (slash >= 0) {
+            name = name.substring(slash + 1);
+        }
+        // \p{Cntrl} 覆盖 \0、\r、\n、\t 等全部控制字符
+        name = name.replaceAll("\\p{Cntrl}", "").trim();
+        if (name.isEmpty() || ".".equals(name) || "..".equals(name)) {
+            throw new BizException(ResultCode.PARAM_INVALID, "文件名不合法");
+        }
+        if (name.length() > MAX_FILE_NAME_LENGTH) {
+            throw new BizException(ResultCode.PARAM_INVALID,
+                    "文件名过长（" + name.length() + " 字符，上限 " + MAX_FILE_NAME_LENGTH + "）");
+        }
+        return name;
+    }
+
+    /**
+     * 由文件后缀得出 {@code kb_doc.file_type}（归一化后的值）。
+     *
+     * @throws BizException {@code 30001} 类型不在白名单
+     */
+    private static String resolveFileType(String fileName) {
+        int dot = fileName.lastIndexOf('.');
+        String ext = dot < 0 ? "" : fileName.substring(dot + 1).toLowerCase(Locale.ROOT);
+        String type = EXT_TO_FILE_TYPE.get(ext);
+        if (type != null) {
+            return type;
+        }
+        if ("doc".equals(ext)) {
+            // 单独一条文案：它不是"不支持这个类型"，而是"你这个类型改一下就能用"。
+            // 混在通用文案里，用户只会看到一句"仅支持 PDF/Word/Markdown"，
+            // 然后想"我这就是 Word 啊"。
+            throw new BizException(ResultCode.DOC_TYPE_UNSUPPORTED,
+                    "不支持 .doc（Word 97-2003 二进制格式）—— 请用 Word 打开后「另存为」.docx 再上传");
+        }
+        throw new BizException(ResultCode.DOC_TYPE_UNSUPPORTED,
+                "仅支持 PDF / Word(.docx) / Markdown(.md) / 纯文本(.txt)，当前文件后缀："
+                        + (ext.isEmpty() ? "无" : "." + ext));
+    }
+
+    /**
+     * 校验 {@code extraMeta} 是合法 JSON，返回原文本（不重新序列化）。
+     *
+     * <p><b>为什么非要在 Java 侧解析一次</b>：{@code kb_doc.extra_meta} 在 MySQL 里是
+     * {@code JSON} 列，非法 JSON 会让 INSERT 直接报错（3140 Invalid JSON text）。
+     * 那个错误会被 {@code GlobalExceptionHandler} 兜成「系统繁忙」，
+     * 而真实原因是"这个表单字段不是 JSON" —— 一个用户能自己改的问题被伪装成了服务故障。
+     * 提前解析一次，成本是几微秒，换来一条说得清的 10001。
+     *
+     * <p>值得记一笔的是：这条断言<b>在 H2 上测不出来</b>（H2 的 JSON 列宽容得多），
+     * 所以它的真正价值只有真库能体现 —— 属于本项目已知的"H2 盲区"之一。
+     *
+     * <p>返回原文本而不是 {@code readTree(...).toString()}：后者会重排键、把
+     * {@code 1.0} 变成 {@code 1}、丢掉重复键。{"用户写进去的"和"读出来的一样"}
+     * 比"规范化过的"更值得保留 —— {@code DocDetailVO} 也是原样下发 JSON 字符串的。
+     */
+    private String normalizeExtraMeta(String raw) {
+        if (!StringUtils.hasText(raw)) {
+            return null;
+        }
+        String value = raw.trim();
+        try {
+            objectMapper.readTree(value);
+        } catch (RuntimeException e) {
+            // Jackson 3 里解析失败抛的是 unchecked 的 JacksonException（不是 IOException），
+            // 所以这里抓 RuntimeException 就够了 —— 抓 IOException 会编译不过。
+            log.debug("extraMeta 不是合法 JSON：{}", e.getMessage());
+            throw new BizException(ResultCode.PARAM_INVALID, "extraMeta 必须是合法的 JSON 字符串");
+        }
+        return value;
+    }
+
+    /** 标题：没传就取文件名（§3.5.1「默认取文件名」）。带后缀，那是用户看到的原始名字 */
+    private static String titleOf(String rawTitle, String fileName) {
+        String title = StringUtils.hasText(rawTitle) ? rawTitle.trim() : null;
+        if (title == null) {
+            return fileName;
+        }
+        if (title.length() > MAX_TITLE_LENGTH) {
+            throw new BizException(ResultCode.PARAM_INVALID,
+                    "标题过长（" + title.length() + " 字符，上限 " + MAX_TITLE_LENGTH + "）");
+        }
+        return title;
+    }
+
+    /**
+     * 生成对象键：{@code yyyy/MM/<32位uuid>.<type>}。
+     *
+     * <p><b>为什么不用原始文件名当键</b>：中文名要 URL 编码、同名会互相覆盖、
+     * 而 {@code ../} 之类的字符会让"键"变成路径。UUID 一次性解决这三件事。
+     *
+     * <p><b>为什么带 {@code yyyy/MM} 前缀</b>：单目录下堆几十万个文件时，
+     * {@code ls}（以及某些文件系统的目录查找）会明显变慢，而按月分目录是人也能看懂的
+     * 组织方式 —— 排查"上周传的文件在哪"时可以少翻很多。这也和对象存储的常见用法一致
+     * （虽然 S3 本身是扁平的，但按前缀列目录是它的标准操作）。
+     *
+     * <p><b>扩展名用归一后的 {@code file_type}</b>，不是用户传的后缀：
+     * 用户传 {@code .markdown}，键就是 {@code .md}。这样"键的后缀"和
+     * "库里 {@code file_type} 列"永远一致，将来做清理任务时不用再猜。
+     */
+    private static String newOssKey(String fileType) {
+        return LocalDate.now().format(DateTimeFormatter.ofPattern("yyyy/MM"))
+                + "/" + UUID.randomUUID().toString().replace("-", "") + "." + fileType;
+    }
+
+    /**
+     * 一边落盘一边算 MD5，返回小写十六进制摘要。
+     *
+     * <p><b>为什么一遍读完</b>：{@code MultipartFile#getInputStream()} 可以重复调用，
+     * 但每次都从头读 —— 分两遍（先算 MD5、再写盘）等于把 50MB 读两遍。
+     * 包一层 {@link DigestInputStream} 是一次读、两个产出。
+     */
+    private String saveAndDigest(MultipartFile file, String ossKey, long size) {
+        MessageDigest md5 = newMd5();
+        try (InputStream raw = file.getInputStream();
+             DigestInputStream digest = new DigestInputStream(raw, md5)) {
+            storage.save(ossKey, digest, size);
+            // 必须在这里取摘要：save 返回时流已经读到 EOF 了（它要读满 size 个字节）。
+            // digest() 会返回摘要并重置，所以只能调一次。
+            return HexFormat.of().formatHex(md5.digest());
+        } catch (IOException e) {
+            // 从 multipart 的临时文件读失败：通常是容器的临时目录满了或被清理了。
+            // 用 50001 而不是 10001 —— 这不是用户填错了什么。
+            log.error("读取上传文件失败 ossKey={} size={}", ossKey, size, e);
+            throw new BizException(ResultCode.STORAGE_ERROR, "读取上传文件失败，请稍后重试");
+        }
+    }
+
+    /** 组装 {@code /ai/ingest} 的请求体（§4.1）。字段名一个都不能改，理由见 {@code AiIngestReq} */
+    private AiIngestReq buildIngestReq(KbDoc doc, KbDetailVO kb, LoginUser current, Long deptId) {
+        AiIngestReq req = new AiIngestReq();
+        req.setDocId(DocConverter.str(doc.getId()));
+        req.setKbId(DocConverter.str(doc.getKbId()));
+        // 每次投递都**现取**地址，不缓存。本地实现下它虽然稳定，但对象存储实现下
+        // 它是短期预签名 URL —— 保持同一口径，换实现时这里不用回来改。
+        req.setFileUrl(storage.fetchableUrl(doc.getOssKey()));
+        req.setFileType(doc.getFileType());
+        req.setDocTitle(doc.getTitle());
+        // 切片的部门归属 = 上传人的部门。这是本接口唯一能拿到的、有明确语义的值：
+        // "这份文档由哪个部门产出"。注意它不等于"谁能看这份文档"——
+        // 那是知识库维度的 kbIds 在管（两个条件是 **AND**，见 kb-ai 的 visible_rows）。
+        req.setDeptId(String.valueOf(deptId));
+        // 【已知的语义不精确，写清楚免得将来误以为是 bug】
+        // acl_dept_ids 在 kb-ai 那边**只写进元数据、不参与过滤**
+        // （app/store/db.py 的 visible_rows 注释里明写了这条取舍）。
+        // 现在拿"上传人的可见部门"填它是能自圆其说的，但一旦它开始参与过滤，
+        // 这个值就是错的 —— 它应该表示"能读这个库的部门集合"，
+        // 而 kb_info 没有 dept_id 列，这个集合目前算不出来。
+        req.setAclDeptIds(toStrings(permissionService.accessibleDeptIds(current)));
+        req.setChunkSize(kb.chunkSize());
+        req.setChunkOverlap(kb.chunkOverlap());
+        req.setIndexVersion(doc.getIndexVersion());
+        req.setCallbackUrl(CALLBACK_PATH);
+        return req;
+    }
+
+    private static List<String> toStrings(List<Long> ids) {
+        return ids.stream().map(String::valueOf).toList();
+    }
+
+    /** {@code file_type} → MIME。认不出的给二进制流，不兜底成 text/plain（理由见方法体） */
+    private static String contentTypeOf(String fileType) {
+        String mime = FILE_TYPE_TO_MIME.get(fileType);
+        // 兜底成 application/octet-stream：浏览器会按 Content-Disposition 的文件名去存盘。
+        // 兜底成 text/plain 的话，一个陌生的 file_type 会让 PDF 以纯文本内联打开，
+        // 满屏乱码 —— 那比"下载一个未知类型的文件"糟得多。
+        return mime == null ? MediaType.APPLICATION_OCTET_STREAM_VALUE : mime;
+    }
+
+    /** 补偿删文件。失败只记日志，绝不往外抛 —— 调用方马上要抛的是**原始**失败原因 */
+    private void deleteQuietly(String ossKey, String scene) {
+        try {
+            storage.delete(ossKey);
+        } catch (RuntimeException e) {
+            log.error("补偿删除文件失败 scene={} ossKey={} —— 该文件可能成为孤儿，需要人工清理",
+                    scene, ossKey, e);
+        }
+    }
+
+    /**
+     * 补偿删除刚插的那行文档记录（逻辑删除）。
+     *
+     * <p>用逻辑删除而不是物理删除：留下 {@code deleted = 1} 的痕迹是有用的 ——
+     * 用户说"我明明传了"的时候，能查到它确实来过、以及当时没有 {@code oss_key} 之外的问题。
+     * 代价是表里会攒一些 {@code deleted = 1} 的行，对一个只增不删的元数据表来说可以忽略。
+     */
+    private void rollbackDoc(Long docId) {
+        try {
+            kbDocMapper.deleteById(docId);
+        } catch (RuntimeException e) {
+            log.error("补偿删除文档记录失败 docId={} —— 该记录会停在 PENDING 且无人处理", docId, e);
+        }
+    }
+
+    private static MessageDigest newMd5() {
+        try {
+            return MessageDigest.getInstance("MD5");
+        } catch (NoSuchAlgorithmException e) {
+            // MD5 是 JCA 规定必须提供的算法之一。拿不到说明 JRE 被裁剪过，
+            // 这不是"运行时偶发"，而是部署环境本身有问题，直接抛。
+            throw new IllegalStateException("当前 JRE 不提供 MD5 摘要算法", e);
+        }
     }
 }

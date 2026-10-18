@@ -1,12 +1,15 @@
 package com.itwangkai.kb.security;
 
+import java.io.ByteArrayOutputStream;
 import java.net.URI;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
+import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.util.LinkedHashMap;
 import java.util.Map;
+import java.util.UUID;
 
 /**
  * 测试用的极简 HTTP 客户端：打真实起来的容器，断言状态码与响应体原文。
@@ -44,6 +47,25 @@ public final class TestHttp {
          * 统一成小写，照 HTTP 的写法去取会拿到 null。这里大小写不敏感地扫一遍，
          * 免得每个调用方都要自己记住"要写小写"。
          */
+        public String header(String name) {
+            for (Map.Entry<String, String> entry : headers.entrySet()) {
+                if (entry.getKey().equalsIgnoreCase(name)) {
+                    return entry.getValue();
+                }
+            }
+            return null;
+        }
+    }
+
+    /**
+     * 二进制响应（下载用）。与 {@link Resp} 的区别只在 body 是原始字节。
+     *
+     * <p>{@code body} 是数组，{@code record} 自动生成的 {@code equals} 对它比的是引用 ——
+     * 断言时要自己用 {@code assertThat(resp.body()).isEqualTo(expectedBytes)}
+     * （AssertJ 对 {@code byte[]} 有专门的重载，比的是内容）。别指望 record 的 equals。
+     */
+    public record BinaryResp(int status, byte[] body, Map<String, String> headers) {
+
         public String header(String name) {
             for (Map.Entry<String, String> entry : headers.entrySet()) {
                 if (entry.getKey().equalsIgnoreCase(name)) {
@@ -118,6 +140,73 @@ public final class TestHttp {
         return send(HttpRequest.newBuilder(URI.create(base + path)).DELETE(), token, Map.of());
     }
 
+    /**
+     * 带登录态发 {@code multipart/form-data}（§3.5.1 上传用）。
+     *
+     * <p><b>手拼 body 而不是找一个 multipart 客户端</b>：JDK 的 {@code HttpClient} 没有
+     * multipart 支持，而引一个库进来只为测试发一次表单不值。手拼的规矩只有三条
+     * （每段以 {@code --boundary} 起、头与体之间空一行、结尾 {@code --boundary--}），
+     * 而这三条恰好也是"服务端解析器最容易出错的地方"—— 拼对了它才能跑通，
+     * 所以这个方法的正确性本身也被上传用例覆盖着。
+     *
+     * <p><b>文件内容用 {@code application/octet-stream}</b>，不用按后缀猜 MIME：
+     * 服务端不该依赖这个头（它按后缀判类型），给一个"中性的"值反而能测出
+     * "有没有偷偷拿 Content-Type 当类型判据"。
+     *
+     * @param fields    普通文本字段，按插入顺序写进 body
+     * @param fileField 文件字段名（服务端要求的 {@code file}）
+     * @param fileName  客户端文件名。要含后缀 —— 服务端就是靠它判类型的
+     * @param content   文件内容
+     */
+    public Resp postMultipart(String path, String token, Map<String, String> fields,
+                              String fileField, String fileName, byte[] content) throws Exception {
+        String boundary = "----kbtest" + UUID.randomUUID().toString().replace("-", "");
+        ByteArrayOutputStream body = new ByteArrayOutputStream();
+        for (Map.Entry<String, String> field : fields.entrySet()) {
+            writeUtf8(body, "--" + boundary + "\r\n");
+            writeUtf8(body, "Content-Disposition: form-data; name=\"" + field.getKey() + "\"\r\n\r\n");
+            writeUtf8(body, field.getValue());
+            writeUtf8(body, "\r\n");
+        }
+        writeUtf8(body, "--" + boundary + "\r\n");
+        // filename 直接写 UTF-8 字节（浏览器就是这么发的）。中文名能不能被正确解码
+        // 取决于服务端 multipart 解析器的编码口径，这里不去替它决定。
+        writeUtf8(body, "Content-Disposition: form-data; name=\"" + fileField
+                + "\"; filename=\"" + fileName + "\"\r\n");
+        writeUtf8(body, "Content-Type: application/octet-stream\r\n\r\n");
+        body.write(content);
+        writeUtf8(body, "\r\n");
+        writeUtf8(body, "--" + boundary + "--\r\n");
+
+        HttpRequest.Builder builder = HttpRequest.newBuilder(URI.create(base + path))
+                .header("Content-Type", "multipart/form-data; boundary=" + boundary)
+                .POST(HttpRequest.BodyPublishers.ofByteArray(body.toByteArray()));
+        return send(builder, token, Map.of());
+    }
+
+    /**
+     * 带登录态下载二进制内容。
+     *
+     * <p><b>不能复用 {@link #get}</b>：那个用 {@code BodyHandlers.ofString()}，
+     * 会按响应头里的 charset 把字节解成字符串 —— 对着 PDF 这类二进制内容，
+     * 断言"下载下来的内容与上传的字节一致"就永远成立不了（两边都被替换字符搞坏了）。
+     * 要验字节，就得拿字节。
+     */
+    public BinaryResp getBinary(String path, String token) throws Exception {
+        HttpRequest.Builder builder = HttpRequest.newBuilder(URI.create(base + path))
+                .GET()
+                .timeout(Duration.ofSeconds(10));
+        if (token != null) {
+            builder.header("Authorization", "Bearer " + token);
+        }
+        HttpResponse<byte[]> response = client.send(builder.build(), HttpResponse.BodyHandlers.ofByteArray());
+        return new BinaryResp(response.statusCode(), response.body(), firstValues(response));
+    }
+
+    private static void writeUtf8(ByteArrayOutputStream sink, String text) throws java.io.IOException {
+        sink.write(text.getBytes(StandardCharsets.UTF_8));
+    }
+
     private Resp json(String method, String path, String json, String token,
                       Map<String, String> headers) throws Exception {
         HttpRequest.Builder builder = HttpRequest.newBuilder(URI.create(base + path))
@@ -144,7 +233,7 @@ public final class TestHttp {
      * 多值的场景（{@code Set-Cookie}）这套断言里用不到。
      * 键保留服务端发来的原样大小写，取值时由 {@link Resp#header} 做大小写不敏感匹配。
      */
-    private static Map<String, String> firstValues(HttpResponse<String> response) {
+    private static <T> Map<String, String> firstValues(HttpResponse<T> response) {
         Map<String, String> flat = new LinkedHashMap<>();
         response.headers().map().forEach((name, values) -> {
             if (!values.isEmpty()) {
