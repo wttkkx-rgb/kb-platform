@@ -84,6 +84,10 @@ async function onCommand(command) {
             <el-icon><Collection /></el-icon>
             <span>知识库</span>
           </el-menu-item>
+          <el-menu-item index="/docs" class="menu-docs">
+            <el-icon><Document /></el-icon>
+            <span>文档</span>
+          </el-menu-item>
           <el-menu-item index="/chat" class="menu-chat">
             <el-icon><ChatDotRound /></el-icon>
             <span>智能问答</span>

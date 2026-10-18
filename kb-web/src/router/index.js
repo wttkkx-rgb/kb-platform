@@ -41,6 +41,18 @@ const routes = [
         meta: { title: '知识库' },
       },
       {
+        // 文档列表。`?kbId=` 是可选过滤：不带 = 我能看到的全部库，
+        // 带了就从「知识库」页那一行直接跳过来（见 KbListView 的「文档」按钮）。
+        //
+        // 为什么不放在 /kb/:id/docs 这种子路径下：文档查询接口本来就是
+        // `GET /api/doc?kbId=` 这个形状（kbId 是可选的过滤条件，不是必填的父资源），
+        // 而且"全部文档"是个真实存在的视图 —— 做成子资源会让那个视图没有 URL。
+        path: 'docs',
+        name: 'docs',
+        component: () => import('@/views/DocListView.vue'),
+        meta: { title: '文档' },
+      },
+      {
         path: 'chat',
         name: 'chat',
         component: () => import('@/views/ChatView.vue'),

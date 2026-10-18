@@ -1,0 +1,342 @@
+<script setup>
+import { computed, ref, watch } from 'vue'
+import { ElMessage } from 'element-plus'
+import { UploadFilled } from '@element-plus/icons-vue'
+import { docApi } from '@/api'
+
+/**
+ * 上传文档对话框（§3.5.1）。
+ *
+ * ★ **这里的校验全部是"提前说清楚"，不是闸门。**
+ *   后缀、大小、kbId、WRITE 权限，后端每一条都会再判一遍（`30001` / `30002` /
+ *   `10003`）。前端做这一层的唯一理由是：让用户在选完文件的那一刻就知道不行，
+ *   而不是等传完 50MB 才收到一句"仅支持 PDF / Word / Markdown"。
+ *
+ * ★ **`.doc` 单独拦下来给专门的文案。** 契约的后缀白名单里原本有 `.doc`，
+ *   但 kb-ai 只能解析 docx（Word 97-2003 是二进制格式，它读不了）。
+ *   后端已经收窄成明确拒绝，这里跟着说同样的理由 —— 用户看到"另存为 docx"
+ *   就知道该怎么办，看到"不支持该类型"只会去反复换文件名。
+ */
+const props = defineProps({
+  modelValue: { type: Boolean, default: false },
+  kbId: { type: String, default: '' },
+  kbName: { type: String, default: '' },
+})
+const emit = defineEmits(['update:modelValue', 'uploaded'])
+
+/** 与后端 `kb.storage.max-file-size` / 容器 `max-request-size` 同口径 */
+const MAX_MB = 50
+const ALLOWED = ['pdf', 'docx', 'md', 'markdown', 'txt']
+
+const fileList = ref([])
+const title = ref('')
+const tags = ref('')
+const uploading = ref(false)
+/** uid -> 0..100 */
+const progress = ref({})
+
+/**
+ * 只有单选时才有意义：批量上传时后端给每个文档取各自的文件名当标题，
+ * 硬塞同一个 title 会造出一串同名文档，列表上完全分不清谁是谁。
+ */
+const single = computed(() => fileList.value.length === 1)
+
+function extOf(name) {
+  const i = name.lastIndexOf('.')
+  return i < 0 ? '' : name.slice(i + 1).toLowerCase()
+}
+
+function validate(file) {
+  const ext = extOf(file.name)
+  if (ext === 'doc') {
+    return '不支持 .doc（Word 97-2003 二进制格式）—— 请用 Word 打开后「另存为」.docx 再上传'
+  }
+  if (!ALLOWED.includes(ext)) {
+    return `仅支持 PDF / Word(.docx) / Markdown(.md) / 纯文本(.txt)，当前后缀：.${ext || '（无）'}`
+  }
+  if (file.size > MAX_MB * 1024 * 1024) {
+    return `文件 ${(file.size / 1024 / 1024).toFixed(1)} MB，超过上限 ${MAX_MB} MB`
+  }
+  if (file.size === 0) {
+    return '空文件（0 字节），解析出来不会有任何内容'
+  }
+  return ''
+}
+
+/**
+ * `auto-upload=false` 时 el-upload 不会发请求，`raw` 会一直留在列表项上
+ * （真正上传时它才会被清掉）。所以这里拿 `raw` 当 File 用是安全的。
+ *
+ * `status` 用小写的 el-upload 约定值（ready/uploading/success/fail），
+ * 我们自己改它，与后端那个 `PENDING/PARSING/...` 状态机没有关系 ——
+ * 后者是**文档解析状态**，要轮询 `/status` 才有。
+ */
+function onChange(file, files) {
+  file.status = 'ready'
+  file.errMsg = validate(file.raw)
+  if (file.errMsg) file.status = 'fail'
+
+  // ★ 不用第二个参数 `files`（那是组件**内部**维护的列表），自己 append。
+  // 踩过（2026-10-19，ui_doc.cjs 的 D 组第一次跑红）：
+  // 移除是我从 `fileList` 这个数组里删的，组件内部并不知道，
+  // 于是下一次 change 时它把已移除的文件又原样带回来 ——
+  // 表现是"点了移除、界面上那条也确实没了"，但下一次选文件它又冒出来，
+  // 而且会跟着一起上传（.doc 被算成一条失败，把"全部成功"的提示顶掉）。
+  if (!fileList.value.some((f) => f.uid === file.uid)) fileList.value.push(file)
+}
+
+/**
+ * 移除**必须两件事都做**：从数组里删掉这一项、再清它的进度。
+ * 只清进度的话界面上那条还在（这一版没有用 el-upload 的内置列表，
+ * 所以组件不会替我删），点"开始上传"时它照样会被遍历到。
+ */
+function onRemove(file) {
+  fileList.value = fileList.value.filter((f) => f.uid !== file.uid)
+  delete progress.value[file.uid]
+}
+
+function reset() {
+  fileList.value = []
+  title.value = ''
+  tags.value = ''
+  progress.value = {}
+  uploading.value = false
+}
+
+watch(
+  () => props.modelValue,
+  (open) => {
+    if (open) reset()
+  },
+)
+
+async function startUpload() {
+  const items = [...fileList.value]
+  if (!items.length) {
+    ElMessage.warning('请先选择文件')
+    return
+  }
+
+  uploading.value = true
+  const okIds = []
+  let failed = 0
+
+  for (const it of items) {
+    // 已经在前端校验里挂掉的直接跳过，但**不静默**：它的 errMsg 就在列表上
+    if (it.status === 'fail') {
+      failed += 1
+      continue
+    }
+
+    const fd = new FormData()
+    fd.append('kbId', props.kbId)
+    fd.append('file', it.raw)
+    if (single.value && title.value.trim()) fd.append('title', title.value.trim())
+    if (tags.value.trim()) fd.append('tags', tags.value.trim())
+
+    it.status = 'uploading'
+    it.errMsg = ''
+    try {
+      const res = await docApi.upload(fd, (p) => {
+        progress.value[it.uid] = p
+      })
+      it.status = 'success'
+      okIds.push(String(res.docId))
+    } catch (e) {
+      // 真正的错误文案 `http.js` 已经弹过 toast 了（30001/30002/10003/50002）。
+      // 这里只把它记在**这一行**上，让用户知道是哪个文件失败、为什么失败 ——
+      // 批量传 5 个只弹一条 toast 的话，用户得自己猜是哪一个。
+      it.status = 'fail'
+      it.errMsg = e?.displayMessage || e?.message || '上传失败'
+      failed += 1
+    }
+  }
+
+  uploading.value = false
+
+  if (okIds.length) {
+    // 交给父页面去轮询 —— 弹窗的职责到"传完"为止，解析进度属于列表。
+    emit('uploaded', okIds)
+  }
+
+  if (!failed) {
+    ElMessage.success(`已上传 ${okIds.length} 个文件，正在解析…`)
+    emit('update:modelValue', false)
+  } else if (okIds.length) {
+    ElMessage.warning(`${okIds.length} 个成功、${failed} 个失败，失败原因见列表`)
+  }
+}
+</script>
+
+<template>
+  <el-dialog
+    :model-value="modelValue"
+    title="上传文档"
+    width="600px"
+    :close-on-click-modal="!uploading"
+    :close-on-press-escape="!uploading"
+    :show-close="!uploading"
+    @update:model-value="(v) => emit('update:modelValue', v)"
+  >
+    <p class="target">
+      目标知识库：<b>{{ kbName || kbId || '（未选择）' }}</b>
+    </p>
+
+    <el-upload
+      drag
+      multiple
+      action="#"
+      :auto-upload="false"
+      :show-file-list="false"
+      :disabled="uploading"
+      :on-change="onChange"
+    >
+      <el-icon class="el-icon--upload"><UploadFilled /></el-icon>
+      <div class="el-upload__text">把文件拖到这里，或<em>点击选择</em></div>
+      <template #tip>
+        <div class="el-upload__tip">
+          支持 PDF / Word(<code>.docx</code>) / Markdown / 纯文本，单个文件不超过
+          {{ MAX_MB }} MB。<b><code>.doc</code> 会被拒绝</b> —— 它是 Word 97-2003
+          的二进制格式，解析不了，请先「另存为」<code>.docx</code>。
+        </div>
+      </template>
+    </el-upload>
+
+    <!-- 自己渲染列表而不是用 el-upload 内置的：要显示每行的百分比与失败原因，
+         内置列表没有这两个位置。 -->
+    <ul v-if="fileList.length" class="picked">
+      <li v-for="f in fileList" :key="f.uid" class="picked-item">
+        <div class="picked-head">
+          <span class="picked-name" :title="f.name">{{ f.name }}</span>
+          <span class="picked-size muted">{{ ((f.raw?.size || 0) / 1024 / 1024).toFixed(2) }} MB</span>
+          <el-button
+            v-if="!uploading"
+            link
+            type="danger"
+            class="btn-drop-file"
+            @click="onRemove(f)"
+          >
+            移除
+          </el-button>
+          <el-tag v-if="f.status === 'success'" type="success" size="small">已上传</el-tag>
+          <el-tag v-else-if="f.status === 'fail'" type="danger" size="small">失败</el-tag>
+        </div>
+        <el-progress
+          v-if="f.status === 'uploading' || progress[f.uid]"
+          :percentage="progress[f.uid] || 0"
+          :status="f.status === 'fail' ? 'exception' : undefined"
+          :stroke-width="6"
+        />
+        <p v-if="f.errMsg" class="picked-err">{{ f.errMsg }}</p>
+      </li>
+    </ul>
+
+    <el-form label-width="72px" class="meta" :disabled="uploading">
+      <el-form-item label="标题">
+        <el-input
+          v-model="title"
+          class="upload-title"
+          :disabled="!single"
+          :placeholder="single ? '留空则用文件名' : '批量上传时各自取文件名'"
+          maxlength="200"
+          show-word-limit
+        />
+      </el-form-item>
+      <el-form-item label="标签">
+        <el-input
+          v-model="tags"
+          class="upload-tags"
+          placeholder="逗号分隔，可留空（原样落库，不做切分）"
+          maxlength="200"
+        />
+      </el-form-item>
+    </el-form>
+
+    <p class="muted foot">
+      上传成功只代表<b>已收下</b>，解析与切片是异步的：列表里的状态会从
+      <code>PENDING</code> 走到 <code>READY</code>，这个页面会自己轮询刷新。
+      投递失败（<code>50002</code>）时那条记录已经被撤回了，
+      正确的做法是<b>重新上传</b>，不用去列表里找它。
+    </p>
+
+    <template #footer>
+      <el-button :disabled="uploading" @click="emit('update:modelValue', false)">取消</el-button>
+      <el-button
+        type="primary"
+        class="btn-do-upload"
+        :loading="uploading"
+        :disabled="!kbId || !fileList.length"
+        @click="startUpload"
+      >
+        开始上传
+      </el-button>
+    </template>
+  </el-dialog>
+</template>
+
+<style scoped>
+.target {
+  margin: 0 0 12px;
+  font-size: 13px;
+}
+
+.picked {
+  list-style: none;
+  margin: 12px 0 0;
+  padding: 0;
+}
+
+.picked-item {
+  padding: 8px 10px;
+  border: 1px solid #ebeef5;
+  border-radius: 4px;
+  margin-bottom: 8px;
+}
+
+.picked-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 13px;
+}
+
+.picked-name {
+  flex: 1;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.picked-size {
+  font-size: 12px;
+}
+
+.picked-err {
+  margin: 6px 0 0;
+  font-size: 12px;
+  color: #f56c6c;
+  line-height: 1.6;
+}
+
+.meta {
+  margin-top: 14px;
+}
+
+.foot {
+  margin: 4px 0 0;
+  font-size: 12px;
+  line-height: 1.9;
+}
+
+.foot code,
+.el-upload__tip code {
+  background: #f5f7fa;
+  padding: 1px 4px;
+  border-radius: 3px;
+  font-family: Consolas, Monaco, monospace;
+}
+
+.muted {
+  color: #909399;
+}
+</style>

@@ -1,0 +1,556 @@
+<script setup>
+import { computed, onBeforeUnmount, onMounted, reactive, ref } from 'vue'
+import { useRoute, useRouter } from 'vue-router'
+import { ElMessage, ElMessageBox } from 'element-plus'
+import { docApi, kbApi } from '@/api'
+import DocUploadDialog from '@/components/DocUploadDialog.vue'
+
+/**
+ * 文档列表（§3.5.5 ~ §3.5.10）。
+ *
+ * ★ **这一页从 2026-10-19 才有。** 在此之前后端的上传/下载/删除/重试全通，
+ *   但界面上一个入口都没有 —— 只能靠 `tools/verify/doc_upload.py` 打接口。
+ *   所以这一页的主要价值不是"好看"，是让那批能力真的能被用上。
+ *
+ * ★ **权限口径**：文档行的 `DocVO` **没有 `myPermLevel`**。
+ *   "我能看见这条文档"（库 READ）与"我能删/能传"（库 WRITE）是两件事。
+ *   所以权限只能从**知识库列表**拿：`kbId → 那个库的 myPermLevel`。
+ *   查不到（库不在我的可见列表里 / 库被删了）一律当无权限 ——
+ *   界面往收紧方向退，宁可少给一个入口，也不给后端不认的入口。
+ *
+ * ★ **轮询的停止条件是后端给的 `finished`，不是我自己比 `status === 'READY'`**。
+ *   后者等于把状态机的终态知识在页面上再抄一份，将来后端加一个终态
+ *   （比如 `CANCELLED`），这里就会永远转圈。
+ *   （例外：`load()` 之后要决定"哪些行需要开始轮询"，那时还没拿到 `finished`，
+ *   只能按状态名判 —— 这是列表接口的信息量决定的，不是懒。）
+ */
+const route = useRoute()
+const router = useRouter()
+
+/* ---------------- 知识库下拉（同时是权限来源） ---------------- */
+
+/**
+ * 后端 `KbQuery.pageSize` 的上限是 100（`@Max(100)`），所以这里最多列 100 个库。
+ * 超过时在页面底部说明一句 —— 静默只显示前 100 个，用户会以为"库没了"。
+ */
+const kbs = ref([])
+const kbsTruncated = ref(false)
+
+async function loadKbs() {
+  try {
+    const page = await kbApi.page({ pageNum: 1, pageSize: 100 })
+    kbs.value = page?.list || []
+    kbsTruncated.value = (page?.total || 0) > kbs.value.length
+  } catch {
+    // 下拉拉不到不影响主流程：文档列表会自己报错。
+    kbs.value = []
+  }
+}
+
+/** 在这个库上我是什么权限；查不到给空串（= 无权限） */
+function permOf(kbId) {
+  const k = kbs.value.find((x) => String(x.id) === String(kbId))
+  return k?.myPermLevel || ''
+}
+
+/** 后端 `canWrite` = `[WRITE, MANAGE]`。**READ 不够** */
+function canWrite(kbId) {
+  const p = permOf(kbId)
+  return p === 'WRITE' || p === 'MANAGE'
+}
+
+/* ---------------- 查询与列表 ---------------- */
+
+const loading = ref(false)
+const rows = ref([])
+const total = ref(0)
+const errorMessage = ref('')
+
+const query = reactive({
+  // 从 URL 拿：/docs?kbId=123 可以收藏、可以从知识库列表直接跳过来
+  kbId: typeof route.query.kbId === 'string' ? route.query.kbId : '',
+  status: '',
+  keyword: '',
+  pageNum: 1,
+  pageSize: 10,
+})
+
+const STATUS_META = {
+  PENDING: { text: '排队中', type: 'info' },
+  PARSING: { text: '解析中', type: 'warning' },
+  EMBEDDING: { text: '向量化中', type: 'warning' },
+  READY: { text: '已就绪', type: 'success' },
+  FAILED: { text: '失败', type: 'danger' },
+}
+
+const TERMINAL = new Set(['READY', 'FAILED'])
+
+async function load() {
+  loading.value = true
+  errorMessage.value = ''
+  try {
+    const page = await docApi.page({
+      kbId: query.kbId || undefined,
+      status: query.status || undefined,
+      keyword: query.keyword || undefined,
+      pageNum: query.pageNum,
+      pageSize: query.pageSize,
+    })
+    rows.value = page?.list || []
+    total.value = page?.total || 0
+    // 打开页面时可能有一批还在解析的，它们也得跟着刷新，否则用户看到的
+    // "解析中"永远是那三个字（第一次进来时没有任何上传动作触发轮询）。
+    rows.value.forEach((r) => {
+      if (!TERMINAL.has(r.status)) startPolling(String(r.id))
+    })
+  } catch (e) {
+    rows.value = []
+    total.value = 0
+    // http.js 已经弹过 toast；这里再留一条常驻的，是为了区分
+    // "没有数据"和"加载失败"——两者都表现为空表格。
+    errorMessage.value = e?.displayMessage || e?.message || '加载失败'
+  } finally {
+    loading.value = false
+  }
+}
+
+function onSearch() {
+  query.pageNum = 1
+  load()
+}
+
+function onKbChange() {
+  // 把 kbId 写回 URL：刷新、复制链接、从别处跳回来都能保持住当前库。
+  // 用 replace 而不是 push —— 切库不是一个值得"后退"的导航动作。
+  router.replace({ query: { ...route.query, kbId: query.kbId || undefined } })
+  query.pageNum = 1
+  load()
+}
+
+function onReset() {
+  query.kbId = ''
+  query.status = ''
+  query.keyword = ''
+  query.pageNum = 1
+  router.replace({ query: { ...route.query, kbId: undefined } })
+  load()
+}
+
+async function afterMutate(removedOne = false) {
+  if (removedOne && rows.value.length === 1 && query.pageNum > 1) query.pageNum -= 1
+  await load()
+}
+
+/* ---------------- 状态轮询 ---------------- */
+
+/**
+ * 一个 docId 一个定时器（2 秒）。为什么用 Map 而不是"一个全局 interval 扫全表"：
+ * 上传弹窗关掉之后，用户可能马上又传一批，两种写法在多批并发时容易把
+ * 同一个 docId 排进两个循环 —— 定时器按 id 去重最省心。
+ */
+const timers = new Map()
+
+function startPolling(docId) {
+  if (timers.has(docId)) return
+  timers.set(
+    docId,
+    setInterval(() => tick(docId), 2000),
+  )
+}
+
+function stopPolling(docId) {
+  const t = timers.get(docId)
+  if (t) clearInterval(t)
+  timers.delete(docId)
+}
+
+async function tick(docId) {
+  try {
+    const s = await docApi.status(docId)
+    const row = rows.value.find((r) => String(r.id) === docId)
+    if (row) {
+      row.status = s.status
+      row.chunkCount = s.chunkCount
+      row.errorMessage = s.errorMessage
+    }
+    if (s.finished) stopPolling(docId)
+  } catch {
+    // 文档被删了（10004）、权限被撤（10003）、后端临时不通 —— 一律停。
+    // 不停的话 2 秒一次的报错会一直刷屏，而失败原因从第一条 toast 就看得到。
+    stopPolling(docId)
+  }
+}
+
+// 组件卸载必须清干净：不然后台会一直在打接口，
+// 而且路由切走之后 `rows` 已经没人看了，纯浪费。
+onBeforeUnmount(() => {
+  timers.forEach((t) => clearInterval(t))
+  timers.clear()
+})
+
+/* ---------------- 上传 ---------------- */
+
+const uploadVisible = ref(false)
+
+const uploadTarget = computed(() => {
+  const k = kbs.value.find((x) => String(x.id) === String(query.kbId))
+  return { id: query.kbId, name: k?.name || '' }
+})
+
+function onUploaded(ids) {
+  // 回到第一页：上传的文档按 `createdAt desc` 排，一定在第一条，
+  // 这样用户传完就能立刻看到它从 PENDING 开始动。
+  query.pageNum = 1
+  load().then(() => (ids || []).forEach((id) => startPolling(id)))
+}
+
+/* ---------------- 下载 ---------------- */
+
+/**
+ * 为什么不是 `window.open('/api/doc/1/download')`：JWT 在 `Authorization` 头里，
+ * 浏览器原生导航带不上 → 401 + 空白页。必须拿 blob 再自己造一次点击。
+ */
+const downloading = reactive(new Set())
+
+async function onDownload(row) {
+  const id = String(row.id)
+  if (downloading.has(id)) return
+  downloading.add(id)
+  try {
+    const blob = await docApi.download(id)
+    const url = URL.createObjectURL(blob)
+    const a = document.createElement('a')
+    a.href = url
+    // 文件名直接用列表里的原始文件名：`http.js` 的拦截器把响应头丢掉了
+    // （它 return 的是 body），拿不到 Content-Disposition；
+    // 而这两个值本来就来自同一个字段，没必要为它改拦截器。
+    a.download = row.fileName || row.title || 'download'
+    document.body.appendChild(a)
+    a.click()
+    a.remove()
+    // 立刻 revoke 会让部分浏览器在真正开始读之前就把 URL 失效掉，
+    // 推到下一轮事件循环再放。
+    setTimeout(() => URL.revokeObjectURL(url), 0)
+  } catch {
+    // HTTP 错误的 toast 由 http.js 弹（并把后端原文补进了 displayMessage），
+    // "200 + JSON" 那种由 docApi.download 自己弹 —— 这里都不重复。
+  } finally {
+    downloading.delete(id)
+  }
+}
+
+/* ---------------- 删除 ---------------- */
+
+async function onDelete(row) {
+  const name = row.title || row.fileName || row.id
+  try {
+    await ElMessageBox.confirm(
+      `删除「${name}」？元数据与磁盘上的原始文件都会被清掉。` +
+        '注意：Python 侧的向量与切片当前清不掉（kb-ai 还没有删除接口），' +
+        '所以这份内容在一段时间内仍可能被检索到。',
+      '删除文档',
+      {
+        type: 'warning',
+        confirmButtonText: '删除',
+        cancelButtonText: '取消',
+        // 文案里拼了文档标题（用户可控），所以不能开 HTML 渲染。
+        customClass: 'doc-delete-confirm',
+      },
+    )
+  } catch {
+    return
+  }
+
+  try {
+    await docApi.remove(row.id)
+    stopPolling(String(row.id))
+    ElMessage.success('已删除')
+    await afterMutate(true)
+  } catch {
+    // 30003（解析中不允许删）/ 10003（无权限）都由拦截器弹过了
+  }
+}
+
+/* ---------------- 小工具 ---------------- */
+
+function formatSize(bytes) {
+  if (bytes == null) return '—'
+  if (bytes < 1024) return `${bytes} B`
+  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`
+  return `${(bytes / 1024 / 1024).toFixed(1)} MB`
+}
+
+function statusMeta(s) {
+  return STATUS_META[s] || { text: s || '—', type: 'info' }
+}
+
+onMounted(async () => {
+  await loadKbs()
+  await load()
+})
+</script>
+
+<template>
+  <div class="doc-view">
+    <div class="toolbar">
+      <h2 class="title">文档</h2>
+      <div class="spacer" />
+
+      <el-select
+        v-model="query.kbId"
+        class="doc-kb-select"
+        placeholder="全部知识库"
+        style="width: 200px"
+        @change="onKbChange"
+      >
+        <el-option label="全部知识库" value="" />
+        <el-option
+          v-for="k in kbs"
+          :key="k.id"
+          :label="k.name"
+          :value="String(k.id)"
+        />
+      </el-select>
+
+      <el-select
+        v-model="query.status"
+        class="doc-status-select"
+        clearable
+        placeholder="全部状态"
+        style="width: 130px"
+        @change="onSearch"
+      >
+        <el-option
+          v-for="(m, k) in STATUS_META"
+          :key="k"
+          :label="m.text"
+          :value="k"
+        />
+      </el-select>
+
+      <el-input
+        v-model="query.keyword"
+        class="doc-keyword"
+        placeholder="按标题搜索"
+        clearable
+        style="width: 180px"
+        @keyup.enter="onSearch"
+      />
+      <el-button class="btn-search-doc" @click="onSearch">查询</el-button>
+      <el-button class="btn-reset-doc" @click="onReset">重置</el-button>
+
+      <!--
+        上传需要目标库的 WRITE：没有选中库就没法传（上传表单必须带 kbId），
+        选中的库只有 READ 时也不给入口。这些都是界面提示，
+        真正的闸门在 `DocServiceImpl#requireWrite`。
+      -->
+      <el-button
+        type="primary"
+        class="btn-upload-doc"
+        :disabled="!query.kbId || !canWrite(query.kbId)"
+        :title="
+          !query.kbId
+            ? '先在左边选一个知识库，再上传（上传必须指定目标库）'
+            : canWrite(query.kbId)
+              ? ''
+              : `你对这个库的权限是 ${permOf(query.kbId) || '未知'}，上传需要 WRITE`
+        "
+        @click="uploadVisible = true"
+      >
+        上传文档
+      </el-button>
+    </div>
+
+    <el-alert
+      v-if="errorMessage"
+      type="error"
+      show-icon
+      :closable="false"
+      :title="errorMessage"
+      style="margin-bottom: 12px"
+    />
+
+    <div class="page-card">
+      <el-table
+        v-loading="loading"
+        class="doc-table"
+        :data="rows"
+        size="default"
+        empty-text="暂无数据"
+      >
+        <el-table-column label="标题 / 文件名" min-width="230">
+          <template #default="{ row }">
+            <div class="doc-title">{{ row.title || row.fileName || '—' }}</div>
+            <div class="doc-file muted">{{ row.fileName }}</div>
+          </template>
+        </el-table-column>
+        <el-table-column label="知识库" min-width="130" show-overflow-tooltip>
+          <template #default="{ row }">
+            <span :class="{ muted: !row.kbName }">{{ row.kbName || '（库已删除）' }}</span>
+          </template>
+        </el-table-column>
+        <el-table-column label="类型" width="80">
+          <template #default="{ row }">
+            <el-tag size="small" effect="plain">{{ row.fileType || '—' }}</el-tag>
+          </template>
+        </el-table-column>
+        <el-table-column label="大小" width="90">
+          <template #default="{ row }">{{ formatSize(row.fileSize) }}</template>
+        </el-table-column>
+        <el-table-column label="状态" width="130">
+          <template #default="{ row }">
+            <el-tooltip
+              v-if="row.status === 'FAILED' && row.errorMessage"
+              :content="row.errorMessage"
+              placement="top"
+            >
+              <el-tag :type="statusMeta(row.status).type" size="small">
+                {{ statusMeta(row.status).text }}
+              </el-tag>
+            </el-tooltip>
+            <el-tag v-else :type="statusMeta(row.status).type" size="small">
+              {{ statusMeta(row.status).text }}
+            </el-tag>
+          </template>
+        </el-table-column>
+        <el-table-column prop="chunkCount" label="切片" width="70" />
+        <el-table-column label="上传人" width="100">
+          <template #default="{ row }">
+            <span :class="{ muted: !row.uploadedByName }">
+              {{ row.uploadedByName || '—' }}
+            </span>
+          </template>
+        </el-table-column>
+        <el-table-column prop="createdAt" label="上传时间" min-width="170" />
+        <el-table-column label="操作" width="130" fixed="right">
+          <template #default="{ row }">
+            <el-button
+              link
+              type="primary"
+              class="btn-doc-download"
+              :loading="downloading.has(String(row.id))"
+              @click="onDownload(row)"
+            >
+              下载
+            </el-button>
+            <el-button
+              v-if="canWrite(row.kbId)"
+              link
+              type="danger"
+              class="btn-doc-delete"
+              @click="onDelete(row)"
+            >
+              删除
+            </el-button>
+            <span v-else class="perm-readonly muted" title="删除需要该库的 WRITE 权限">
+              只读
+            </span>
+          </template>
+        </el-table-column>
+      </el-table>
+
+      <el-pagination
+        class="pager"
+        background
+        layout="total, sizes, prev, pager, next, jumper"
+        :total="total"
+        :current-page="query.pageNum"
+        :page-size="query.pageSize"
+        :page-sizes="[10, 20, 50, 100]"
+        @current-change="(v) => { query.pageNum = v; load() }"
+        @size-change="(v) => { query.pageSize = v; query.pageNum = 1; load() }"
+      />
+
+      <div class="muted notes">
+        <p>
+          列表只显示<b>你有权访问的知识库</b>下的文档。删除需要该库的
+          <b>WRITE</b> 权限 —— 按钮藏起来只是提示，后端
+          <code>DocServiceImpl#requireWrite</code> 才是闸门（越权仍会被拒）。
+        </p>
+        <p v-if="kbsTruncated">
+          知识库下拉最多列出 <b>100 个</b>（后端分页上限）。库里更多的话，
+          从「知识库」页点某一行的「文档」进来，那个入口直接带着 kbId。
+        </p>
+        <p>
+          <b>没有「重建索引」按钮，是有意的。</b> §3.5.9 的接口目前只重置元数据、
+          <b>不重新投递</b>解析任务（<code>infra/mq</code> 未接入，待定项 ①），
+          所以对一个 FAILED 的文档点下去，它会从「失败」变成「排队中」然后
+          <b>永远停在排队中</b> —— 比失败还糟（失败至少带着原因）。
+          等投递接上再把这个入口放出来。
+        </p>
+      </div>
+    </div>
+
+    <DocUploadDialog
+      v-model="uploadVisible"
+      :kb-id="uploadTarget.id"
+      :kb-name="uploadTarget.name"
+      @uploaded="onUploaded"
+    />
+  </div>
+</template>
+
+<style scoped>
+.toolbar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 14px;
+  flex-wrap: wrap;
+}
+
+.title {
+  margin: 0;
+  font-size: 18px;
+}
+
+.spacer {
+  flex: 1;
+}
+
+.pager {
+  margin-top: 14px;
+  justify-content: flex-end;
+}
+
+.doc-title {
+  font-size: 13px;
+  line-height: 1.5;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.doc-file {
+  font-size: 12px;
+  line-height: 1.5;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.notes {
+  margin-top: 10px;
+  font-size: 12px;
+  line-height: 1.9;
+}
+
+.notes p {
+  margin: 4px 0;
+}
+
+.notes code {
+  background: #f5f7fa;
+  padding: 1px 5px;
+  border-radius: 3px;
+  font-family: Consolas, Monaco, monospace;
+}
+
+.muted {
+  color: #909399;
+}
+
+.perm-readonly {
+  font-size: 12px;
+}
+</style>

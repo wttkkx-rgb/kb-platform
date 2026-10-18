@@ -1,5 +1,6 @@
 <script setup>
 import { onMounted, reactive, ref } from 'vue'
+import { useRouter } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { kbApi } from '@/api'
 import KbFormDialog from '@/components/KbFormDialog.vue'
@@ -38,6 +39,7 @@ const loading = ref(false)
 const rows = ref([])
 const total = ref(0)
 const errorMessage = ref('')
+const router = useRouter()
 
 const query = reactive({ keyword: '', visibility: '', pageNum: 1, pageSize: 10 })
 
@@ -75,6 +77,16 @@ function openDetail(row) {
 function openAuthorize(row) {
   authKb.value = { id: String(row.id), name: row.name || '' }
   authVisible.value = true
+}
+
+/**
+ * 跳到文档列表并带上这个库（§3.5.5 的 `kbId` 过滤）。
+ *
+ * **不需要管理权**：看文档只要该库 READ，而列表里出现的每个库我都至少是 READ ——
+ * 所以这个入口对所有人都显示。能不能上传/删除由文档页自己按权限再判一次。
+ */
+function openDocs(row) {
+  router.push({ name: 'docs', query: { kbId: String(row.id) } })
 }
 
 /**
@@ -167,7 +179,8 @@ async function onDelete(row) {
     await ElMessageBox.confirm(
       `「${row.name}」下面${hasDocs ? `还有 ${row.docCount} 个文档` : '还有文档'}，不能直接删。` +
         '继续的话会连这些文档一起级联删除。' +
-        '⚠️ 级联目前只覆盖数据库：对象存储里的原始文件、向量库里已经写入的切片都还没有接上清理。',
+        '⚠️ 元数据与磁盘上的原始文件都会被清掉，但 Python 侧的向量与切片目前清不掉' +
+        '（kb-ai 还没有删除接口），这部分内容在一段时间内仍可能被检索到。',
       '库里还有文档',
       {
         type: 'warning',
@@ -259,10 +272,14 @@ onMounted(load)
         </el-table-column>
         <el-table-column prop="docCount" label="文档数" width="90" />
         <el-table-column prop="createdAt" label="创建时间" min-width="170" />
-        <el-table-column label="操作" width="230" fixed="right">
+        <el-table-column label="操作" width="290" fixed="right">
           <template #default="{ row }">
             <el-button link type="primary" class="btn-kb-detail" @click="openDetail(row)">
               详情
+            </el-button>
+            <!-- 看文档只要 READ，所以这个入口对所有人都在（见 openDocs 的说明） -->
+            <el-button link type="primary" class="btn-kb-docs" @click="openDocs(row)">
+              文档
             </el-button>
             <template v-if="canManage(row)">
               <el-button link type="primary" class="btn-kb-auth" @click="openAuthorize(row)">

@@ -1,3 +1,4 @@
+import { ElMessage } from 'element-plus'
 import http from './http'
 
 /**
@@ -93,8 +94,10 @@ export const kbApi = {
    * `force=false`（默认）：库内还有文档时返回业务码 `20002`「知识库下仍有文档，禁止删除」，
    * 什么都不删。所以前端不该先查 docCount 再决定 —— 那个计数可能已经过期，
    * 直接让后端拒、再弹"要不要级联删除"的二次确认才是可靠顺序。
-   * `force=true`：级联删除，**目前只覆盖数据库**（对象存储里的原文件、向量库里的切片
-   * 都还没接），确认文案必须把这件事说清楚，否则用户以为文件也没了。
+   * `force=true`：级联删除。**元数据与磁盘上的原始文件都会清掉**
+   * （文件删除走 `AfterCommit`，事务真的提交之后才动磁盘 —— 删文件撤不回）。
+   * 但 **Python 侧的向量与切片清不掉**（kb-ai 没有删除接口，见待定项 ①），
+   * 确认文案必须把这件事说清楚，否则用户以为内容彻底没了、实际还能被检索到。
    *
    * @param {boolean} silent 只作用于「HTTP 200 + 业务码非 0」这条路径 ——
    *   两段式删除第一次探测必须传 true，否则 20002 会先弹一条红色错误提示。
@@ -118,14 +121,51 @@ export const grantApi = {
 }
 
 /* ---------- 文档 /api/doc（文档 3.5） ---------- */
+
+/**
+ * `responseType: 'blob'` 让**错误响应体也变成 Blob** —— `http.js` 里
+ * `body?.message` 一律是 undefined（Blob 上没有这个属性），
+ * 只能退化成按 HTTP 状态给的通用中文。这里补一次解析，把后端原文捞回来。
+ */
+async function readBlobJson(blob) {
+  if (!(blob instanceof Blob)) return null
+  try {
+    return JSON.parse(await blob.text())
+  } catch {
+    return null
+  }
+}
+
 export const docApi = {
+  /**
+   * 文档列表（§3.5.5）。`kbId` 不传 = "当前用户能看到的全部库"。
+   *
+   * 列表项**没有 `myPermLevel`** —— 它只说明"这条文档我能看见"。
+   * 要知道自己能不能删/重试，得拿 `kbId` 去知识库列表里查那个库的权限
+   * （见 DocListView 的 `permOf`）。别在文档行上找一个不存在的字段。
+   */
   page: (params) => http.get('/api/doc', { params }),
+
+  /** 详情（§3.5.6）。比列表项多 indexVersion / pageCount / ocr / headingPathCount / tags / extraMeta */
   detail: (id) => http.get(`/api/doc/${id}`),
 
-  /** 小文件直传（≤10MB）。@param {(percent:number)=>void} onProgress */
+  /**
+   * 上传（§3.5.1，multipart）。表单字段固定 `kbId` + `file`，可选 `title` / `tags` / `extraMeta`。
+   *
+   * ⚠️ **不要自己设 `Content-Type`**。交给 axios 按 FormData 判定，它会补上带
+   * `boundary=...` 的完整头；手写 `'multipart/form-data'` 少了 boundary，
+   * 服务端解析不出任何字段，报的还是"缺少 kbId"这种看不出根因的错。
+   *
+   * ⚠️ 上限是**两层**：容器层 50MB（`max-request-size` 52MB）+ 业务层
+   * `kb.storage.max-file-size`。超限是 `30002`，而**请求根本没进业务代码** ——
+   * 所以那条错误里不会有 traceId 对应的业务日志，别拿 traceId 去 grep 业务包。
+   *
+   * 响应 `status` 恒为 PENDING，**不能当"解析完了"**，必须轮询 status。
+   * 失败（`50002`）时那条记录已被撤回，正确动作是提示重传，
+   * 不是去列表里找它。
+   */
   upload: (formData, onProgress) =>
     http.post('/api/doc/upload', formData, {
-      headers: { 'Content-Type': 'multipart/form-data' },
       timeout: 120000,
       onUploadProgress: (e) => {
         if (!onProgress) return
@@ -133,7 +173,74 @@ export const docApi = {
       },
     }),
 
-  /** 大文件分片上传：init（含秒传/续传判定）→ chunk × N → complete */
+  /**
+   * 轮询解析/向量化状态（§3.5.7）。建议 **2 秒一次**，`finished === true` 后停止。
+   *
+   * ⚠️ **不要自己往这个请求上挂 `If-None-Match`**，也不要在页面上判 304。
+   * 304 落在 axios 的 `validateStatus`（默认只认 2xx）之外会被当成错误弹提示。
+   * 正确做法是什么都不做：`ETag` 交给浏览器，命中 304 时它会把缓存的 200
+   * 透明地交给 JS，带宽一样省下来了，而 JS 永远看不到 304。
+   */
+  status: (id) => http.get(`/api/doc/${id}/status`),
+
+  /** 删除（§3.5.8）。需该库 WRITE；文档处于非终态时 `30003`，**没有 force 旁路** */
+  remove: (id) => http.delete(`/api/doc/${id}`),
+
+  /**
+   * 下载原始文件（§3.5.10）。**拿的是字节流，不是预签名 URL**（后端那个
+   * 方法名虽然叫 downloadUrl，实际一直在流字节；契约 §3.5.10 原本写"返回 URL"，
+   * 但本机没有对象存储，给浏览器一个 `file://` 地址它打不开）。
+   *
+   * 为什么必须 `responseType: 'blob'` 而不是 `window.open('/api/doc/1/download')`：
+   * JWT 在 `Authorization` 头里，浏览器原生导航带不上 → 先被安全链拦成 401，
+   * 用户看到的是一个空白页，还以为是文件坏了。
+   *
+   * 这里挡住两种**看不见的失败**：
+   *   1. 真 HTTP 错误（10003/10004）：错误体是 Blob，拦截器读不到 message → 补解析。
+   *   2. 后端把业务失败写成 **HTTP 200 + JSON**（`ResultCode` 里不少码的 httpStatus
+   *      就是 200）：拦截器看 Blob 里没有 `code` 字段，会**当成成功原样返回** ——
+   *      结果是存下一个名叫 `xxx.docx` 的 JSON 文件。所以必须查 `blob.type`。
+   *
+   * @returns {Promise<Blob>} 调用方负责 `createObjectURL` ↔ `revokeObjectURL` 成对使用
+   */
+  download: async (id) => {
+    let blob
+    try {
+      blob = await http.get(`/api/doc/${id}/download`, {
+        responseType: 'blob',
+        timeout: 120000,
+      })
+    } catch (e) {
+      const payload = await readBlobJson(e?.response?.data)
+      if (payload?.message) {
+        // 拦截器已经用 HTTP 状态对应的通用中文弹过一条 toast 了，
+        // 这里只把**后端原文**补进错误对象，供页面做更准确的说明，
+        // 不再弹第二条 —— 用户不需要同一件事看两遍。
+        e.displayMessage = payload.message
+        e.code = payload.code
+      }
+      throw e
+    }
+
+    if (!(blob instanceof Blob) || (blob.type || '').includes('json')) {
+      const payload = await readBlobJson(blob)
+      const message = payload?.message || '下载失败：服务端返回的不是文件'
+      // 这条错误拦截器**永远不会弹**（它走的是成功分支），所以由发现者报告。
+      ElMessage.error(message)
+      throw Object.assign(new Error(message), payload || {}, {
+        displayMessage: message,
+        code: payload?.code,
+      })
+    }
+    return blob
+  },
+
+  /**
+   * 以下三个**后端尚未实现**（§3.5.2~3.5.4 分片上传），调了就是 404：
+   * `infra/storage` 目前只有本地磁盘实现，它没有"分片"这个概念。
+   * 方法留着是因为它们是契约的一部分，但**不要接进页面** ——
+   * 一个点了永远失败的大文件上传入口，比"没有这个入口"更让人困惑。
+   */
   initChunkedUpload: (data) => http.post('/api/doc/upload/init', data),
   uploadChunk: (uploadId, chunkIndex, blob) => {
     const fd = new FormData()
@@ -145,17 +252,19 @@ export const docApi = {
     http.post(`/api/doc/upload/${uploadId}/complete`, data),
 
   /**
-   * 轮询解析/向量化状态。文档建议 **2 秒一次**，`READY`/`FAILED` 后停止。
-   * 后端为此做了 Redis 5s 缓存并支持 `If-None-Match`：状态没变会返回 HTTP 304，
-   * 304 会走到响应拦截器的错误分支（没有 body），调用方要把它当作"无变化"处理。
+   * 重建索引 / 重试（§3.5.9）。需该库 WRITE；非终态时 `30003`。
+   *
+   * ⚠️ **当前版本只重置元数据，不重新投递解析任务**（`infra/mq` 未接入，
+   * 待定项 ①）。也就是说 FAILED 的文档点它会变成 PENDING，然后**永远停在 PENDING** ——
+   * 比 FAILED 更糟（FAILED 至少还带着失败原因）。所以界面上暂时不给入口，
+   * 只在 DocListView 底部写明原因。等投递接上再把按钮放出来。
    */
-  status: (id) => http.get(`/api/doc/${id}/status`),
-
-  remove: (id) => http.delete(`/api/doc/${id}`),
   reindex: (id) => http.post(`/api/doc/${id}/reindex`),
-  /** 原始文件预签名下载地址 */
-  downloadUrl: (id) => http.get(`/api/doc/${id}/download`),
-  /** 单个切片原文，供引用溯源跳转 */
+
+  /**
+   * 单个切片原文（§3.5.11）。**后端未实现**：要调 Python 的 `/ai/segment`，
+   * 而 kb-ai 侧还没有这个接口。留着占位，调了 404。
+   */
   segment: (id, segmentId) => http.get(`/api/doc/${id}/segments/${segmentId}`),
 }
 
