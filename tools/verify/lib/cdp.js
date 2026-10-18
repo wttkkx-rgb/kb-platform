@@ -137,6 +137,42 @@ class Cdp {
     return this.eval(`!!document.querySelector(${JSON.stringify(selector)})`)
   }
 
+  /**
+   * 给 `<input type="file">` 塞一个真实文件（上传类页面专用）。
+   *
+   * 为什么不能 `input.files = [file]`：`files` 是只读的 `FileList`，浏览器
+   * 从安全角度不允许 JS 构造它（能构造就等于能让网页悄悄读用户磁盘）。
+   * `DOM.setFileInputFiles` 是 CDP 里唯一能绕过这个限制的入口，
+   * 而且它会**真的派发 `change` 事件** —— `el-upload` 的 `on-change`
+   * 正是靠这个事件触发的，不派发的话文件塞进去了，界面上一片空白。
+   *
+   * 传 `objectId` 而不是 selector：DOM 域要的是**节点句柄**，
+   * selector 是 Runtime 域的概念。
+   */
+  async setFileInput(selector, absPath) {
+    if (!fs.existsSync(absPath)) throw new Error(`待上传文件不存在：${absPath}`)
+    const r = await this.send('Runtime.evaluate', {
+      expression: `document.querySelector(${JSON.stringify(selector)})`,
+    })
+    if (!r.result?.objectId) throw new Error(`找不到文件输入框：${selector}`)
+    await this.send('DOM.setFileInputFiles', { files: [absPath], objectId: r.result.objectId })
+  }
+
+  /**
+   * 允许并接管下载（`Page.setDownloadBehavior`）。
+   *
+   * 为什么不用 `Browser.setDownloadBehavior`：那是 **browser target** 的域，
+   * 挂在 page 的 websocket 上调会报 "not found"。`Page.setDownloadBehavior`
+   * 虽然在协议里标了 deprecated，但 page 级会话上一直可用，也用不着切 target。
+   *
+   * @returns {string} 下载目录的绝对路径，调用方负责等文件落盘
+   */
+  async allowDownloads(dir) {
+    fs.mkdirSync(dir, { recursive: true })
+    await this.send('Page.setDownloadBehavior', { behavior: 'allow', downloadPath: dir })
+    return dir
+  }
+
   async screenshot(outPath) {
     fs.mkdirSync(path.dirname(outPath), { recursive: true })
     const shot = await this.send('Page.captureScreenshot', { format: 'png' })

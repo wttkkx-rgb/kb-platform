@@ -15,7 +15,7 @@
 - **断言落在具体元素/具体字段上**，不拿整页文本蒙。
 - 关键修复要能**反向回退**证明断言会变红（`static_proxy.py` 就是给这件事用的）。
 
-## 十七个脚本 + 两个共用模块
+## 十八个脚本 + 两个共用模块
 
 ### `http_matrix.py` —— HTTP 状态码 / 业务码矩阵
 
@@ -676,6 +676,63 @@ if sql_ready():
 脚本第一句 `sessionStorage.clear()` 就抛
 `SecurityError: Failed to read the 'sessionStorage' property ... Access is denied` ——
 **报错看着像前端代码坏了，其实只是服务没起**，白查了半天。
+
+### `ui_doc.cjs` —— 文档页（31 条：真上传 → 真解析 → 真下载）
+
+**2026-10-19 新增。** 这一页之前的状态是「后端全通、界面上一个入口都没有」——
+上传/下载/删除只能靠 `doc_upload.py` 打接口。所以这一篇验的不是接口，是
+**只有真浏览器里才成立的那几件事**。
+
+```bash
+# kb-ai + 后端 8081 + Vite 5173 三个都要在跑（同一次工具调用里起，见下）
+node tools/verify/ui_doc.cjs
+KB_APP=http://localhost/login node tools/verify/ui_doc.cjs     # 走 nginx
+```
+
+A 入口 / B 自建库与源文件 / C URL 带 `kbId` 与按钮可用性 / D 上传（含 `.doc` 拦截）/
+E 轮询到终态 / F 下载 / G 权限反向（只读账号）/ H 删除 / I 清理。
+
+这里才有、别处验不到的四条：
+
+- **上传要真的塞一个文件进去**：`input.files` 是只读的 `FileList`，JS 构造不了，
+  只能用 CDP 的 `DOM.setFileInputFiles`（`lib/cdp.js#setFileInput`）。它会**真的派发
+  `change` 事件** —— `el-upload` 的 `on-change` 靠这个事件，不派发的话文件塞进去了、
+  界面一片空白。
+- **下载要真的落成一个文件**：开 `Page.setDownloadBehavior` 指定目录，点完下载等文件
+  落盘，再**逐字节比**（`F3`）。这条路径的两种静默失败（`window.open` 被 401、
+  "200 + JSON" 存成假文件）都会在这里现形。
+- **权限按钮跟着权限走**：`DocVO` 不下发 `myPermLevel`，这一页的权限是
+  `kbId → 知识库列表里的 myPermLevel` 推出来的。写错字段名 / 下拉没加载完就判定，
+  症状是**按钮永远灰的**（接口全好、功能全废），接口层测不出来。
+- **`.doc` 的文案是「另存为 .docx」**，不是一句笼统的"不支持该类型"（`D3`）。
+
+> ★ **第一次跑红了 2 条，只有 1 条是产品 bug** —— 又一个范例：
+> ① `C1` 读 `.doc-kb-select input` 的 `value`：Element Plus 2.7 那个 input 是给
+> 「可搜索」模式用的，单选非 filterable 时恒为空。报了个"显示为空"的假 FAIL，
+> 而同一组 `C2`（按钮可用）是过的 —— **功能本来就对，是断言挑错了元素**。
+> ② `D5` 等"正在解析"的提示超时：**这条是真 bug**。上传弹窗的「移除」只清了进度、
+> 没从 `fileList` 数组里删，于是 `.doc` 留在待传列表里跟着一起提交，
+> 结果从"1 个成功"变成"1 成功 1 失败"，提示自然不是"正在解析"。
+> 更隐蔽的是 `onChange` 用了 el-upload 传进来的第二个参数（组件内部列表）——
+> 我这边删掉的文件，下一次 `change` 时又被它原样带回来了。
+
+**变异验证**（都变红并已还原，`git diff -- kb-web | grep -aE '^\+.*(v-if="true"|return !!p|kbId: ..,)'` 反查无残留）：
+
+| 变异 | 变红的断言 |
+|-|-|
+| `canWrite` 改成"有任何权限就行" | `G4` 只读账号的上传按钮变成可用 |
+| 删除按钮 `v-if="canWrite(row.kbId)"` → `v-if="true"` | `G5` 只读账号看见了删除按钮 |
+| `query.kbId` 不读 `route.query` | `C1` 显示"全部知识库"，并连带 `C2`/`D1`/`D2` |
+
+值得记一笔：**`G7`（绕过按钮直打接口仍返回 `10003`）在上面三个变异下始终是绿的** ——
+这正是它存在的意义。按钮藏不藏只是界面，闸门在后端。
+
+> ⚠️ **`F4`（落地的不是一段 JSON）在当前后端上恒绿，它不是这次跑出来的证据。**
+> 下载失败走的是真 HTTP 4xx/5xx，不会出现"200 + JSON"。它是一条护栏，防的是
+> `ResultCode` 里那些 `httpStatus = 200` 的码哪天被用到下载路径上 ——
+> 少了 `docApi.download` 里那句 `blob.type.includes('json')`，用户会得到一个
+> 名叫 `xxx.txt`、内容是 `{"code":10004,...}` 的假文件。要让它变红，
+> 得同时删掉那句判断**且**让后端返回 200+JSON，缺一不可。
 
 ### `static_proxy.py` —— 静态站 + `/api` 反代
 
