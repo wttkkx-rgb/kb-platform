@@ -246,12 +246,25 @@ class ChatApiWebTest {
     }
 
     @Test
-    @DisplayName("检索调试：retrievalMode 不接受 §3.6.5 的 auto → 10001")
-    void retrievalModeWhitelistIsEnforced() throws Exception {
+    @DisplayName("检索调试：retrievalMode=auto 是合法值，且**原样下发**（由 kb-ai 按能力挑）")
+    void retrievalModeAcceptsAutoAndPassesItThrough() throws Exception {
+        // 这一条在 2026-10-18 从"auto → 10001"翻过来的：本机 embedding=none 时，
+        // 两个旧白名单值（vector / hybrid）都会被 kb-ai 503，调试接口等于没有可用模式。
+        // 反向断言（原来那条）见下面的 unknownRetrievalModeIsRejected。
+        retrieve("{\"question\":\"年假\",\"retrievalMode\":\"auto\"}");
+        assertThat(STUB.lastRequest().body())
+                .as("auto 不能在 Java 侧被解释成具体模式 —— 谁有能力谁挑（待定项 ⑮）")
+                .contains("\"retrievalMode\":\"auto\"");
+    }
+
+    @Test
+    @DisplayName("检索调试：认不出的 retrievalMode → 10001（收 auto 不等于什么都收）")
+    void unknownRetrievalModeIsRejected() throws Exception {
         TestHttp.Resp r = http.postJson("/api/ai/retrieve",
-                "{\"question\":\"年假\",\"retrievalMode\":\"auto\"}", zhangsan, Map.of());
+                "{\"question\":\"年假\",\"retrievalMode\":\"bm25-only\"}", zhangsan, Map.of());
         assertThat(r.status()).as(r.body()).isEqualTo(400);
         assertThat(r.body()).contains("\"code\":10001");
+        assertThat(r.body()).contains("auto、vector 或 hybrid");
     }
 
     // ==================================================================
@@ -510,7 +523,7 @@ class ChatApiWebTest {
     }
 
     @Test
-    @DisplayName("默认值：topK=10、retrievalMode=hybrid、enableRerank=false，question 先 trim")
+    @DisplayName("默认值：topK=10、retrievalMode=auto、enableRerank=false，question 先 trim")
     void retrieveDefaultsAreApplied() throws Exception {
         int before = STUB.requestCount();
         retrieve("{\"question\":\"  年假怎么算  \"}");
@@ -518,7 +531,8 @@ class ChatApiWebTest {
 
         String body = STUB.lastRequest().body();
         assertThat(body).contains("\"topK\":10");
-        assertThat(body).contains("\"retrievalMode\":\"hybrid\"");
+        assertThat(body).as("默认 auto（与 §3.6.5 一致；原先是 hybrid，见 ChatProxyServiceImpl 的更正）")
+                .contains("\"retrievalMode\":\"auto\"");
         assertThat(body).contains("\"enableRerank\":false");
         assertThat(body).as("问题要 trim 之后再发下去").contains("\"question\":\"年假怎么算\"");
     }

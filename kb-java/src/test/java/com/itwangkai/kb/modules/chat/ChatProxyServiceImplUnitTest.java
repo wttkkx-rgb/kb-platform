@@ -127,7 +127,7 @@ class ChatProxyServiceImplUnitTest {
     // ==================================================================
 
     @Test
-    @DisplayName("默认值：topK=10、retrievalMode=hybrid、enableRerank=false；question 先 trim")
+    @DisplayName("默认值：topK=10、retrievalMode=auto、enableRerank=false；question 先 trim")
     void requestCarriesDefaults() {
         givenFullScope();
         when(aiClient.retrieve(any())).thenReturn(emptyResponse());
@@ -137,10 +137,25 @@ class ChatProxyServiceImplUnitTest {
         AiRetrieveReq sent = captureRequest();
         assertThat(sent.getQuestion()).isEqualTo("年假怎么算");
         assertThat(sent.getTopK()).isEqualTo(10);
-        assertThat(sent.getRetrievalMode()).isEqualTo("hybrid");
+        assertThat(sent.getRetrievalMode()).isEqualTo("auto");
         assertThat(sent.getEnableRerank()).isFalse();
         assertThat(sent.getDeptIds()).as("自身部门在前，祖先在后").containsExactly("1001", "1000");
         assertThat(sent.getKbIds()).containsExactly("9001", "9002", "9004");
+    }
+
+    @Test
+    @DisplayName("retrievalMode=auto 原样下发（不在 Java 侧解释成具体模式）")
+    void autoModeIsPassedThroughVerbatim() {
+        givenFullScope();
+        when(aiClient.retrieve(any())).thenReturn(emptyResponse());
+
+        RetrieveDebugReq req = request("年假");
+        req.setRetrievalMode("AUTO");
+        service.retrieve(req);
+
+        assertThat(captureRequest().getRetrievalMode())
+                .as("大小写归一化到小写，但值本身不被替换")
+                .isEqualTo("auto");
     }
 
     @Test
