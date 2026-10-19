@@ -1,6 +1,7 @@
 package com.itwangkai.kb.modules.doc.service.impl;
 
 import com.itwangkai.kb.ai.AiClient;
+import com.itwangkai.kb.ai.AiPurgeNotifier;
 import com.itwangkai.kb.ai.dto.AiIngestReq;
 import com.itwangkai.kb.ai.dto.AiIngestResp;
 import com.itwangkai.kb.common.context.LoginUser;
@@ -171,6 +172,11 @@ public class DocServiceImpl implements DocService {
     private final KbService kbService;
     private final StorageService storage;
     private final AiClient aiClient;
+    /**
+     * 删文档时清 kb-ai 那边的切片。**不要再退回直接调 {@code aiClient.purge}** ——
+     * 那个类里写了"必须放到提交后"和"失败只记日志"两件事，散在调用点上迟早会漏一处。
+     */
+    private final AiPurgeNotifier aiPurgeNotifier;
     private final StorageProperties storageProperties;
     /**
      * 只用来校验 {@code extraMeta} 是不是合法 JSON。
@@ -289,17 +295,17 @@ public class DocServiceImpl implements DocService {
         // 还留着 oss_key，补偿任务能照着它清。判据见 AfterCommit 的类注释。
         AfterCommit.run(() -> deleteQuietly(ossKey, "删除文档 docId=" + id));
 
-        // 【向量仍然清不掉，必须说清楚】§3.5.8 的语义包含"投递删向量任务"，
-        // 而 kb-ai 至今没有删除接口（也没有按 docId 清切片的命令）。
-        // 打一条 WARN 把"没做的那部分"显式记下来 —— 否则日志里一句"删除成功"，
-        // 事后排查"为什么还能检索到这份文档的内容"会毫无线索。
-        if (StringUtils.hasText(ossKey)) {
-            log.warn("文档 {} 的数据库记录已清理（对象文件在事务提交后删除），"
-                    + "但**Python 侧向量/切片仍未清理**（kb-ai 没有删除接口）。"
-                    + "在它提供删除能力之前，被删文档的内容仍可能被检索到。", id);
-        } else {
-            log.warn("文档 {} 的数据库记录已清理；它没有对象键（历史上传未完成），对象存储无需清理。"
-                    + "Python 侧向量仍未清理（kb-ai 没有删除接口）。", id);
+        // 【向量切片在提交后清掉】§3.5.8 的语义包含"投递删向量任务"，
+        // 这一步到 2026-10-19 才有地方落：kb-ai 提供了 POST /ai/purge（文档 §4.6）。
+        // 同样放进 AfterCommit —— 理由与上面的对象文件相同，而且这里更硬一层：
+        // 提交前就把切片清了、事务随后回滚，那份文档会变成"记录还在、检索不到"，
+        // 没有任何接口会报错。失败只记 ERROR（见 AiPurgeNotifier 的类注释）。
+        aiPurgeNotifier.purgeDocsAfterCommit(row.getKbId(), List.of(id), "删除文档 docId=" + id);
+
+        // 没有对象键 = 历史上传未完成（文件从没落过盘）。这不影响上面的清理，
+        // 但值得留一条 INFO：排查"这个文档为什么下载不了"时，缺对象键是最常见的原因。
+        if (!StringUtils.hasText(ossKey)) {
+            log.info("文档 {} 没有对象键（历史上传未完成），对象存储无需清理", id);
         }
     }
 

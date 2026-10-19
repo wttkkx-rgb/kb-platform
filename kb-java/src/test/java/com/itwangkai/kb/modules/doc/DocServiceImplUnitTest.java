@@ -1,6 +1,7 @@
 package com.itwangkai.kb.modules.doc;
 
 import com.itwangkai.kb.ai.AiClient;
+import com.itwangkai.kb.ai.AiPurgeNotifier;
 import com.itwangkai.kb.common.context.LoginUser;
 import com.itwangkai.kb.common.context.UserContext;
 import com.itwangkai.kb.common.exception.BizException;
@@ -55,12 +56,14 @@ class DocServiceImplUnitTest {
 
     private KbDocMapper kbDocMapper;
     private KbPermissionService permissionService;
+    private AiPurgeNotifier aiPurgeNotifier;
     private DocServiceImpl service;
 
     @BeforeEach
     void setUp() {
         kbDocMapper = mock(KbDocMapper.class);
         permissionService = mock(KbPermissionService.class);
+        aiPurgeNotifier = mock(AiPurgeNotifier.class);
         // 上传/下载那半依赖的 Bean 在本类里用不到（本类只覆盖 reindex 的并发分支），
         // 但构造器要求它们 —— 用 mock 而不是删掉参数，是因为这些依赖是 DocServiceImpl
         // 真实需要的，测试不该改变生产类的形状。
@@ -73,6 +76,9 @@ class DocServiceImplUnitTest {
                 mock(KbService.class),
                 mock(StorageService.class),
                 mock(AiClient.class),
+                // 删文档时清 kb-ai 切片。给 mock 是为了"提交后清理"不会被真跑出去打网络，
+                // 但要能 verify 它是不是被按对参数调了（见 deleteTellsAiToPurge）。
+                aiPurgeNotifier,
                 new StorageProperties(),
                 new ObjectMapper());
         UserContext.set(new LoginUser(2L, "zhangsan", "张三", 1001L, List.of("USER")));
@@ -180,6 +186,30 @@ class DocServiceImplUnitTest {
 
         verify(permissionService).requireWrite(any(LoginUser.class), eq(KB_ID));
         verify(kbDocMapper).deleteSegmentsByDocId(DOC_ID);
+    }
+
+    @Test
+    @DisplayName("★ 删文档要把 (kbId, [docId]) 交给 kb-ai 清理 —— 不能是空集合、也不能是别的库")
+    void deleteTellsAiToPurgeTheRightDoc() {
+        when(kbDocMapper.selectStatusById(DOC_ID)).thenReturn(row("READY", 1));
+
+        service.delete(DOC_ID);
+
+        // 三个参数都得对：
+        //  - kbId：kb-ai 侧是"按库 + 按文档"双条件收窄，库传错就一行都删不到（静默）；
+        //  - docIds：**空集合在 kb-ai 侧等于"什么都不删"**，传错了删文档就变成静默无效；
+        //  - 而且要是单元素列表，不是整个库（那是删库那条路的参数形态）。
+        verify(aiPurgeNotifier).purgeDocsAfterCommit(eq(KB_ID), eq(List.of(DOC_ID)), anyString());
+    }
+
+    @Test
+    @DisplayName("被拒绝的删除（非终态）不该触发 kb-ai 清理 —— 文档还在，切片不能少")
+    void refusedDeleteDoesNotPurgeAi() {
+        when(kbDocMapper.selectStatusById(DOC_ID)).thenReturn(row("PENDING", 1));
+
+        assertThatThrownBy(() -> service.delete(DOC_ID)).isInstanceOf(BizException.class);
+
+        verify(aiPurgeNotifier, never()).purgeDocsAfterCommit(anyLong(), any(), anyString());
     }
 
     private static DocStatusRow row(String status, Integer indexVersion) {

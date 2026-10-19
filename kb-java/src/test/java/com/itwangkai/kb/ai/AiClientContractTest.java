@@ -3,6 +3,8 @@ package com.itwangkai.kb.ai;
 import com.itwangkai.kb.ai.dto.AiChatReq;
 import com.itwangkai.kb.ai.dto.AiIngestReq;
 import com.itwangkai.kb.ai.dto.AiIngestResp;
+import com.itwangkai.kb.ai.dto.AiPurgeReq;
+import com.itwangkai.kb.ai.dto.AiPurgeResp;
 import com.itwangkai.kb.ai.dto.AiRetrieveReq;
 import com.itwangkai.kb.ai.dto.AiRetrieveResp;
 import com.itwangkai.kb.common.exception.BizException;
@@ -10,6 +12,7 @@ import com.itwangkai.kb.common.result.ResultCode;
 import com.itwangkai.kb.common.trace.OutboundTraceInterceptor;
 import com.itwangkai.kb.common.trace.TraceId;
 import com.itwangkai.kb.config.RestClientConfig;
+import com.itwangkai.kb.config.properties.InternalProperties;
 import com.itwangkai.kb.support.StubHttpServer;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.DisplayName;
@@ -35,9 +38,9 @@ import static org.assertj.core.api.Assertions.catchThrowableOfType;
 /**
  * {@link AiClient} 与 Python 的契约验收（文档 §4.1 / §4.2 / §4.3 / §4.4）。
  *
- * <p><b>没有 Python 侧也能验</b>：Python（{@code kb-ai}）目录还没建，但这不代表这层没法测。
- * 这里真起一个 HTTP 桩（{@link StubHttpServer}），断言的是"Java 到底发出去了什么、
- * 拿到什么之后做了什么"，这四件事恰好是最容易写错、也最难在联调时发现的：
+ * <p><b>没有 Python 侧也能验</b>：这里真起一个 HTTP 桩（{@link StubHttpServer}），
+ * 断言的是"Java 到底发出去了什么、拿到什么之后做了什么"，这几件事恰好是最容易写错、
+ * 也最难在联调时发现的：
  * <ol>
  *   <li><b>线上字段名</b>：文档 §4.1 的 12 个字段一个不多一个不少（{@code containsOnlyKeys}）。</li>
  *   <li><b>{@code X-Trace-Id} 透传</b>：这是文档 §4.4 的"全程透传"，也是之前只做了一半的那一环。</li>
@@ -54,11 +57,23 @@ class AiClientContractTest {
 
     private static final JsonMapper JSON = JsonMapper.builder().build();
 
+    /**
+     * 桩里用的共享密钥。它与 {@code kb.internal.token} 是<b>同一个值</b>（kb-ai 侧
+     * 校验的就是这个），所以这里必须真的绑进 {@link InternalProperties}，
+     * 否则 {@code AiClient} 装配不起来 —— 那本来就是想让它"缺了就起不来"的性质。
+     */
+    private static final String INTERNAL_TOKEN = "kb-platform-test-only-internal-token-0123456789";
+
     private final ApplicationContextRunner runner = new ApplicationContextRunner()
             .withUserConfiguration(RestClientConfig.class)
             .withBean(OutboundTraceInterceptor.class)
             .withBean(AiFallbackHandler.class)
-            .withBean(AiClient.class);
+            .withBean(AiClient.class)
+            .withBean(InternalProperties.class, () -> {
+                InternalProperties properties = new InternalProperties();
+                properties.setToken(INTERNAL_TOKEN);
+                return properties;
+            });
 
     @AfterEach
     void clearMdc() {
@@ -214,6 +229,65 @@ class AiClientContractTest {
 
             assertThat(failure.getResultCode()).isEqualTo(ResultCode.AI_UNAVAILABLE);
         });
+    }
+
+    // ---------- §4.6 purge ----------
+
+    @Test
+    @DisplayName("purge：路径 /ai/purge、带上 X-Internal-Token、docIds 原样发出、两个计数能解析")
+    void purgeSendsInternalTokenAndParsesCounts() throws IOException {
+        try (StubHttpServer stub = StubHttpServer.start(
+                request -> StubHttpServer.Answer.json("{\"deletedChunks\":37,\"matchedDocs\":2}"))) {
+            contextFor(stub).run(context -> {
+                assertThat(context.getStartupFailure()).as("装配不该失败").isNull();
+                MDC.put(TraceId.MDC_KEY, "trace-purge-01");
+
+                AiPurgeResp response = context.getBean(AiClient.class).purge(purgeRequest());
+
+                assertThat(response.getDeletedChunks()).isEqualTo(37);
+                assertThat(response.getMatchedDocs()).isEqualTo(2);
+
+                StubHttpServer.Request sent = stub.lastRequest();
+                assertThat(sent.method()).isEqualTo("POST");
+                assertThat(sent.path()).isEqualTo("/ai/purge");
+                // 这一条是整个接口能不能通的唯一前提：kb-ai 的 /ai/purge 只认这个头，
+                // 漏了就是 401，而 Java 侧会把它收敛成 40002（「知识库服务暂不可用」），
+                // 看起来像 Python 挂了 —— 排查方向从第一秒就是错的。
+                assertThat(sent.header("X-Internal-Token"))
+                        .as("没带 X-Internal-Token，kb-ai 会 401，而日志里只看到 40002")
+                        .isEqualTo(INTERNAL_TOKEN);
+                assertThat(sent.header(TraceId.HEADER)).isEqualTo("trace-purge-01");
+
+                Map<String, Object> body = readJson(sent);
+                assertThat(body).containsOnlyKeys("kbId", "docIds");
+                assertThat(body.get("kbId")).isEqualTo("1847000000000000001");
+                assertThat(body.get("docIds"))
+                        .isEqualTo(List.of("1847362905999999999", "1847362905999999998"));
+            });
+        }
+    }
+
+    @Test
+    @DisplayName("purge 整库：docIds 保持 null，绝不发成空数组（空数组在 kb-ai 侧 = 一行都不删）")
+    void purgeWholeKbKeepsDocIdsNull() throws IOException {
+        try (StubHttpServer stub = StubHttpServer.start(
+                request -> StubHttpServer.Answer.json("{\"deletedChunks\":0,\"matchedDocs\":0}"))) {
+            contextFor(stub).run(context -> {
+                AiPurgeReq request = new AiPurgeReq();
+                request.setKbId("1847000000000000001");
+                // 故意不设 docIds —— 契约里"清整库"就是这么表达的
+
+                context.getBean(AiClient.class).purge(request);
+
+                Map<String, Object> body = readJson(stub.lastRequest());
+                // null 与"字段整个不出现"对 kb-ai 是同一个意思（pydantic 里都是 None），
+                // 两种都接受；**钉的是"不是空数组"**。发成 [] 的话删库会变成静默不删：
+                // 接口 200、返回 0/0、日志里一句"已清 0 个切片"，而库里的切片一个没少。
+                assertThat(body.get("docIds"))
+                        .as("docIds 发成空数组会让删库静默失效")
+                        .isNull();
+            });
+        }
     }
 
     // ---------- §4.3 chat（SSE 透传） ----------
@@ -407,6 +481,13 @@ class AiClientContractTest {
         request.setTopK(5);
         request.setRetrievalMode("hybrid");
         request.setEnableRerank(true);
+        return request;
+    }
+
+    private static AiPurgeReq purgeRequest() {
+        AiPurgeReq request = new AiPurgeReq();
+        request.setKbId("1847000000000000001");
+        request.setDocIds(List.of("1847362905999999999", "1847362905999999998"));
         return request;
     }
 

@@ -51,6 +51,11 @@ kb:
   # config/RestClientConfig 装配时校验 kb.ai.base-url（缺失 → 启动失败，刻意的 fail-fast），
   # 所以任何拉起完整上下文的测试都得能拿到它。
   # 故意指向一个高位端口：这里不打算连通，只是满足校验；真起桩的用例会把地址换成桩的端口。
+  #
+  # 【会看到 ERROR 日志，这是预期的】2026-10-19 起删文档 / 删库会在事务提交后调
+  # kb-ai 的 POST /ai/purge 清切片（AiPurgeNotifier）。这个端口上没有服务 →
+  # 连接被拒 → 打一条 "kb-ai 切片**没清掉**" 的 ERROR 然后吞掉，用例照常通过。
+  # **不要去"修"这些日志**：它们恰好证明"清理失败不会污染删除结果"这条设计生效了。
   ai:
     base-url: http://127.0.0.1:18000
     # 同上：AiProperties.validate() 会校验 kb.ai.crypto-key（加密用户 API Key 用），

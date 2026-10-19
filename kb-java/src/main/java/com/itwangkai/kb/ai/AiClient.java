@@ -3,11 +3,15 @@ package com.itwangkai.kb.ai;
 import com.itwangkai.kb.ai.dto.AiChatReq;
 import com.itwangkai.kb.ai.dto.AiIngestReq;
 import com.itwangkai.kb.ai.dto.AiIngestResp;
+import com.itwangkai.kb.ai.dto.AiPurgeReq;
+import com.itwangkai.kb.ai.dto.AiPurgeResp;
 import com.itwangkai.kb.ai.dto.AiRetrieveReq;
 import com.itwangkai.kb.ai.dto.AiRetrieveResp;
 import com.itwangkai.kb.common.trace.TraceId;
 import com.itwangkai.kb.config.RestClientConfig;
 import com.itwangkai.kb.config.properties.AiProperties;
+import com.itwangkai.kb.config.properties.InternalProperties;
+import com.itwangkai.kb.security.InternalTokenFilter;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.http.MediaType;
@@ -45,11 +49,13 @@ public class AiClient {
     private static final String PATH_INGEST = "/ai/ingest";
     private static final String PATH_RETRIEVE = "/ai/retrieve";
     private static final String PATH_CHAT = "/ai/chat";
+    private static final String PATH_PURGE = "/ai/purge";
 
     /** 日志里用来指代是哪个调用，别用中文（要能在日志里搜） */
     private static final String OP_INGEST = "ingest";
     private static final String OP_RETRIEVE = "retrieve";
     private static final String OP_CHAT = "chat";
+    private static final String OP_PURGE = "purge";
 
     /** SSE 一次读这么大的块。2KB 足够放下几条事件，又不至于让首字延迟变差 */
     private static final int RELAY_BUFFER_SIZE = 2048;
@@ -58,6 +64,7 @@ public class AiClient {
     private final RestClient aiSseRestClient;
     private final AiProperties aiProperties;
     private final AiFallbackHandler fallbackHandler;
+    private final InternalProperties internalProperties;
 
     /**
      * 显式写构造器而不是用 {@code @RequiredArgsConstructor}：两个 bean 都是
@@ -69,11 +76,13 @@ public class AiClient {
     public AiClient(@Qualifier(RestClientConfig.NON_STREAMING) RestClient aiRestClient,
                     @Qualifier(RestClientConfig.STREAMING) RestClient aiSseRestClient,
                     AiProperties aiProperties,
-                    AiFallbackHandler fallbackHandler) {
+                    AiFallbackHandler fallbackHandler,
+                    InternalProperties internalProperties) {
         this.aiRestClient = aiRestClient;
         this.aiSseRestClient = aiSseRestClient;
         this.aiProperties = aiProperties;
         this.fallbackHandler = fallbackHandler;
+        this.internalProperties = internalProperties;
     }
 
     /**
@@ -113,6 +122,43 @@ public class AiClient {
                 .body(request)
                 .retrieve()
                 .body(AiRetrieveResp.class));
+    }
+
+    /**
+     * 清掉 kb-ai 侧的切片（文档 §4.6）：{@code docIds} 非空 = 删这些文档，{@code null} = 清整个库。
+     *
+     * <p><b>这个接口补的是"用户以为删干净了、其实没有"</b>：{@code DELETE /api/doc/{id}}
+     * 删的是 Java 这边的行和对象文件，kb-ai 的切片在另一个进程、另一个库里，
+     * 而检索的候选集是 {@code WHERE kb_id IN (可见库) AND dept_id IN (...)} ——
+     * 文档没了、库还在，那批切片就原样留在候选集里，照样能被问答召回。
+     *
+     * <p><b>幂等，所以可以重试</b>（这一点和 {@link #chat} 相反）：删不到任何行时
+     * kb-ai 返回 0/0 + 200，不报 404。于是 {@link #call} 那套"只在连接期失败重试一次"
+     * 的判据在这里是安全的 —— 重发最多多删 0 行。
+     *
+     * <p><b>唯一带 {@code X-Internal-Token} 的出站调用</b>：kb-ai 只给这个接口加了闸门，
+     * 因为它是唯一会删数据的入口。密钥复用 {@code kb.internal.token}（与 Python 回传
+     * {@code /internal/**} 用的是同一个值），不新造配置项 —— 多一个密钥就多一处能配错的地方，
+     * 而配错了只在删文档时才暴露。
+     *
+     * <p><b>调用方几乎总是 {@code AiPurgeNotifier}</b>，不是 Service 直接调：
+     * 那里统一处理"必须在事务提交之后"和"失败只记日志"这两件事。
+     *
+     * @throws com.itwangkai.kb.common.exception.BizException 超时 {@code 40001}、不可用 {@code 40002}
+     *                                                     （含 401：token 不一致也是这个码，
+     *                                                     技术上确实区分不开，但日志里能看到 Python 那句
+     *                                                     {@code unauthorized}）
+     */
+    public AiPurgeResp purge(AiPurgeReq request) {
+        return call(OP_PURGE, () -> aiRestClient.post()
+                .uri(PATH_PURGE)
+                .contentType(MediaType.APPLICATION_JSON)
+                // 头名常量取自 Java 侧既有的闸门（InternalTokenFilter.HEADER），
+                // 不在这里再写一遍 "X-Internal-Token" —— 两处字面量迟早会有一处写错。
+                .header(InternalTokenFilter.HEADER, internalProperties.getToken())
+                .body(request)
+                .retrieve()
+                .body(AiPurgeResp.class));
     }
 
     /**

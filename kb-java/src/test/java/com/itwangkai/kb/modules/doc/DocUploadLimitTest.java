@@ -1,6 +1,7 @@
 package com.itwangkai.kb.modules.doc;
 
 import com.itwangkai.kb.ai.AiClient;
+import com.itwangkai.kb.ai.AiPurgeNotifier;
 import com.itwangkai.kb.common.context.LoginUser;
 import com.itwangkai.kb.common.context.UserContext;
 import com.itwangkai.kb.common.exception.BizException;
@@ -87,7 +88,7 @@ class DocUploadLimitTest {
 
         service = new DocServiceImpl(
                 kbDocMapper, permissionService, mock(UserService.class),
-                kbService, storage, aiClient, props, new ObjectMapper());
+                kbService, storage, aiClient, mock(AiPurgeNotifier.class), props, new ObjectMapper());
 
         // 让"校验到大小"之前的所有步骤都通过：登录态 + 有部门的用户 + 可见的库
         UserContext.set(new LoginUser(USER_ID, "zhangsan", "张三", 1001L, List.of("USER")));

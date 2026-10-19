@@ -1,6 +1,7 @@
 package com.itwangkai.kb.modules.kb.service.impl;
 
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
+import com.itwangkai.kb.ai.AiPurgeNotifier;
 import com.itwangkai.kb.common.context.LoginUser;
 import com.itwangkai.kb.common.context.UserContext;
 import com.itwangkai.kb.common.exception.BizException;
@@ -74,6 +75,12 @@ public class KbServiceImpl implements KbService {
      * 且没有任何入口能看到那些孤儿文件（它们在存储根目录的日期子目录里）。
      */
     private final StorageService storage;
+
+    /**
+     * 删库时清 kb-ai 那边的切片。**不依赖 {@code DocService}**（同一个循环依赖的理由），
+     * 这个类自己就是 {@code ai} 包里的 {@code @Component}，没有反向依赖。
+     */
+    private final AiPurgeNotifier aiPurgeNotifier;
 
     @Override
     @Transactional
@@ -274,17 +281,19 @@ public class KbServiceImpl implements KbService {
         // deleted = 1 行还留着 oss_key，补偿任务能照着清。
         AfterCommit.run(() -> deleteFilesQuietly(ossKeys, id));
 
+        // 切片的清理同样放到提交后（理由同对象文件，见 AiPurgeNotifier 的类注释）。
+        // 注意这里传 null = 清整库 —— 与删文档那条路区分开，别把 List.of() 传进来
+        // （空集合在 kb-ai 侧的含义是"一行都不删"）。
+        aiPurgeNotifier.purgeKbAfterCommit(id, "删除知识库 kbId=" + id);
+
         log.info("删除知识库 id={} force={} 文档={} 切片={} 授权={} 待清对象文件={} 操作者={}",
                 id, force, docDeleted, segDeleted, grantDeleted, ossKeys.size(), current.id());
 
-        // 【必须说清楚，不要让人以为已经删干净了】文档 §3.3.5 的 force 语义还包含
-        // "通知 Python 删向量"，这一步现在做不到：kb-ai 没有按库/按文档删除的接口。
-        // 打一条 WARN 显式记下来 —— 否则日志里一句"删除成功"，
-        // 事后排查"为什么还能检索到这库里的内容"会毫无线索。
-        if (docCount > 0) {
-            log.warn("知识库 {} 的数据库记录与对象文件都已清理，但**Python 侧向量/切片仍未清理**"
-                    + "（kb-ai 没有删除接口）。在它提供删除能力之前，被删库的内容仍可能被检索到。", id);
-        }
+        // 【这里原先有一条"Python 侧向量仍未清理"的 WARN，已于 2026-10-19 删掉】
+        // 它当时是对的：kb-ai 没有删除接口，所以只能把"没做的那部分"记进日志。
+        // 现在 POST /ai/purge 落地了，这句话会变成噪音 —— 而且是有害的噪音：
+        // 真正清理失败时（AiPurgeNotifier 打的那条 ERROR），满屏 WARN 会把它埋掉。
+        // 删掉一条"曾经正确"的告警，比留着它让人误判要好。
     }
 
     // ------------------------------------------------------------------
