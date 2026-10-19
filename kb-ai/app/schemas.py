@@ -165,3 +165,42 @@ class ChatReq(BaseModel):
     # 收下它只为"传了不报错"；传 false 不改变行为，也不额外实现一条非流式路径 ——
     # 非流式的答案生成在这个项目里没有任何调用方。
     stream: bool | None = None
+
+
+# ============================ §4.6 POST /ai/purge ============================
+
+class PurgeReq(BaseModel):
+    """§4.6 的请求体。
+
+    【`docIds` 省略与给空数组是两件事】
+      - 省略 / null → 清整个库（对应 Java 的「删知识库」）；
+      - `[]` → 一行都不删（fail-safe：Java 侧传错一个空数组，
+        绝不能变成"把库里还活着的文档也清了"）。
+    这个区分只在**服务端**有意义，所以理由写在 `store/db.py#purge_kb` 的 docstring 里，
+    这里只保证字段能表达出这个区别 —— 所以是 `list[str] | None`，**不是** `default_factory=list`。
+    """
+
+    model_config = _CAMEL
+
+    kbId: str = Field(..., min_length=1, description="知识库 ID。必填，双条件收窄用，见 store/db.py")
+    docIds: list[str] | None = Field(
+        default=None,
+        description="要删的文档 ID；省略/null = 清整库，空数组 = 什么都不删",
+    )
+
+
+class PurgeResp(BaseModel):
+    """§4.6 的响应体。
+
+    两个计数都**只增语义、不带 ID**：Java 拿它记日志就够了，
+    回一堆 segmentId 没有用处（清整库时可能有几千个），而响应体越大越容易两边理解不一致。
+
+    `matchedDocs` 是"实际删到切片的文档数"，不是"请求里 docIds 的个数" ——
+    后者对不上时才需要人去看（比如 Java 删了 3 篇、这里只匹配到 2 篇，
+    说明有一篇从没成功 ingest 过，那正是排查的入口）。
+    """
+
+    model_config = _CAMEL
+
+    deletedChunks: int = 0
+    matchedDocs: int = 0

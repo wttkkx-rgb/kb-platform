@@ -56,16 +56,17 @@ app/
   tracing.py        traceId：contextvars 存，白名单/长度与 Java 侧同一套规则
   errors.py         ApiError + 三个异常处理器；错误响应是 {error, message, traceId}
   sse.py            SSE 帧化 —— 唯一一处把事件变成字节；那两条"错了不报错"的规则在这里 assert
-  schemas.py        三个接口的报文（字段名与 Java 的 DTO 逐字一致）
+  schemas.py        四个接口的报文（字段名与 Java 的 DTO 逐字一致）
   retrieval.py      检索核心（search / dedupe）—— /ai/retrieve 与 /ai/chat **共用这一份**
   embedding/        provider 插槽：base.py 抽象 + null_provider.py（唯一实现，负责报 503）
   llm/              provider 插槽 + 凭据：base.py 抽象 / credentials.py（X-Ai-* 头）/ null_provider.py
-  store/            db.py（SQLite：chunk 表 + visible_rows）+ bm25.py（打分本体）
+  store/            db.py（SQLite：chunk 表 + visible_rows + purge_kb）+ bm25.py（打分本体）
   ingest/           parse.py（pdf/docx/md/txt）→ chunk.py（切片）→ service.py（编排 + 回调）
   chat/             pipeline.py：产出 (事件名, payload) 二元组，**不碰字节**（帧化归 sse.py）
-  api/              ingest.py / retrieve.py / chat.py 三个 router
+  api/              ingest.py / retrieve.py / chat.py / purge.py 四个 router
   main.py           create_app()：日志、traceId 中间件、建表、挂路由、/health
-tests/              120 条单测（见「测试」）+ llm_stub.py（薄壳，真桩在 tools/verify/lib/）
+tests/              131 条单测（见「测试」）+ llm_stub.py（薄壳，真桩在 tools/verify/lib/）
+tools/              mutate_purge.py：/ai/purge 的 5 个变异（改一处 → 跑指定用例 → 还原并逐字节比对）
 ```
 
 > `retrieval.py` 是单独抽出来的一层，理由很具体：抄第二份的代价不是"多几个字"，
@@ -146,6 +147,29 @@ event: done       data: {"messageId":"...","latencyMs":12,"rejected":false,"fini
 
 > 直接调它调试：`curl -N -X POST http://127.0.0.1:8000/ai/chat -H 'Content-Type: application/json' -d '{...}'`
 > （`-N` 关掉 curl 自己的缓冲，否则你会以为"不流式"）。
+
+### `POST /ai/purge`（§4.6，2026-10-19）
+
+删文档 / 删库时清切片。**这是本服务唯一会删数据的接口，也是唯一要求 `X-Internal-Token` 的接口。**
+
+```
+POST /ai/purge
+X-Internal-Token: <与 Java 的 kb.internal.token / KB_AI_INTERNAL_TOKEN 一致>
+{"kbId": "2111…", "docIds": ["2111…"]}     ← 省略 docIds = 清整库
+→ 200 {"deletedChunks": 37, "matchedDocs": 2}
+```
+
+| 口径 | 为什么 |
+|-|-|
+| `kbId` **必填**，即使只删一个文档 | 双条件收窄。原先只有 `purge_document(db_path, doc_id)`（只按 doc_id），那是个跨库口子 —— 同一个 docId 出现在两个库里会一起清掉。docId 是雪花号、眼下全库唯一，但"目前撞不上"不能写进契约 |
+| `docIds` **省略 ≠ 空数组** | 省略 = 整库；`[]` = **一行都不删**。反了就是"Java 传个空数组，把那个库还活着的文档一起清掉"，症状是"删一个文档，整个库都搜不到了"，而接口 200、日志一句正常 |
+| **幂等** | 删不到任何行也是 `0/0` + `200`，不报 404。调用点在 Java 的 `AfterCommit` 里、失败只记日志，重试是唯一补救手段 —— 报 404 会让每轮重试都失败一次，把真故障埋掉 |
+| 鉴权只加在这里 | `ingest`/`retrieve`/`chat` 都不要求。闸门罩在"会造成后果"的入口上（删错没有撤销手段），与 Java 侧 `InternalTokenFilter` 只罩 `/internal/**` 同一个思路 |
+| 40001 之外不降级 | 查库出错照常 500，让 Java 记一条能搜到的 ERROR。吞掉只会得到"文档删了、切片还在、日志一个字都没有" |
+
+删库为什么也调它：库在 Java 侧被逻辑删除后不在 `accessibleKbIds` 里，切片天然被
+`kb_id IN (...)` 过滤 —— 检索上确实不漏，但那是靠另一处条件碰巧挡住，行还占着磁盘。
+两种删除都清，代价只是一次 HTTP。
 
 ### `GET /health`
 
@@ -297,6 +321,10 @@ embedding 没接就报 503，不悄悄用 BM25 顶替：后者会让"我要的�
   库里 assistant 正文是真实答案、`rejected=0`、`latency_ms=69`，检索日志 `hit=1`。
   **这一轮之前"经 Java 的真答案"从未跑通过**。
 - 跳过的那 1 条是 `kb_ai_live.py` 的 D 组（要真 Java 后端）—— 那次 8081 没起，**如实 SKIP 而不是 PASS**。
+- **`/ai/purge` 的真机证据**（2026-10-19，走 Java 的 `doc_upload.py`）：上传 → READY →
+  真库 `chunk_count>0` 且本服务 sqlite 里有那一条 → 经 Java 删文档 → **本服务里该 doc 的切片归零**、
+  再问同一句话召不回；再传第二份 → 删库（force）→ **整库切片归零**。
+  两侧日志的 traceId 对得上（`/ai/purge` 两次都是 `200 OK`）。
 
 **缺口，都不藏着：**
 
@@ -313,7 +341,7 @@ embedding 没接就报 503，不悄悄用 BM25 顶替：后者会让"我要的�
 | **`ApiError`（400 / 503 等）不打日志** | 拿 traceId 去 grep kb-ai 日志**一无所获**，只能看 Java 侧 `AiFallbackHandler` 记的片断 | 待定 —— 它会同时影响已提交的 `retrieve` 路径，所以不在这轮顺手改 |
 | SSE 读超时只覆盖"等到开始响应" | **流中途卡死不设防**（Java 侧 120s 只管到响应头） | 需要时加心跳（`sse.comment()` 已经写好） |
 | SQLite 单文件、单进程写 | 多实例部署会互抢 | 上生产前换 PG/MySQL |
-| 切片没有删除接口 | 只能靠 `purge_document`（内部函数）或换库目录 | 补一个删除/重建的入口 |
+| ~~切片没有删除接口~~ | **已于 2026-10-19 补上** `POST /ai/purge`（§4.6） | 已闭环。注意它**不会自动触发** —— 只有 Java 删文档/删库时才调；谁在外面直接删了文件或改了 SQL，切片还是孤儿 |
 
 **待定**（与 Java 侧一并定，见工作区 `docs/跨服务契约待定项.md`）：
 
@@ -329,8 +357,13 @@ embedding 没接就报 503，不悄悄用 BM25 顶替：后者会让"我要的�
 ## 测试
 
 ```bash
-# 单测（120 条，走真实 FastAPI TestClient + 本地桩 Java + 本地 OpenAI 兼容桩，不 mock 被测代码）
+# 单测（131 条，走真实 FastAPI TestClient + 本地桩 Java + 本地 OpenAI 兼容桩，不 mock 被测代码）
 C:\Users\ASUS\.workbuddy\binaries\python\envs\default\Scripts\python.exe -m pytest -q
+# 注意：pytest.ini 里已经有 -q，命令行再加一个 -q 就是 -qq，**汇总行会被吞掉**
+# （表现是"只有一排点、不知道过了几条"）。要计数就别再传 -q。
+
+# 变异验证（`/ai/purge` 那 5 个）。脚本自己改一处、跑指定用例、还原并逐字节比对原文
+C:\Users\ASUS\.workbuddy\binaries\python\envs\default\Scripts\python.exe tools/mutate_purge.py
 
 # 真机验收（要 kb-ai 已起；D 组要真 Java 后端，缺了就 SKIP 不算失败）
 python tools/verify/kb_ai_live.py
@@ -341,10 +374,13 @@ python tools/verify/kb_ai_live.py
 - **断言要能变红**。每条关键断言都配了一个"把实现改坏一处"的变异，改坏后它必须红。
   写新断言时先问"改成什么它会红"——答不上来就说明它只是一句注释。
   `/ai/chat` 那一轮造了 **15 个变异**，⑮（`auto` 由谁挑）**5 个**，
-  LLM 实现类那一轮 **8 个**；每个都有对应用例变红、还原后 **120/120** 全绿。
+  LLM 实现类那一轮 **8 个**，`/ai/purge` **5 个**；每个都有对应用例变红、还原后 **131/131** 全绿。
   其中"能力齐了之后 `auto` 自动改走 `hybrid`"那一条，靠的是**分支特有的错误码**
   （`vector_not_implemented`）而不是看日志 —— 响应体里看不出版本用了哪条通道，
   但两条路的失败长得完全不一样。
+  `purge` 那 5 个是：去掉 `kb_id` 条件 / 空数组退化成整库 / 摘掉 token 闸门 /
+  不做 `encode`（非 ASCII 头会 500）/ 不丢分词缓存。脚本在 `tools/mutate_purge.py`，
+  **它自己还原整份快照** —— 跑的时候别同时改被测文件，会被静默冲掉（LESSONS 82）。
 - **别只断言结果，要断言机制**。例如 fail-closed 有 api 与存储两层，
   变异验证发现"只破坏一层时端到端断言照样绿"（SQLite 容忍 `IN ()`，自己就返回 0 行），
   所以两层各自有一条直接断言（`test_empty_kb_ids_does_not_even_touch_the_store`、

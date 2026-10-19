@@ -30,6 +30,7 @@ from __future__ import annotations
 import json
 import sqlite3
 import time
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Sequence
 
@@ -146,11 +147,71 @@ def replace_document(
     return len(chunks)
 
 
-def purge_document(db_path: Path, doc_id: str) -> int:
-    """删掉一个文档的全部切片（删文档时用）。返回删掉的行数。"""
+@dataclass(frozen=True)
+class PurgeResult:
+    """一次清除的结果。
+
+    `segment_ids` 只是为了让调用方顺手丢掉分词缓存，**不进 HTTP 契约** ——
+    它可能很长（清整库时是那个库的全部切片），回给 Java 没有任何用处。
+    """
+
+    deleted_chunks: int
+    matched_docs: int
+    segment_ids: tuple[str, ...]
+
+
+def purge_kb(db_path: Path, kb_id: str, doc_ids: Sequence[str] | None = None) -> PurgeResult:
+    """删掉某个知识库下的切片；给了 `doc_ids` 就只删这些文档。
+
+    【为什么 `kb_id` 必填，即使调用方只删一个文档】
+    原先这里是 `purge_document(db_path, doc_id)` —— 只按 doc_id 删。那是个**跨库口子**：
+    只要同一个 doc_id 出现在两个库里（重建索引换了归属、或数据被手工挪过），
+    删 A 库的文档会顺手清掉 B 库的切片，而调用方毫无察觉。
+    doc_id 是 Java 雪花号、眼下全库唯一，所以"目前撞不上"；
+    但把一条只靠"目前撞不上"成立的条件写进契约是不行的，于是加 kb_id 做双条件收窄。
+    代价是多传一个字段，收益是删错方向的概率从"取决于 ID 生成器"变成 0。
+
+    【`doc_ids=None` 与 `doc_ids=[]` 是两件事，不要合并】
+      - `None`（请求里省略 `docIds`）= 清整库，对应"删知识库"；
+      - `[]`（请求里显式给了空数组）= **一行都不删**，返回 0/0。
+    后者是 fail-safe 方向：Java 侧若因为 bug 传了个空数组，而这里把空当成"整库"，
+    就会把那个库里**还活着的文档**一起清掉 —— 症状是"删了一个文档，整个库都检索不到了"。
+    反过来理解成"什么都不删"最多留一批孤儿切片，重新调一次就清掉了。
+
+    【幂等：删不到任何行也是成功（0/0），不报 404】
+    调用方在 `AfterCommit` 里调它、失败只记日志，重试是唯一补救手段。
+    把"已经没有可删的了"报成失败，会让每轮重试再失败一次，日志里全是噪声，
+    而真正的故障（连不上 kb-ai）反而被埋掉。
+
+    【`deleted_chunks` 取 DELETE 的 rowcount，不取预先 COUNT 的值】
+    两者在同一个事务里本该相等；取 rowcount 是因为它才是"真的删掉了几行"。
+    `matched_docs` 只能靠删前查一次，而既然要查，就把 `segment_id` 一起取出来 ——
+    清完顺手丢分词缓存（`bm25.invalidate`），与 ingest 覆盖写库时同一套做法。
+    """
+    cleaned: list[str] = []
+    if doc_ids is not None:
+        # 去重 + 丢空串：空的 doc_id 在 SQL 里永远匹配不上，留着只让占位符多一个。
+        cleaned = [item for item in dict.fromkeys(d.strip() for d in doc_ids) if item]
+        if not cleaned:
+            return PurgeResult(0, 0, ())
+
+    where = "kb_id = ?"
+    params: list[Any] = [kb_id]
+    if cleaned:
+        where += f" AND doc_id IN ({','.join('?' for _ in cleaned)})"
+        params.extend(cleaned)
+
     with connect(db_path) as conn:
-        cursor = conn.execute("DELETE FROM chunk WHERE doc_id = ?", (doc_id,))
-        return cursor.rowcount
+        # 先查再删，同一个连接 = 同一个事务：中途失败整体不生效，不会删一半。
+        rows = conn.execute(f"SELECT segment_id, doc_id FROM chunk WHERE {where}", params).fetchall()
+        if not rows:
+            return PurgeResult(0, 0, ())
+
+        segment_ids = tuple(row["segment_id"] for row in rows)
+        matched_docs = len({row["doc_id"] for row in rows})
+        deleted = conn.execute(f"DELETE FROM chunk WHERE {where}", params).rowcount
+
+    return PurgeResult(int(deleted), matched_docs, segment_ids)
 
 
 def visible_rows(

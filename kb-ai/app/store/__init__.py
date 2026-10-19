@@ -1,10 +1,11 @@
 """存储层：切片库（sqlite）+ 检索（BM25，可见子集上做）。"""
 
 from .db import (
+    PurgeResult,
     connect,
     count_document,
     init_schema,
-    purge_document,
+    purge_kb,
     replace_document,
     segment_id_for,
     summary,
@@ -12,10 +13,11 @@ from .db import (
 )
 
 __all__ = [
+    "PurgeResult",
     "connect",
     "count_document",
     "init_schema",
-    "purge_document",
+    "purge_kb",
     "replace_document",
     "segment_id_for",
     "summary",

@@ -117,12 +117,3 @@ def test_visible_rows_does_not_query_when_scope_is_empty(db_path, monkeypatch):
     assert db.visible_rows(db_path, dept_ids=["1001"], kb_ids=[]) == []
     assert db.visible_rows(db_path, dept_ids=[], kb_ids=["5001"]) == []
     assert calls == [], "空范围不该去查库 —— 说明该层的空集合特判被删掉了"
-
-
-def test_purge_document_removes_all_chunks(db_path):
-    insert_chunk(db_path, "seg-1", doc_id="9001")
-    insert_chunk(db_path, "seg-2", doc_id="9002")
-
-    assert db.purge_document(db_path, "9001") == 1
-    remaining = db.visible_rows(db_path, dept_ids=["1001"], kb_ids=["5001"])
-    assert [row["segment_id"] for row in remaining] == ["seg-2"]
