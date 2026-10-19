@@ -235,6 +235,7 @@ curl --noproxy '*' http://127.0.0.1/api/health
 | 内部回调 `#37`（检索日志上报） | ✅ 落 `ai_retrieval_log`（append-only）。**辅助字段一律降级落库、不拒收整条**（只有 `question`/`hit`/`rejected`/`latencyMs` 缺失或 `latencyMs` 为负才 `10001`）—— bad case 恰恰和异常数据高度相关，整条拒掉会丢掉最有价值的样本。V4 起多收一个可选 `kbId`（落 `ai_retrieval_log.kb_id`），它是 `§3.3.6` 按库统计的唯一依据 |
 | Java → Python 出站调用（`ai/AiClient`：ingest / retrieve / chat SSE） | ✅ 契约按文档 §4.1~§4.4 建好并验过（真起 HTTP 桩 + **真 kb-ai**）；出站带 `X-Trace-Id`。调用方：`/api/doc` 的读/写接口、`/api/ai/retrieve`、**`/api/ai/chat`（2026-10-16 接上，`AiClient.chat` 现在有真实调用方）**。`chat` 不自动重试（一旦开始往响应写字节，重发 = 用户看到重复内容） |
 | 文档元数据接口 `/api/doc`（列表 / 详情 / 状态 / 删除 / 重建索引） | ✅ 五个。列表按 `accessibleKbIds` 过滤 + `status`/`keyword` + 三种排序（`ORDER BY ..., id DESC` 兜底）；详情**不下发 `ossKey`**；状态接口带 ETag/304；删除需库 `WRITE` 且非终态拒（`30003`）；重建走 `status + index_version` 乐观锁 |
+| 删文档 / 删库时清**两个地方**的切片 | ✅ **2026-10-19 补齐另一半**。Java 这边删 `kb_doc_segment` + `kb_doc`，kb-ai 那边靠新接口 `POST /ai/purge`（§4.6）清 `chunk`。①②都在 `AfterCommit` 里（对象文件、外部服务调用都撤不回）；失败只记 ERROR 不抛（删除已提交，抛出去会让用户去重试，一重试就是 `10004`）。**在此之前被删文档仍可能被问答召回**，日志里只有一条 WARN |
 | 文档上传 / 下载（§3.5.1 / §3.5.10） | ✅ **2026-10-18 落地**。`infra/storage` 抽象 + `LocalDiskStorage`（`file://` 是"没有 MinIO 也能验通"的接缝，代价是 kb-ai 必须同机）。上传顺序：权限 → 部门 → 文件名 → 后缀 → 大小 → `extraMeta` **全在写盘前**，然后一遍读算 MD5 → 落库 `PENDING` → 投递 `/ai/ingest`；**投递失败回滚（删文件 + 逻辑删记录 + `50002`）而不是标 `FAILED`** —— reindex 不重新投递，标了就是永远卡住。下载直接流字节（不是预签名 URL），`Content-Length` 用真实长度，`Content-Disposition` 双份 + `+`→`%20`。**`fastUpload` 恒 `false`**（跨库复用 MD5 是权限事故），**`.doc` 明确拒绝**（kb-ai 只解析 docx）。真机链路 30 条断言全过（含"删库 force 级联把对象文件也删了"） |
 | 前端统计看板页 `/stats`（§3.3.6：四张指标卡 + 每日请求量 + 按天明细 + 高频问题） | ✅ **2026-10-19 落地**（后端接口早就通了，界面同样一直没入口）。不引图表库（磁盘紧、为一张柱状图加 ~1MB 不值），用 CSS 高度画柱、tooltip 给逐日明细。三处**写错也不报错**的语义在注释与页面底部都写明了：三个比率是 **0~1 小数**（显示才 ×100）；**`docCoverage` 与时间窗口无关**（换窗口它不动是对的）；**分母为 0 时后端返 0**，所以 `0.0%` 也可能是"压根没文档"，接口没下发分母、页面不去猜。真机 `ui_stats.cjs` 22 条全过（页面字 = 接口值 ×100 = 库里那三行的真实统计，三方对齐） |
 | — 未实现：分片上传 3 个（§3.5.2~4）、切片原文（§3.5.11） | 卡在"本地磁盘没有多段上传"与"kb-ai 没有 `/ai/segment`"，**不占位也不返回假数据** |
@@ -249,7 +250,7 @@ curl --noproxy '*' http://127.0.0.1/api/health
 | 每用户 AI 配置 `/api/user/ai-config`（读 / 保存 / 清空 Key / 测试连接） | ✅ 四个。**每人一份**：归属一律取 `UserContext`，接口连 `userId` 入参都没有，所以不需要写「你不能改别人」这种容易在重构里丢掉的判断；**管理员在这里也没有特权**（他能重置别人的密码，但不需要、也不该看到别人的 Key —— 这是刻意的缺口，不是待办）。Key 用 **AES-256-GCM 加密入库**（每条随机 12 字节 IV，**AAD 绑 `user_id`** → A 的密文搬到 B 那一行解不开），响应只回打码值 `apiKeyHint`（`sk-****3f2a`）：`GET` 连解密都不做，也有断言钉着「响应体里搜不到刚存进去的明文」。**`apiKey` 为空 = 不改**（不是清空），清空必须走独立的 `DELETE /api-key` —— 否则「只改模型名」的那次保存会静默把 Key 抹掉；反过来说这个接口**永远只增不减**。`baseUrl` 的校验上限 255 与列宽一致（不让数据库兜底） |
 | 「测试连接」`POST /api/user/ai-config/test` | ✅ 真打一次上游 `GET /models`，把模型 id 列表带回给前端下拉。**这是唯一不需要「先知道答案才能问问题」的验法**：不推理、不计费、无副作用，而返回的正好是用户下一步要选的清单（发一次 `chat/completions` 也能验凭据，但要挑一个模型 —— 而用户点这个按钮时恰恰就是不知道模型名）。两个字段都可省、且**逐字段回落**（请求体优先，空则用库里那份），所以支持**先测再存**。刻意**不跟随重定向**（跟随会把 `Authorization` 头带到另一个主机上）。错误码族分开：`40004` 凭据被上游拒 / **`40005` 该地址没有 `/models`（≠ 凭据无效 —— 否则用户会去换一把本来没问题的 Key）** / `40002` 不通或上游 5xx / `40001` 超时 / `40006` 还没配 |
 | 前端「我的 AI 设置」页 `/settings/ai` | ✅ 在界面上填自己的 Key + 选模型。Key 输入框**永远为空**（后端只回打码值，明文谁都拿不到），留空保存 = 不改，旁边有独立的「清空已保存的 Key」；模型下拉可搜索可手填，「测试连接」成功后自动填入。路径放在 `/settings` 而不是 `/users` 下面，好在 URL 上就与「管理员管别人」分开 |
-| `kb-ai` 工程与接口 | ✅ **已建**（原先这行写的是"目录还没建"）。`POST /ai/ingest`（异步受理 → 解析 → 切片 → 落 SQLite → 回调 `#36`；真 md / docx / pdf 都验过）、`POST /ai/retrieve`、`POST /ai/chat`（SSE）、`GET /health`。**120 条单测 + 28 个变异**、真机验收 42 + 44 条，详见 `kb-ai/README.md` |
+| `kb-ai` 工程与接口 | ✅ **已建**（原先这行写的是"目录还没建"）。`POST /ai/ingest`（异步受理 → 解析 → 切片 → 落 SQLite → 回调 `#36`；真 md / docx / pdf 都验过）、`POST /ai/retrieve`、`POST /ai/chat`（SSE）、**`POST /ai/purge`（§4.6，删文档/删库时清切片，唯一要 `X-Internal-Token` 的接口）**、`GET /health`。**131 条单测 + 33 个变异**、真机验收 42 + 44 条，详见 `kb-ai/README.md` |
 | 检索的权限过滤落在**检索层** | ✅ BM25 索引**只建在可见候选集上**（先按 `kbIds` + `deptIds` 取候选，再建索引），不是"全库检索完再筛"。不只是防内容泄漏：**IDF 是语料统计量**，索引建在全库上会让"只有别的部门才有的词"压低 IDF，从而改变可见文档的得分与排序 —— 过滤不是事后丢几条能等价的东西。空范围两层 fail-closed |
 | `rank_bm25` 换成自己算的 BM25 | ✅ 它的 IDF 在 `df == N`（词出现在全部候选文档里，**在我们这儿是常态**）时为负，后果是**排序倒挂**（实测那篇命中的排在不命中之后）。改用 Lucene 口径 `ln(1 + (N-n+0.5)/(n+0.5))`（恒为正），于是 `score == 0 ⟺ 一个查询词都没命中` |
 | 问答接口 `POST /api/ai/chat`（SSE 流式，§3.6.5） | ✅ **两侧都实现了**（2026-10-16）。Java 侧 `AiProxyController` → `ChatStreamService`：鉴权 → 会话归属 → 算可见范围 → 落 user 消息 + assistant 占位行（拿到雪花 `messageId` 传给 Python，待定项 ⑭）→ 在请求线程上把 Python 的 SSE **原样搬字节**透传 → 边透传边解析 → 落库 assistant 消息 + 引用 + `last_message_at` + 检索日志。真机 **44 通过 / 0 失败 / 0 跳过**。**两条边界**：① 可见范围为空时 Java 自己产出拒答流（四帧、无 `stage`），其余流全由 kb-ai 产出；② 没接模型时**有召回的那一轮仍是流内 `error(40002)`** —— 那是**缺模型**，不是缺 embedding（⑮ 定案后 `auto` 不再在检索那一步死掉，见下一行）。接上模型后已能真答出内容，见下下行 |
@@ -264,11 +265,12 @@ curl --noproxy '*' http://127.0.0.1/api/health
 
 ## 验证脚本
 
-自动化部分：`cd kb-java && mvn test`，**475 条**（含 actuator 暴露面、登录限流、客户端 IP 解析、
+自动化部分：`cd kb-java && mvn test`，**479 条**（含 actuator 暴露面、登录限流、客户端 IP 解析、
 改密流程、知识库 CRUD、知识库授权、内部回调闸门、内部回调 `#36`/`#37`（30 条）、
 文档接口 `/api/doc`（41 条真 HTTP + 7 条桩）、
 **文档上传与下载（18 条真 HTTP + 2 条限额 + 10 条存储层单测）**、
 **删除时清对象文件（事务提交后，含 5 条 `AfterCommit` 单测）**、
+**删文档/删库清 kb-ai 切片（2 条 `AiClient` 契约 + 2 条 Service 接线断言）**、
 会话与检索调试 `/api/chat/sessions*`、`POST /api/ai/retrieve`（36 条真 HTTP + 6 条 JSON 编解码 +
 10 条代理短路/请求拼装 + 4 条权限方向）、
 **SSE 问答 `/api/ai/chat`（23 条真 HTTP + 11 条 tee 单测 + 8 条帧化单测）**、
@@ -290,7 +292,7 @@ curl --noproxy '*' http://127.0.0.1/api/health
 python tools/verify/http_matrix.py       # 9 条契约 × 直连后端/经 nginx 两个入口
 python tools/verify/internal_gate.py     # /internal/** 闸门 + #36/#37 契约，31 条通过 / 1 组跳过，× 直连后端 / 经 nginx
 python tools/verify/doc_api.py           # /api/doc 五个接口 40 条（含真库的 ON UPDATE 与 JSON 列），自建自清
-python tools/verify/doc_upload.py        # 上传→解析→回调→READY→检索→下载→删除清文件 整条链路 30 条（要 kb-ai 与后端都起），自建自清
+python tools/verify/doc_upload.py        # 上传→解析→回调→READY→检索→下载→删文档/删库清切片 整条链路 37 条（要 kb-ai 与后端都起），自建自清
 python tools/verify/chat_api.py          # /api/chat/sessions 四件套 + /api/ai/retrieve，39 条通过 / 1 条 SKIP（真库的 JSON 列与 ON UPDATE 在这验）
 python tools/verify/kb_stats.py           # §3.3.6 统计看板 + V4 迁移，48 条全通过，自建自清
 python tools/verify/user_ai_config.py    # 每用户 AI 配置 + V5 迁移，43 条全通过，自建自清（自己起本地上游桩，不打公网）
