@@ -22,9 +22,14 @@
        ★ 后一条比前一条重要：只验"能召回"的话，一个完全不做权限过滤的
          实现也能通过
     E. 下载：字节与上传的完全一致 + Content-Disposition 的 RFC 5987 编码
-    F. 清理：删文档、删库，核对真库回到 0 行，并断言**对象文件是 Java 自己删的**
-       ★ 这一条必须由被测代码负责：脚本若自己 os.remove，F2 就永远绿，
-         「删除留孤儿」这个缺口再也查不出来（2026-10-18 之前就是那样写的）
+    F. 删文档：kb-ai 那边的切片真的归零，而且**再问同一句话召不回来**
+       ★ 这一组钉的是"用户以为删干净了、其实还能被召回"（2026-10-19 补，
+         配套 kb-ai 的 POST /ai/purge）。切片数直接读 kb-ai 的 sqlite 数，
+         不走 /health 的全局计数 —— 那个数在多人共用一个 kb-ai 时没有区分度
+    G. 删库：整库切片一起清。**必须在 F 之后再传一份文档**，
+       否则库里本来就是 0 条，断言恒绿、等于在验自己造的 0
+    H. 收尾：真库回到 0 行。**这里不再断言"对象文件没了"** ——
+       那条挪到了 F4 / G4，因为混在一起时"删文档不删文件"这种缺陷会照样绿
 
 环境变量
 
@@ -33,7 +38,9 @@
     KB_STORAGE_ROOT   Java 的 kb.storage.root（**只用来断言"文件真在那"**）。
                       不传就跳过 B 组与 E 组的落盘断言，不猜 —— 猜错路径会让
                       "文件不存在"变成一条假 FAIL，而它看起来像上传坏了
-    KB_AI_DATA_DIR    kb-ai 的 KB_AI_DATA_DIR，用来核对"验的是不是那个库"
+    KB_AI_DATA_DIR    kb-ai 的 KB_AI_DATA_DIR。两处用途：核对"验的是不是那个库"，
+                      以及**直接数它的 sqlite**（C3 切片涨了、F2/G3 切片清了）。
+                      不传就跳过这几条 —— 不猜路径，猜错会变成"文件不存在"这种假 FAIL
     KB_ALLOW_DIRTY=1  允许在"不像临时目录"的 dataDir / storageRoot 上跑（默认拒绝）
 
 依赖：kb-ai 已起（KB_AI_INTERNAL_TOKEN 与 Java 的 kb.internal.token 一致、
@@ -85,13 +92,19 @@ KB_CODE_PREFIX = "e2e-upload-"
 CONTENT = "员工每年享有五天带薪年假，工作满三年后增加到十天。年假需提前三个工作日在系统中申请。\n"
 QUESTION = "员工每年有多少天年假？"
 
+# 第二份文档：只为"删库 → 整库切片清空"那一组造数据。
+# 第一份在 F 组已经被删掉了，那时库里的切片本来就是 0 ——
+# 拿它去验"删库把整库切片清了"等于在验自己造的 0，永远绿。
+SECOND_CONTENT = "差旅报销需在出差结束后十个工作日内提交，并附发票原件的扫描件。\n"
+SECOND_TITLE = TITLE_PREFIX + "差旅报销"
+
 # 【必须】本机注入了 HTTP_PROXY=http://127.0.0.1:10774，走代理打 127.0.0.1 会得到假 502
 _OPENER = urllib.request.build_opener(urllib.request.ProxyHandler({}))
 
 _passed, _failed, _skipped = [], [], []
 
 # 清理要用：拿到对象键才知道该删磁盘上哪个文件
-_state = {"kb_id": None, "oss_key": None}
+_state = {"kb_id": None, "oss_key": None, "oss_key2": None}
 
 
 def check(name, ok, detail=""):
@@ -217,6 +230,61 @@ def login(user=None, password=None):
 
 def stored_path_of(oss_key):
     return os.path.join(STORAGE_ROOT, oss_key.replace("/", os.sep))
+
+
+def ai_chunk_count(where, params=()):
+    """直接读 kb-ai 的 sqlite，数切片。返回 None = 读不到（调用方据此 SKIP）。
+
+    为什么不走 `/health` 的 `store.chunks`：那是**全局**计数，
+    本脚本要的是"这一篇文档 / 这一个库还剩几条"—— 全局数字在多人共用一个 kb-ai 时
+    毫无区分度，而"删了之后还是原来的数字"这种失败它根本看不出来。
+
+    直接开 sqlite 是安全的：kb-ai 用 WAL（`PRAGMA journal_mode=WAL`），
+    另一个进程只读不会挡住它写；我们也不写，所以不会有锁竞争。
+    但**不要**在这里加 `mode=ro`：WAL 库的只读连接要么得能建 `-shm`、
+    要么得带 `immutable=1`，两种情况都会在某些机器上直接打不开 ——
+    而"打不开"会被误读成"切片是 0 条"，那正好是这条断言要抓的假绿。
+    """
+    if not AI_DATA_DIR:
+        return None
+    db_file = os.path.join(AI_DATA_DIR, "kb.sqlite3")
+    if not os.path.isfile(db_file):
+        return None
+    try:
+        import sqlite3
+        conn = sqlite3.connect(db_file, timeout=5.0)
+        try:
+            row = conn.execute("SELECT COUNT(*) FROM chunk WHERE " + where, params).fetchone()
+            return int(row[0]) if row else 0
+        finally:
+            conn.close()
+    except Exception:  # noqa: BLE001  读不到就让调用方 SKIP，不编一个数字出来
+        return None
+
+
+def wait_doc_final(token, doc_id, timeout=90):
+    """轮询到一个终态（READY / FAILED）就返回。"""
+    deadline = time.time() + timeout
+    final = None
+    while time.time() < deadline:
+        _, raw, _ = call("/api/doc/%s/status" % doc_id, token=token)
+        final = (body_json(raw).get("data") or {}).get("status")
+        if final in ("READY", "FAILED"):
+            break
+        time.sleep(1.5)
+    return final
+
+
+def retrieved_doc_ids(token, question, extra=None):
+    """问一句话，返回召回到的 docId 列表；接口出错返回 None（与"召回为空"区分开）。"""
+    body = {"question": question, "topK": 5, "retrievalMode": "auto"}
+    body.update(extra or {})
+    status, raw, _ = call("/api/ai/retrieve", method="POST", token=token, body=body)
+    payload = body_json(raw)
+    if status != 200 or payload.get("code") != 0:
+        return None
+    segments = (payload.get("data") or {}).get("segments") or []
+    return [str(s.get("docId")) for s in segments]
 
 
 def main():
@@ -436,36 +504,100 @@ def main():
         else:
             skip("E5/E6 中文文件名编码", "拿不到 mysql 客户端")
 
+        # ---------------- F. 删文档：kb-ai 那边的切片必须一起消失 ----------------
+        # ★ 这一组补的是"用户以为删干净了、其实还能被召回"。
+        #   2026-10-19 之前 kb-ai 没有删除接口，Java 只能打一条 WARN 说"向量没清"；
+        #   现在 POST /ai/purge 落地了，删文档 / 删库都真的会清切片 ——
+        #   而这件事**只有这里能验**：H2 测不到 kb-ai，kb-ai 的单测看不见 Java 有没有调。
+        status, raw, _ = call("/api/doc/%s" % doc_id, method="DELETE", token=token)
+        check("F1 删文档返回 200 + code 0",
+              status == 200 and body_json(raw).get("code") == 0,
+              raw[:200].decode("utf-8", "replace"))
+
+        if AI_DATA_DIR:
+            left = ai_chunk_count("doc_id = ?", (str(doc_id),))
+            check("F2 ★ 删文档后 kb-ai 里这篇的切片归零", left == 0,
+                  "剩余切片=%s（None = 读不到 kb-ai 的库）" % left)
+        else:
+            skip("F2 kb-ai 切片清理", "不传 KB_AI_DATA_DIR")
+
+        # 检索这条比"数切片"更贴近用户感受：切片表清了、但检索走别的路径还能召回，
+        # 是另一种真实的坏法（比如候选集缓存没失效）。
+        ids = retrieved_doc_ids(token, QUESTION)
+        check("F3 ★ 删完再问同一句话，召不回这份文档",
+              ids is not None and str(doc_id) not in ids,
+              "docId=%s 召回=%s" % (doc_id, "接口出错" if ids is None else (ids or "空")))
+
+        if STORAGE_ROOT and oss_key:
+            check("F4 删文档也把对象文件删了（Java 自己删的，脚本不动手）",
+                  not os.path.isfile(stored_path_of(oss_key)), stored_path_of(oss_key))
+        else:
+            skip("F4 对象文件清理", "不传 KB_STORAGE_ROOT 或没拿到 oss_key")
+
+        # ---------------- G. 删库：整库切片一起清 ----------------
+        # 先探一次"能不能读到 kb-ai 的库"，读不到就整组跳过 ——
+        # 否则后面每条断言都会在 None 上做算术，红得毫无信息量。
+        probe = ai_chunk_count("kb_id = ?", (str(kb_id),)) if AI_DATA_DIR else None
+        if probe is None:
+            skip("G1-G4 删库清整库切片", "不传 KB_AI_DATA_DIR 或读不到 kb-ai 的库")
+        else:
+            payload2, ctype2 = multipart(
+                {"kbId": str(kb_id), "title": SECOND_TITLE},
+                "file", "e2e-purge.md", SECOND_CONTENT.encode("utf-8"))
+            status, raw, _ = call_raw("/api/doc/upload", method="POST", data=payload2,
+                                      token=token, headers={"Content-Type": ctype2})
+            doc2 = (body_json(raw).get("data") or {}).get("docId")
+            final2 = wait_doc_final(token, doc2) if doc2 else None
+            before = ai_chunk_count("kb_id = ?", (str(kb_id),))
+            check("G1 第二份文档 READY 且库里真有切片（不然 G3 是在验自己造的 0）",
+                  final2 == "READY" and isinstance(before, int) and before > 0,
+                  "status=%s 切片=%s docId=%s" % (final2, before, doc2))
+
+            if sql_ready() and doc2:
+                cols = cells("SELECT oss_key FROM kb_doc WHERE id = %s;" % int(doc2)) or []
+                _state["oss_key2"] = nv(cols[0]) if cols else None
+
+            status, raw, _ = call("/api/kb/%s?force=true" % kb_id, method="DELETE", token=token)
+            check("G2 删库（force）返回 200 + code 0",
+                  status == 200 and body_json(raw).get("code") == 0,
+                  raw[:200].decode("utf-8", "replace"))
+
+            after = ai_chunk_count("kb_id = ?", (str(kb_id),))
+            check("G3 ★ 删库后 kb-ai 里这个库的切片归零",
+                  isinstance(after, int) and after == 0,
+                  "删前=%s 删后=%s" % (before, after))
+
+            key2 = _state.get("oss_key2")
+            if STORAGE_ROOT and key2:
+                check("G4 删库时第二份文档的对象文件也删了",
+                      not os.path.isfile(stored_path_of(key2)), stored_path_of(key2))
+            else:
+                skip("G4 第二份文档的对象文件", "不传 KB_STORAGE_ROOT 或没拿到 oss_key")
+
     finally:
-        # ---------------- F. 清理 ----------------
+        # ---------------- H. 收尾核对 ----------------
         _cleanup_quietly(kb_id=kb_id)
         if sql_ready():
             left_doc = scalar("SELECT COUNT(*) FROM kb_doc WHERE title LIKE '%s%%';" % TITLE_PREFIX)
             left_kb = scalar("SELECT COUNT(*) FROM kb_info WHERE code LIKE '%s%%';" % KB_CODE_PREFIX)
-            check("F1 清理后真库回到 0 行（文档 / 知识库）",
+            check("H1 清理后真库回到 0 行（文档 / 知识库）",
                   nv(left_doc) in ("0", "") and nv(left_kb) in ("0", ""),
                   "docs=%s kb=%s" % (left_doc, left_kb))
         else:
-            skip("F1 清理核对", "拿不到 mysql 客户端")
+            skip("H1 清理核对", "拿不到 mysql 客户端")
 
-        # F2 必须在 _cleanup_quietly 之后、且脚本**不再自己删文件**才有意义：
-        # 它断言的是"Java 的 force 删库真的把对象文件清了"，不是"脚本打扫干净了"。
-        # 2026-10-18 之前这里是脚本手动 os.remove 的 —— 那种写法永远绿，
-        # 而磁盘其实一直在攒孤儿（lessons：清理动作与被测行为必须分开）。
-        oss_key = _state.get("oss_key")
-        if STORAGE_ROOT and oss_key:
-            stored = stored_path_of(oss_key)
-            gone = not os.path.isfile(stored)
-            check("F2 ★ 删库 force 级联把对象文件也删了（Java 自己删的，不是脚本代劳）",
-                  gone, stored)
-            if not gone:
-                # 兜底：断言红了也不能把垃圾留在磁盘上。但先记 FAIL，别让兜底掩盖问题。
-                try:
-                    os.remove(stored)
-                except OSError:
-                    pass
-        else:
-            skip("F2 对象文件清理", "不传 KB_STORAGE_ROOT 或没拿到 oss_key")
+        # 【这个 finally 里不再断言"对象文件没了"】那两条已经挪到 F4（删文档）与 G4（删库），
+        # 由被测代码负责删除、脚本碰都不碰。原先在这里断言过一次，但它把两条路径混成了
+        # 一条 —— 删文档不删文件、删库才删文件这种缺陷，它会照样绿。
+        # 现在这里只做**兜底清盘**（防垃圾），成功与否不影响任何断言结果。
+        for key in (_state.get("oss_key"), _state.get("oss_key2")):
+            if STORAGE_ROOT and key:
+                stored = stored_path_of(key)
+                if os.path.isfile(stored):
+                    try:
+                        os.remove(stored)
+                    except OSError:
+                        pass
 
     print("-" * 78)
     print("通过 %d / 失败 %d / 跳过 %d" % (len(_passed), len(_failed), len(_skipped)))
