@@ -315,6 +315,31 @@ export const aiConfigApi = {
   test: (data) => http.post('/api/user/ai-config/test', data),
 }
 
+/* ---------- 统计看板 /api/kb/stats（文档 3.3.6，2026-10-19 接入前端） ---------- */
+
+/**
+ * 这个接口的字段语义有几处**反直觉**，页面写错了不会报错、只会显示成错的数字：
+ *
+ * - `docCoverage / hitRate / rejectRate` 都是 **0~1 的小数**，不是百分比
+ *   （后端统一"四舍五入到 4 位小数"）。要显示就自己 ×100。
+ * - **`docCoverage` 与时间窗口无关**：它算的是"当前有多少文档是 READY"，
+ *   不是"这段时间里处理了多少"。所以换窗口时它不动是**对的**，别当成 bug 去"修"。
+ *   真正按窗口算的是 `hitRate / rejectRate / avgLatencyMs / p95LatencyMs / trend / topQueries`。
+ * - **范围永远是"我能看见的库"**：`kbId` 只是在这个范围里再收窄一次。
+ *   传一个无权访问的 `kbId` 拿到的是 `10003`（不是空数据）—— 空数据会让前端
+ *   分不清"这个库真没数据"和"我没权限"。
+ * - **没有任何可见库时是 `200` + 全 0 + 补零的 trend**，不是错误。
+ *   `docCoverage` 的分母为 0 时后端返回 `0` 而不是 `NaN`，所以页面上要把它显示成
+ *   "—/暂无文档"而不是"0%"（0% 会被读成"有文档但一篇没就绪"）。
+ */
+export const statsApi = {
+  /**
+   * GET /api/kb/stats  params: { kbId?, from?, to? }
+   * `from` / `to` 是 `yyyy-MM-dd`，**`to` 含当天**；都不传 = 近 7 天。
+   */
+  get: (params) => http.get('/api/kb/stats', { params }),
+}
+
 /* ---------- 骨架自检 ---------- */
 export const healthApi = {
   /** GET /api/health —— 免鉴权的存活探针，用来验证前后端接通 */

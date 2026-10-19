@@ -53,6 +53,16 @@ const routes = [
         meta: { title: '文档' },
       },
       {
+        // 统计看板（§3.3.6）。后端的 `GET /api/kb/stats` 早就通了，
+        // 界面上一直没有入口 —— 和文档页同一类缺口。
+        // 范围永远是"我能看见的库"，`?kbId=` 只是再收窄一次（不做 URL 同步：
+        // 这一页的核心是看趋势，切库不构成一个值得收藏/后退的导航动作）。
+        path: 'stats',
+        name: 'stats',
+        component: () => import('@/views/StatsView.vue'),
+        meta: { title: '统计看板' },
+      },
+      {
         path: 'chat',
         name: 'chat',
         component: () => import('@/views/ChatView.vue'),
