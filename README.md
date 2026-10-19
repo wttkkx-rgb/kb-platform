@@ -236,6 +236,7 @@ curl --noproxy '*' http://127.0.0.1/api/health
 | Java → Python 出站调用（`ai/AiClient`：ingest / retrieve / chat SSE） | ✅ 契约按文档 §4.1~§4.4 建好并验过（真起 HTTP 桩 + **真 kb-ai**）；出站带 `X-Trace-Id`。调用方：`/api/doc` 的读/写接口、`/api/ai/retrieve`、**`/api/ai/chat`（2026-10-16 接上，`AiClient.chat` 现在有真实调用方）**。`chat` 不自动重试（一旦开始往响应写字节，重发 = 用户看到重复内容） |
 | 文档元数据接口 `/api/doc`（列表 / 详情 / 状态 / 删除 / 重建索引） | ✅ 五个。列表按 `accessibleKbIds` 过滤 + `status`/`keyword` + 三种排序（`ORDER BY ..., id DESC` 兜底）；详情**不下发 `ossKey`**；状态接口带 ETag/304；删除需库 `WRITE` 且非终态拒（`30003`）；重建走 `status + index_version` 乐观锁 |
 | 文档上传 / 下载（§3.5.1 / §3.5.10） | ✅ **2026-10-18 落地**。`infra/storage` 抽象 + `LocalDiskStorage`（`file://` 是"没有 MinIO 也能验通"的接缝，代价是 kb-ai 必须同机）。上传顺序：权限 → 部门 → 文件名 → 后缀 → 大小 → `extraMeta` **全在写盘前**，然后一遍读算 MD5 → 落库 `PENDING` → 投递 `/ai/ingest`；**投递失败回滚（删文件 + 逻辑删记录 + `50002`）而不是标 `FAILED`** —— reindex 不重新投递，标了就是永远卡住。下载直接流字节（不是预签名 URL），`Content-Length` 用真实长度，`Content-Disposition` 双份 + `+`→`%20`。**`fastUpload` 恒 `false`**（跨库复用 MD5 是权限事故），**`.doc` 明确拒绝**（kb-ai 只解析 docx）。真机链路 30 条断言全过（含"删库 force 级联把对象文件也删了"） |
+| 前端统计看板页 `/stats`（§3.3.6：四张指标卡 + 每日请求量 + 按天明细 + 高频问题） | ✅ **2026-10-19 落地**（后端接口早就通了，界面同样一直没入口）。不引图表库（磁盘紧、为一张柱状图加 ~1MB 不值），用 CSS 高度画柱、tooltip 给逐日明细。三处**写错也不报错**的语义在注释与页面底部都写明了：三个比率是 **0~1 小数**（显示才 ×100）；**`docCoverage` 与时间窗口无关**（换窗口它不动是对的）；**分母为 0 时后端返 0**，所以 `0.0%` 也可能是"压根没文档"，接口没下发分母、页面不去猜。真机 `ui_stats.cjs` 22 条全过（页面字 = 接口值 ×100 = 库里那三行的真实统计，三方对齐） |
 | — 未实现：分片上传 3 个（§3.5.2~4）、切片原文（§3.5.11） | 卡在"本地磁盘没有多段上传"与"kb-ai 没有 `/ai/segment`"，**不占位也不返回假数据** |
 | 前端文档页 `/docs`（列表 / 按库与状态筛选 / 上传 / 下载 / 删除） | ✅ **2026-10-19 落地**。在此之前后端全通、界面上一个入口都没有。权限只能从**知识库列表**推（`DocVO` 不下发 `myPermLevel`）：`kbId → 那个库的 myPermLevel`，查不到当无权限。上传用 `DOM`-less 的 FormData 直传（**不手写 Content-Type**，否则丢 boundary）；下载**必须**走 `responseType: 'blob'` + `createObjectURL` —— `window.open` 带不上 `Authorization` 头，只会拿到 401 空白页；状态靠 2 秒轮询、**停止条件是后端给的 `finished`**，不是前端比 `status === 'READY'`；轮询定时器在 `onBeforeUnmount` 里清干净。**刻意不给「重建索引」入口**（§3.5.9 不投递，点了会从 FAILED 变 PENDING 然后永远停住，比失败更糟）。真机 `ui_doc.cjs` 31 条全过 |
 | 新增 `KbPermissionService` 的 **WRITE 档** | ✅ `canWrite` / `requireWrite`。与 `canRead`/`canManage` 共用同一份 `hasPermission`，不另写 SQL。**INTERNAL 库满足 READ 但不满足 WRITE**（公共库人人可读、不该人人可写） |
@@ -277,7 +278,7 @@ curl --noproxy '*' http://127.0.0.1/api/health
 `AiClient` 契约），全部走 H2 内存库，不依赖本机 MySQL。**出站契约、会话、AI 配置探测与 SSE 问答那几组会真起 HTTP 桩**
 （`com.sun.net.httpserver`，只监听回环地址、端口由系统分配），跑完即关。
 
-真机部分在 `tools/verify/` 下，十八个零依赖脚本（HTTP 状态码矩阵、改密流程、知识库 CRUD、
+真机部分在 `tools/verify/` 下，十九个零依赖脚本（HTTP 状态码矩阵、改密流程、知识库 CRUD、
 知识库授权、内部回调闸门、文档元数据接口、**文档上传与下载（真 kb-ai 串起来跑）**、会话与检索调试、统计看板、每用户 AI 配置、
 **kb-ai 的解析/切片/检索/回调/SSE 问答**、**Java 那条 `/api/ai/chat` 的 SSE 透传与落库**、
 用户/部门管理页、知识库页、未实现接口的页面提示、
@@ -301,6 +302,7 @@ python tools/verify/kb_authorize.py      # 授权 50 条，同样会动真库、
 node   tools/verify/ui_users.cjs         # 用户/部门管理页 37 条：真登录、真点、真建一个用户
 node   tools/verify/ui_kb.cjs            # 知识库页 60 条：两段式删除、跨字段校验、按权限显示按钮
 node   tools/verify/ui_doc.cjs           # 文档页 31 条：真上传（塞真文件）→ 轮询到 READY → 真下载（字节逐字比）→ 权限反向（要 kb-ai + 后端 + Vite 都起）
+node   tools/verify/ui_stats.cjs         # 统计看板 22 条：自建库 + 直接插 3 行检索日志，断言「页面字 = 接口值×100 = 库里那三行」
 node   tools/verify/ui_check.cjs         # 未实现接口在页面上是否被显示成「尚未实现」
 node   tools/verify/ui_401.cjs           # token 失效时是否当场跳登录页
 python tools/verify/static_proxy.py --root kb-web/dist   # 反向回退用的静态站
