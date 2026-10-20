@@ -164,7 +164,7 @@ KB_AI_APP=http://127.0.0.1:8123 KB_APP=http://127.0.0.1:8081 python tools/verify
 
 
 
-### `doc_api.py` —— `/api/doc` 的五个接口在真 MySQL 上（通过 40 / 0 跳过）
+### `doc_api.py` —— `/api/doc` 的五个接口在真 MySQL 上（通过 42 / 0 跳过）
 
 **2026-10-15 新增。** 为什么单开一篇而不是并进 `kb_crud.py`：那个脚本结尾会断言
 `kb_doc` 回到 0 行，而文档域的用例需要自己的靶子文档与两个知识库。
@@ -181,18 +181,36 @@ KB_APP=http://127.0.0.1:8082 python tools/verify/doc_api.py     # 后端在别�
   ——`{"k": 1}`，键与值之间多一个空格；H2 里这列退化成 `VARCHAR`，取回的是原样写进去的
   `{"k":1}`。所以"JSON 列收得下、也能原样取回"只在真库上成立（断言做的是
   `json.loads(extraMeta) == {"k": 1}`，不对字符串形状下结论）。
-- **★ `reindex` 之后 `updated_at` 真的被推前。** `KbDocMapper#resetForReindex` 是手写
-  UPDATE、`<set>` 里**刻意不列** `updated_at`，所以 MySQL 的
-  `ON UPDATE CURRENT_TIMESTAMP(3)` 会触发。实测
-  `2026-02-06 10:00:00.000 -> 2026-10-15 20:16:22.287`。
+- **★ `reindex` 之后 `updated_at` 真的被推前。** `KbDocMapper#resetForReindex` 与
+  `restoreAfterFailedReindex` 都是手写 UPDATE、`<set>` 里**刻意不列** `updated_at`，
+  所以 MySQL 的 `ON UPDATE CURRENT_TIMESTAMP(3)` 会触发。实测
+  `2026-10-20 20:02:39.481 -> 2026-10-20 20:02:43.316`。
   H2 对 `ON UPDATE` 的支持与 MySQL 不一致，这条**只有这里能验**。
 - **排序并列时靠 `, d.id DESC` 兜底。** 夹具故意留了两组 `updated_at` 相同的行，
   真库给出的次序是 `D4,D3` / `D5,D2`（并列组内 id 大的在前）—— 少了那句兜底，
   翻页时会出现"某一行出现两次、另一行不见了"。
 
+**D 组在 2026-10-20 重写过**（`reindex` 从"只改版本号"变成"真的投递"之后，原来的期望全失效了）：
+
+- 本脚本的前提是**只有 MySQL + Java**，没有 kb-ai。所以它把 D1 的 `oss_key` 指向一个
+  **不存在的文件** —— `LocalDiskStorage#fetchableUrl` 会先确认文件在，于是投递必然失败。
+  这不是偷懒：**补偿那条路径本来就极难制造**（要凑"Python 已受理但 Java 要回滚"的时机），
+  而一次不存在的文件就能稳定走到它。真正"重建成功 → 旧引用失效"的验收在 `doc_upload.py` 的 J 组。
+- 两条不同理由的 `30003` 分开验（"没有部门" vs "没有源文件"）。只验一条的话，
+  一个把两种拒绝写成同一句兜底话的实现也能过。
+- 补"被拒之后那一行一个字没动"：判断顺序必须在改数据之前，否则文档卡在 `PENDING` 上连重试都点不了。
+- 补"补偿之后还能再点"：靶子写成"这一次仍然走完整条路（还是 `50002`）"——
+  卡在 `PENDING` 的实现会回 `30003`、标 `FAILED` 的实现会回 `200`，两种都过不去。
+
+> ★ **踩到的坑：补 `dept_id` 的 UPDATE 必须把 `updated_at` 显式写回原值。**
+> `kb_doc.updated_at` 是 `ON UPDATE CURRENT_TIMESTAMP(3)`，SET 里不出现这一列时 MySQL
+> 会自动推成"现在"；而 A/B 组的排序断言全靠种子里那几个固定时间（02-01 / 02-05 / 02-06）。
+> 被推成今天之后，红了的现象是"列表次序不对"，跟"加了两列"看起来毫无关系。
+
 ⚠️ **会写库，但自建自清**：造 2 个知识库（`99100000001`/`99100000002`）、
-6 行文档（`9910000000001`~、`9910000000011`）、3 行切片、1 条授权，
-跑完按 id 段 `DELETE` 并核对四张表都回到 0 行。
+6 行文档（`9910000000001`~、`9910000000011`）、1 条授权，
+跑完按 id 段 `DELETE` 并核对三张表回到 0 行
+（第四张 `kb_doc_segment` 已在 V7 删掉）。
 
 > ★ **第一次跑失败过两条，红的是脚本的期望值、不是代码** —— 记录下来当范例：
 > ① `fileSize desc` 忘了加 `status` 过滤，5 行全出（500/400/300/200/100），
@@ -205,7 +223,7 @@ KB_APP=http://127.0.0.1:8082 python tools/verify/doc_api.py     # 后端在别�
 > ★ **中文 keyword 走 `urllib.parse.urlencode`**：查询串里的中文必须 percent-encode，
 > 直接拼进 URL 会让 `urllib` 抛异常。顺带这条也验了 utf8mb4 下的 `LIKE` 能搜到中文。
 
-### `doc_upload.py` —— 上传 → 解析 → 回调 → READY → 检索 → 删文档/删库清切片（两个服务串起来，通过 37 / 0 跳过）
+### `doc_upload.py` —— 上传 → 解析 → 回调 → READY → 检索 → 切片原文 → 重建索引 → 删文档/删库清切片（两个服务串起来，通过 51 / 0 跳过）
 
 **2026-10-18 新增。** `doc_api.py` 验的是"元数据侧"，它的靶子文档是**直接 INSERT 进库的**，
 从不经过 Python。这一篇要验的是**两个服务串起来的那条链路**：上传落盘 → 投递 `/ai/ingest` →
@@ -220,14 +238,39 @@ KB_STORAGE_ROOT=F:/temp/kb-e2e/storage KB_AI_DATA_DIR=F:/temp/kb-e2e/data \
   python tools/verify/doc_upload.py
 ```
 
-八组：**A** 前置（两个服务活着、`dataDir` 是环境变量显式告知的）、
+十组：**A** 前置（两个服务活着、`dataDir` 是环境变量显式告知的）、
 **B** 上传（响应字段 / 真库那一行 / 磁盘上那个文件，三处一致）、
 **C** 解析与回调（状态真到 READY、`chunk_count > 0`、kb-ai 的切片数真的涨了）、
 **D** 检索（有权的人召回得到 + **无权的人召回不到**，后者两个入口都验）、
 **E** 下载（字节逐字一致、Content-Length 精确、RFC 5987 中文名）、
+**I** 切片原文（§3.5.11，**实际执行位置在 E 之后**）、
+**J** 重建索引（新建的那一组，也在 E 之后）、
 **F** 删文档（**kb-ai 那边的切片归零** + 再问同一句话召不回 + 对象文件也没了）、
 **G** 删库（先传第二份文档 → 删库 → **整库切片归零**）、
 **H** 收尾（真库回到 0 行）。
+
+> ★ **编号不是执行顺序**：I / J 两组必须赶在 F 之前跑 —— F 会把这份文档删掉，
+> 删完就没有原文可查、也没法重建索引了。改脚本时别按字母序搬代码。
+
+> ★ **I 组（2026-10-20 新增，9 条）**：拿**检索真实召回的**那个 `segmentId` 去回查，
+> 不是脚本照格式拼一个 —— 拼出来的 ID 就算格式对，也可能压根不是这次命中的那一片。
+> 断的是：正文与检索时给的**逐字相同**、`headingPath` 等于 md 里那两级标题
+> （`员工手册 > 第二章 休假`，不是"某个非空字符串"）、`pageNo` 与 `score` 都是 `null`
+> （md 没有页；单独取原文没有检索上下文，填 0 会被显示成"相似度 0"）、
+> 串号 ID 给 `10001`、失效版本给 `10004` **而不是 40002**、无权账号给 `10003`。
+>
+> 为此把正文夹具改成了带两级 `#` 标题的 md —— `heading_path` 只有真解析过带层级的文件
+> 才有值，纯正文的 md 它恒为 `NULL`，那时断言"非空"必然红、断言"可以为空"什么都没验。
+
+> ★ **J 组（2026-10-20 新增，5 条）**：重建索引**真的重新解析了一遍**（又推到 READY）、
+> 新 `segmentId` 里带新版本号（`…-1-0` → `…-2-0`）、**上一版的 `segmentId` 失效**、
+> 新版本原文能回查。这是"删表 + reindex 真的投递"的**正面证据** ——
+> `doc_api.py` 那边故意让投递失败去验补偿，成功那条路只能在有真接缝的地方验。
+
+> ★ **B7 从 `status == "PENDING"` 改成了 `status in (PENDING, READY)`**（2026-10-20）。
+> 本机 kb-ai 快到在脚本查库之前就回调完了 —— "刚上传那一行还是 PENDING"是个
+> **观察不到的中间态**，断言它只会随机器快慢时红时绿（实测这一轮查到的是 READY，
+> 上一轮是 PENDING）。"上传返回时确实还没解析完"由 B2 钉住，那是**接口返回值**，没有竞态。
 
 > ★ `F2/F3` 补的是"用户以为删干净了、其实还能被召回"（2026-10-19，配套 kb-ai 的 `POST /ai/purge`）。
 > **切片数直接读 kb-ai 的 sqlite**（`SELECT COUNT(*) FROM chunk WHERE doc_id = ?`），
@@ -751,6 +794,13 @@ E 轮询到终态 / F 下载 / G 权限反向（只读账号）/ H 删除 / I �
 > 名叫 `xxx.txt`、内容是 `{"code":10004,...}` 的假文件。要让它变红，
 > 得同时删掉那句判断**且**让后端返回 200+JSON，缺一不可。
 
+> ★ **收尾必须物理清盘（2026-10-20 补的 `purgeRows`）**：`DELETE /api/kb/{id}?force=true`
+> 是**逻辑**删除（`deleted=1`，行还在），所以每跑一次这里就留一行 `kb_info`。
+> 而 `kb_crud.py` / `kb_authorize.py` 收尾是拿**全表计数**当"清干净"的判据的，
+> 于是跑过几次界面验证之后那两个脚本开始报"三张 kb 相关表回到 0 行"失败 ——
+> 现象像"后端删除坏了"，真正的原因在这里。实测积了 **10 行** `kbuidoc` / `kbstatui`。
+> 清理条件写死为 `code` 精确匹配 + `deleted = 1`，**不按名字前缀删**（这个脚本连的是开发库）。
+
 ### `ui_stats.cjs` —— 统计看板（22 条：页面 = 接口 = 库，三方对齐）
 
 **2026-10-19 新增。** `kb_stats.py` 已经把后端 48 条验穿了，这一篇不重复验接口，
@@ -856,7 +906,7 @@ git checkout HEAD -- kb-web/src/api/http.js kb-web/src/router/index.js
 - `kb_crud.py` 依赖四件事，任一条变了它就会在**第 0 步基线**就红：
   ①V3 种子里的 `admin` / `zhangsan` / `lisi` 还在且密码是 `admin123456`；
   ②`/api/kb` 的五个路径与 `ResultCode` 映射没改；
-  ③`kb_info` / `kb_grant` / `kb_doc` / `kb_doc_segment` 四张表**开着头是 0 行**
+  ③`kb_info` / `kb_grant` / `kb_doc` 三张表**开着头是 0 行**
   （不是 0 行说明上次没清干净，或有人在用这个库）；
   ④本机能起 nginx。第 ⑦⑧ 节会自动判 `SKIP` 而不是 FAIL。
 - `kb_authorize.py` 依赖三件事，任一条变了它就会在**第 0 步基线**或**第 1 步建库**就红：
@@ -977,7 +1027,7 @@ rm -rf kb-web/dist-old tools/verify/.out
 
 ```bash
 "D:/MySQL/Server/bin/mysql.exe" -uroot -p1234 --default-character-set=utf8mb4 -N -B \
-  -e "DELETE FROM kb_platform.kb_doc_segment; DELETE FROM kb_platform.kb_doc; \
+  -e "DELETE FROM kb_platform.kb_doc; \
       DELETE FROM kb_platform.kb_grant; DELETE FROM kb_platform.kb_info; \
       DELETE FROM kb_platform.ai_retrieval_log; DELETE FROM kb_platform.chat_message; \
       DELETE FROM kb_platform.chat_session; \

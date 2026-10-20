@@ -63,10 +63,10 @@ app/
   store/            db.py（SQLite：chunk 表 + visible_rows + purge_kb）+ bm25.py（打分本体）
   ingest/           parse.py（pdf/docx/md/txt）→ chunk.py（切片）→ service.py（编排 + 回调）
   chat/             pipeline.py：产出 (事件名, payload) 二元组，**不碰字节**（帧化归 sse.py）
-  api/              ingest.py / retrieve.py / chat.py / purge.py 四个 router
+  api/              ingest.py / retrieve.py / chat.py / purge.py / segment.py 五个 router
   main.py           create_app()：日志、traceId 中间件、建表、挂路由、/health
-tests/              131 条单测（见「测试」）+ llm_stub.py（薄壳，真桩在 tools/verify/lib/）
-tools/              mutate_purge.py：/ai/purge 的 5 个变异（改一处 → 跑指定用例 → 还原并逐字节比对）
+tests/              136 条单测（见「测试」）+ llm_stub.py（薄壳，真桩在 tools/verify/lib/）
+tools/              mutate_purge.py / mutate_segment.py：变异脚本（改一处 → 跑指定用例 → 还原并逐字节比对）
 ```
 
 > `retrieval.py` 是单独抽出来的一层，理由很具体：抄第二份的代价不是"多几个字"，
@@ -164,12 +164,34 @@ X-Internal-Token: <与 Java 的 kb.internal.token / KB_AI_INTERNAL_TOKEN 一致>
 | `kbId` **必填**，即使只删一个文档 | 双条件收窄。原先只有 `purge_document(db_path, doc_id)`（只按 doc_id），那是个跨库口子 —— 同一个 docId 出现在两个库里会一起清掉。docId 是雪花号、眼下全库唯一，但"目前撞不上"不能写进契约 |
 | `docIds` **省略 ≠ 空数组** | 省略 = 整库；`[]` = **一行都不删**。反了就是"Java 传个空数组，把那个库还活着的文档一起清掉"，症状是"删一个文档，整个库都搜不到了"，而接口 200、日志一句正常 |
 | **幂等** | 删不到任何行也是 `0/0` + `200`，不报 404。调用点在 Java 的 `AfterCommit` 里、失败只记日志，重试是唯一补救手段 —— 报 404 会让每轮重试都失败一次，把真故障埋掉 |
-| 鉴权只加在这里 | `ingest`/`retrieve`/`chat` 都不要求。闸门罩在"会造成后果"的入口上（删错没有撤销手段），与 Java 侧 `InternalTokenFilter` 只罩 `/internal/**` 同一个思路 |
+| 鉴权只加在这里 | `ingest`/`retrieve`/`chat`/`segment` 都不要求。闸门罩在"会造成后果"的入口上（删错没有撤销手段），与 Java 侧 `InternalTokenFilter` 只罩 `/internal/**` 同一个思路 |
 | 40001 之外不降级 | 查库出错照常 500，让 Java 记一条能搜到的 ERROR。吞掉只会得到"文档删了、切片还在、日志一个字都没有" |
 
 删库为什么也调它：库在 Java 侧被逻辑删除后不在 `accessibleKbIds` 里，切片天然被
 `kb_id IN (...)` 过滤 —— 检索上确实不漏，但那是靠另一处条件碰巧挡住，行还占着磁盘。
 两种删除都清，代价只是一次 HTTP。
+
+### `GET /ai/segment/{segmentId}`（§4.7，2026-10-20）
+
+按 ID 取单个切片原文。补的是"Java 侧没有切片表了"之后那个洞（`kb_doc_segment` 在 V7 删掉）。
+
+```
+GET /ai/segment/2112514461881671682-2-0
+→ 200 {"segmentId":"…-2-0","docId":"…","docTitle":"E2E-年假制度",
+       "headingPath":"员工手册 > 第二章 休假","pageNo":null,
+       "content":"员工每年享有五天带薪年假，工作满三年后增加到十天。…"}
+→ 404 {"error":"segment_not_found","message":"切片不存在：…（可能已被重建索引或删除）","traceId":"…"}
+```
+
+| 口径 | 为什么 |
+|-|-|
+| **不做权限过滤** | 可见性判定只能有**一个入口**，在 Java 的 `VisibleScopeResolver`。这里再判一次 = 两套规则迟早漂移，而且它手上没有 `kb_grant`（那是 Java 的表） |
+| **不做可见性二次筛选** | `visible_rows` 会把候选集先建再筛，那是检索的路径。按主键取一行没有"候选集"这回事，套上去等于为一条记录扫十万行 |
+| **404，不回空正文** | 回 `content: ""` 会让前端显示"这段是空的"，用户以为文档没内容；真相是这条引用已经过期（重建索引或删除都会让旧 ID 失效） |
+| **只按 `segment_id` 精确查** | 不做前缀 / LIKE。`doc-1-1-0` 与 `doc-1-1-01` 是两段，`LIKE 'doc-1-1-0%'` 两条都命中 —— 而 Java 那边是拿前缀判归属的，两边规则必须对得上：Java 判"前缀带横杠"，这里判"完全相等" |
+| 不要 `X-Internal-Token` | 读接口加一道 token 只是多一个"配错就整条链路 401"的失败点。闸门只罩 `purge` |
+
+`score` / `pageNo` 都不填假值：前者要检索上下文，后者 md / docx 本来就没有页。
 
 ### `GET /health`
 
@@ -350,20 +372,23 @@ embedding 没接就报 503，不悄悄用 BM25 顶替：后者会让"我要的�
 - ⑭ **`§3.6.5` 的 `start.messageId` 没有下来的通道** —— kb-ai 已按"可选 `messageId`"实现
   （传了就回显、不传才自己造一个并记 WARNING），等 `§4.3` 补这个字段。同类的还有 `temperature`。
 - `aclDeptIds` 到底怎么算（现在只存不用于过滤，按 §4.2 原文用 `dept_id in [...]`）。
-- segments 的 `segmentId` 归属（现在是 Python 生成的确定性 `docId-版本-序号`）。
+- ~~segments 的 `segmentId` 归属~~ → **已定案（2026-10-20）**：就是 Python 生成的
+  确定性 `docId-版本-序号`，Java 侧不再有自己的切片 ID（`kb_doc_segment` 已删）。
 - `#36` 的 `costMs` 落点（Java 的 `kb_doc` 没有对应列）。
-- `#36` 要不要回传 `segmentId` 列表（取决于① `kb_doc_segment` 由谁写）。
+- ~~`#36` 要不要回传 `segmentId` 列表（取决于① `kb_doc_segment` 由谁写）~~ → **不需要了**：
+  ① 走的是"删表"那条路，Java 不再写切片元数据；要正文时按 ID 单独取（§4.7 `/ai/segment`）。
 
 ## 测试
 
 ```bash
-# 单测（131 条，走真实 FastAPI TestClient + 本地桩 Java + 本地 OpenAI 兼容桩，不 mock 被测代码）
+# 单测（136 条，走真实 FastAPI TestClient + 本地桩 Java + 本地 OpenAI 兼容桩，不 mock 被测代码）
 C:\Users\ASUS\.workbuddy\binaries\python\envs\default\Scripts\python.exe -m pytest -q
 # 注意：pytest.ini 里已经有 -q，命令行再加一个 -q 就是 -qq，**汇总行会被吞掉**
 # （表现是"只有一排点、不知道过了几条"）。要计数就别再传 -q。
 
-# 变异验证（`/ai/purge` 那 5 个）。脚本自己改一处、跑指定用例、还原并逐字节比对原文
+# 变异验证（各 5 个）。脚本自己改一处、跑指定用例、还原并逐字节比对原文
 C:\Users\ASUS\.workbuddy\binaries\python\envs\default\Scripts\python.exe tools/mutate_purge.py
+C:\Users\ASUS\.workbuddy\binaries\python\envs\default\Scripts\python.exe tools/mutate_segment.py
 
 # 真机验收（要 kb-ai 已起；D 组要真 Java 后端，缺了就 SKIP 不算失败）
 python tools/verify/kb_ai_live.py
@@ -374,13 +399,19 @@ python tools/verify/kb_ai_live.py
 - **断言要能变红**。每条关键断言都配了一个"把实现改坏一处"的变异，改坏后它必须红。
   写新断言时先问"改成什么它会红"——答不上来就说明它只是一句注释。
   `/ai/chat` 那一轮造了 **15 个变异**，⑮（`auto` 由谁挑）**5 个**，
-  LLM 实现类那一轮 **8 个**，`/ai/purge` **5 个**；每个都有对应用例变红、还原后 **131/131** 全绿。
+  LLM 实现类那一轮 **8 个**，`/ai/purge` **5 个**，`/ai/segment` **5 个**；
+  每个都有对应用例变红、还原后 **136/136** 全绿。
   其中"能力齐了之后 `auto` 自动改走 `hybrid`"那一条，靠的是**分支特有的错误码**
   （`vector_not_implemented`）而不是看日志 —— 响应体里看不出版本用了哪条通道，
   但两条路的失败长得完全不一样。
   `purge` 那 5 个是：去掉 `kb_id` 条件 / 空数组退化成整库 / 摘掉 token 闸门 /
   不做 `encode`（非 ASCII 头会 500）/ 不丢分词缓存。脚本在 `tools/mutate_purge.py`，
   **它自己还原整份快照** —— 跑的时候别同时改被测文件，会被静默冲掉（LESSONS 82）。
+  `segment` 那 5 个是：`= ?` 改成前缀 `LIKE ? || '%'` / `if row is None` 恒假 /
+  `headingPath` 填成 docTitle / `pageNo` 填成 1 / 分数填 0.0。
+  **其中第一个第一次跑没变红**，原因是夹具顺序：SQLite 全表扫按 rowid（插入顺序）返回，
+  先插短 ID 时前缀匹配碰巧命中正确那一行。改的是**用例**（先插长的），不是变异 ——
+  这条记在这里，因为它说明"变红"这件事本身也要被验证。
 - **别只断言结果，要断言机制**。例如 fail-closed 有 api 与存储两层，
   变异验证发现"只破坏一层时端到端断言照样绿"（SQLite 容忍 `IN ()`，自己就返回 0 行），
   所以两层各自有一条直接断言（`test_empty_kb_ids_does_not_even_touch_the_store`、
