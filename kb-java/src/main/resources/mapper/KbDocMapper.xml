@@ -191,6 +191,32 @@
     </update>
 
     <!--
+      resetForReindex 的反向补偿：投递解析任务失败时把文档退回重建之前那一版。
+
+      为什么要有这条语句（而不是"失败了就停在 PENDING"）：guardNotBusy 只放行终态，
+      停在 PENDING 的文档连重建索引都点不了 —— 那是死胡同，不是"稍等一下"。
+
+      WHERE 里两个乐观锁条件不能少：只有"状态还是刚写进去的 PENDING、版本还是刚写进去的
+      新版本"时才回退。否则说明这中间有人动过这行（并发删除、野生回调），
+      硬写回去会覆盖别人的结果；此时更新 0 行，Service 打 ERROR 交给人看。
+
+      <set> 里同样不写 updated_at，让数据库的 ON UPDATE 真的推前它（见文件头第 2 条）。
+    -->
+    <update id="restoreAfterFailedReindex">
+        UPDATE kb_doc
+        <set>
+            status = #{status},
+            index_version = #{indexVersion},
+            chunk_count = #{chunkCount},
+            error_message = #{errorMessage},
+        </set>
+        WHERE id = #{id}
+          AND deleted = 0
+          AND status = #{expectStatus}
+          AND index_version = #{expectIndexVersion}
+    </update>
+
+    <!--
       删库时取"要清哪些文件"。只有删库级联会用它（单个删文档在 Service 里已经读到实体了）。
 
       三条条件都不能少：

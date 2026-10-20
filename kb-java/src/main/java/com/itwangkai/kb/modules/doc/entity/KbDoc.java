@@ -16,11 +16,12 @@ import java.time.LocalDateTime;
  * <p>文件实体在对象存储（{@code oss_key} 只是 bucket 内的对象键，对外一律发预签名 URL，
  * 见 §3.5.10），本表只存元数据。切片正文也不在这里 —— 在向量库（§5.5 三条红线）。
  *
- * <p><b>本类当前唯一的调用方是 {@code #36} 的 ingest 回调</b>（{@code modules/internal}）。
- * 上传 / 列表 / 详情 / 删除 / 重建索引属 Step 3 的 {@code /api/doc}，还没实现，
- * 所以 {@code fileMd5}、{@code ossKey}、{@code pageCount}、{@code ocr}、
- * {@code headingPathCount}、{@code tags}、{@code extraMeta} 这些列现在<b>没有写入方</b> ——
- * 它们的来源是上传表单与解析结果，见待定项 ⑨。先按表结构如实映射，不做取舍。
+ * <p><b>这个实体的调用方</b>：{@code #36} 的 ingest 回调、{@code /api/doc} 的上传 / 删除 /
+ * 重建索引 / 下载，以及 {@code modules/kb} 的删库级联。所以下面这些列<b>已经不只是
+ * "如实映射"</b>：{@code fileMd5}、{@code ossKey}、{@code deptId}、{@code tags}、
+ * {@code extraMeta} 都有写入方；{@code pageCount} / {@code ocr} /
+ * {@code headingPathCount} 仍然<b>没有写入方</b>（{@code #36} 只带 {@code chunkCount}，
+ * 见待定项 ⑨），读出来恒为默认值 —— 前端拿到 {@code 0} 不代表"解析出 0 个标题"。
  */
 @Data
 @TableName("kb_doc")
@@ -38,6 +39,20 @@ public class KbDoc {
     private Long id;
 
     private Long kbId;
+
+    /**
+     * 文档归属部门 → {@code sys_dept.id}（V6 新增）。
+     *
+     * <p><b>它存在的唯一理由是"重建索引"</b>：{@code /ai/ingest} 的 {@code deptId} 必填，
+     * 上传时取"当前登录人的部门"，而重建索引必须沿用文档<b>原来的</b>归属 ——
+     * 拿操作者的部门顶替，一份研发部的文档被市场部的人重建一次就换进了市场部的可见范围。
+     * 详见 V6 迁移文件的头部注释。
+     *
+     * <p>{@code null} = V6 之前上传的历史文档，<b>不能重建索引</b>
+     * （{@code DocServiceImpl#reindex} 会在动任何数据之前拒绝，并提示重新上传）。
+     * 不允许在这里写一个"兜底部门"：那是往放宽可见范围的方向猜。
+     */
+    private Long deptId;
 
     /** 展示标题，默认取文件名 */
     private String title;

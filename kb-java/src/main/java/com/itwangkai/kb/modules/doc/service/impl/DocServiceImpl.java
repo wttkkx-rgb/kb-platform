@@ -75,18 +75,19 @@ import java.util.UUID;
  * 展示字段没有对应的批量 Service 接口（{@code KbService} 没有 idToName 之类的方法）。
  * 这个不对称是有意的，不是忘了：**能走 Service 的走 Service，只为展示用的只读名字才 JOIN**。
  *
- * <p><b>3. 重建索引（{@code reindex}）只完成了元数据侧那一半。</b>
- * 见 {@link #reindex} 里的 WARN —— 这一点绝不能让人误以为"点了就真的会重建"。
+ * <p><b>3. 上传与重建索引都会真的投递解析任务（{@code /ai/ingest}）。</b>
+ * 重建索引这条<b>直到 2026-10-19 才通</b>：它要沿用文档<b>原来的</b>部门归属，
+ * 而那个值当初没有任何一列记着（{@code kb_doc} 没有 {@code dept_id}，
+ * {@code kb_doc_segment.dept_id} 也没有写入方，待定项 ①），于是只能"改版本号不投递"，
+ * 文档从 {@code FAILED} 变 {@code PENDING} 然后永远停住 —— 比直接失败更糟。
+ * V6 给 {@code kb_doc} 补了 {@code dept_id} 之后才真的能重建，代价是
+ * <b>V6 之前上传的文档（{@code dept_id IS NULL}）不能重建索引</b>，得重新上传。
  *
- * <p><b>4. 上传（{@code upload}）会把解析任务真的投递出去，重建索引暂时不会。</b>
- * 两者的差别不是"漏了"，而是<b>缺一个数据</b>：投递需要 {@code deptId}
- * （切片元数据里的权限过滤字段，缺了 kb-ai 会直接拒绝），上传时它来自
- * "当前登录人的部门"；而重建索引要<b>保持文档原来的部门归属</b>，那个值
- * <b>现在库里没有</b> —— {@code kb_doc} 没有 {@code dept_id} 列，
- * {@code kb_doc_segment.dept_id} 也没有任何写入方（待定项 ①）。
- * 拿"操作者的部门"顶替它，会让一份研发部的文档在被市场部的人重建之后
- * 悄悄换到市场部的可见范围里 —— 那是权限错乱，不是精度损失。
- * 所以 {@link #reindex} 宁可不投递，把这件事显式记在 WARN 里。
+ * <p><b>4. 两者都不是事务性操作，靠显式补偿收敛。</b>
+ * {@code upload} 失败时删文件 + 逻辑删刚插的那行；{@code reindex} 失败时把文档退回
+ * 重建之前那一版。共同的理由是"方法体里有外部 HTTP 调用，不该放在事务里"，
+ * 而在这个场景下<b>回滚甚至是有害的</b>（Python 已受理但 Java 回滚 → 回调被判成
+ * 版本不存在而丢弃 → 文档卡住）。详见 {@link #reindex} 的方法注释。
  */
 @Slf4j
 @Service
@@ -309,8 +310,36 @@ public class DocServiceImpl implements DocService {
         }
     }
 
+    /**
+     * 重建索引（§3.5.9）：版本 +1、把文档推回 {@code PENDING}，并<b>真投递一次</b>
+     * {@code /ai/ingest}。
+     *
+     * <p><b>这个方法在 2026-10-19 之前是"只改元数据、不投递"的</b>，因为投递需要文档
+     * <b>原来的</b> {@code dept_id}，而那个值库里没有（{@code kb_doc_segment} 也没写入方，
+     * 待定项 ①）。结论是文档从 {@code FAILED} 变 {@code PENDING} 然后永远停住 ——
+     * 比直接失败更糟。V6 给 {@code kb_doc} 补了 {@code dept_id} 之后这条路才通。
+     *
+     * <p><b>没有 {@code @Transactional}</b>，两个理由（与 {@code #upload} 同源）：
+     * <ol>
+     *   <li>方法体里有一次外部 HTTP 调用，最坏等满 {@code kb.ai.read-timeout}（60s）。
+     *       放进事务等于让一个数据库连接被占住一分钟，十来个并发就能把连接池耗光。</li>
+     *   <li><b>回滚在这里是有害的</b>。如果 Python 已受理、而事务随后因为别的原因回滚，
+     *       结果就是"Python 在处理第 N+1 版、Java 库里还是第 N 版" —— 那条回调会被
+     *       版本判据当成 {@code UNKNOWN_VERSION} 丢掉，文档卡在 {@code PENDING}。
+     *       显式补偿（{@link #compensateReindexFailure}）比隐式回滚可控。</li>
+     * </ol>
+     * 而数据库这边只有<b>一条</b> UPDATE，它本身就是原子的，加事务不会更安全。
+     *
+     * <p><b>判断顺序不能换</b>：
+     * <ol>
+     *   <li><b>投递的前提数据</b>（{@code dept_id} / {@code oss_key}）→ 缺了先拒绝。
+     *       必须排在改数据之前：先把状态推成 {@code PENDING} 再发现"没法投递"，
+     *       文档就卡死了（{@code guardNotBusy} 不放行非终态）。</li>
+     *   <li><b>条件更新</b>（乐观锁）→ 0 行说明并发改动，直接失败。</li>
+     *   <li><b>投递</b> → 失败则补偿回重建之前那一版。</li>
+     * </ol>
+     */
     @Override
-    @Transactional
     public ReindexVO reindex(Long id) {
         LoginUser current = UserContext.require();
         DocStatusRow row = requireRow(id);
@@ -318,11 +347,36 @@ public class DocServiceImpl implements DocService {
 
         guardNotBusy(row, "重建索引");
 
+        // ---- 1. 投递的前提数据，在动任何数据之前全部校验 ----
+        // 这里单独查一次实体，而不是给 DocStatusRow 加列：那个窄视图服务
+        // 2 秒一次的轮询（§3.5.7），给它加 oss_key 等于多开一条泄露路径
+        // （详情接口刻意不查这一列，同一个理由）。重建索引是低频操作，多一次查询无所谓。
+        KbDoc doc = kbDocMapper.selectById(id);
+        if (doc == null) {
+            // requireRow 刚查过，走到这里说明这中间被并发删除了。按"不存在"处理，与其它接口一致。
+            throw new BizException(ResultCode.NOT_FOUND, "文档不存在：" + id);
+        }
+        if (doc.getDeptId() == null) {
+            // V6 之前上传的历史文档。**绝不能拿操作者的部门顶替** —— 那会把文档悄悄挪进
+            // 另一个部门的可见范围（权限错乱，不是精度损失）。也不能"只改版本号不投递"：
+            // 文档会停在 PENDING 且无人处理，用户连重试都点不了。
+            throw new BizException(ResultCode.DOC_STATUS_ILLEGAL,
+                    "这份文档上传时没有记录部门归属（早期版本），无法重建索引。请重新上传该文件。");
+        }
+        if (!StringUtils.hasText(doc.getOssKey())) {
+            // 历史上传只完成一半的行：库里有点记录、磁盘上没有字节。
+            // 投递出去 kb-ai 也只会在取文件那一步失败，不如现在就拒绝并说清楚。
+            throw new BizException(ResultCode.DOC_STATUS_ILLEGAL,
+                    "这份文档没有可读取的源文件（上传未完成），无法重建索引。请重新上传该文件。");
+        }
+
         int currentVersion = row.getIndexVersion() == null ? DEFAULT_INDEX_VERSION : row.getIndexVersion();
         int newVersion = currentVersion + 1;
 
-        // 条件更新（status + index_version 做乐观锁）。返回 0 行 = 在"读出来"和"写回去"之间
-        // 状态已经被改走了，对方很可能就是另一个并发到达的重建请求或一条回调。
+        // ---- 2. 先把元数据推到新版本，再投递 ----
+        // 顺序不能反：Python 收到任务会**立刻**回一条带 indexVersion 的回调，而
+        // DocIngestServiceImpl 的判据是"版本不等即丢弃"。先投递的话库里还是旧版本，
+        // 那条回调会被判成 UNKNOWN_VERSION 丢掉，文档就永远停在 PENDING 了。
         int updated = kbDocMapper.resetForReindex(
                 id, row.getStatus(), row.getIndexVersion(), newVersion, DocStatus.PENDING.name());
         if (updated == 0) {
@@ -332,22 +386,65 @@ public class DocServiceImpl implements DocService {
                     "文档状态刚刚被改变，请刷新后重试");
         }
 
-        int segDeleted = kbDocMapper.deleteSegmentsByDocId(id);
-
-        log.info("重建索引（元数据侧）docId={} kbId={} 版本 {} -> {} 清掉旧切片元数据 {} 行 操作者={}",
-                id, row.getKbId(), currentVersion, newVersion, segDeleted, current.id());
-
-        // 【本接口最重要的一条日志】§3.5.9 的语义是"先按 doc_id 删除旧向量再写入新向量"，
-        // 而"投递解析任务"这一步现在做不到 —— infra/mq 没建、kb-ai 没建、连 OSS 都没有
-        // （投递要用 fileUrl，那是 OSS 预签名地址）。
-        // 所以文档会**停在 PENDING 且没有任何人在处理它**，直到投递链路接上。
-        // 这不是"暂时的小瑕疵"：一个停在 PENDING 的文档在前端看起来就是"正在解析"，
-        // 不把这件事说清楚，排查的人会一直去 Python 侧找一个根本不存在的问题。
-        log.warn("重建索引**没有投递解析任务**（infra/mq 与 infra/oss 均未接入，待定项 ⑩）："
-                + "docId={} 已被置为 {} / 版本 {}，但不会有任何服务来处理它。"
-                + "投递链路接上之后，这里要补一次 AiClient.ingest 调用。", id, DocStatus.PENDING, newVersion);
+        // ---- 3. 投递解析任务 ----
+        // 【这一行只在内存里改，不落库】buildIngestReq 读的是 doc.getIndexVersion()，
+        // 而 doc 是第 1 步查出来的**旧行**（版本还是 N）。新版本号已经由
+        // resetForReindex 写进库了，这里把它同步到内存对象上，否则投递出去的
+        // indexVersion 是 N —— Python 的回调也会带 N，被版本判据当旧版本丢掉。
+        doc.setIndexVersion(newVersion);
+        try {
+            KbDetailVO kb = kbService.detail(row.getKbId());
+            AiIngestResp resp = aiClient.ingest(buildIngestReq(doc, kb, current, doc.getDeptId()));
+            if (resp == null || !Boolean.TRUE.equals(resp.getAccepted())) {
+                // accepted = false 是**正常响应**（kb-ai 可能因为版本重复而拒收），
+                // 但对我们来说这次重建就是没开始 —— 没有人在处理这份文档。
+                throw new BizException(ResultCode.MQ_SEND_FAILED, "解析任务未被受理，请稍后重试");
+            }
+            log.info("重建索引已投递 docId={} kbId={} deptId={} 版本 {} -> {} taskId={} 操作者={}",
+                    id, row.getKbId(), doc.getDeptId(), currentVersion, newVersion,
+                    resp.getTaskId(), current.id());
+        } catch (RuntimeException e) {
+            compensateReindexFailure(id, row, currentVersion, newVersion, e);
+            if (e instanceof BizException biz && biz.getResultCode() == ResultCode.MQ_SEND_FAILED) {
+                throw biz;
+            }
+            throw new BizException(ResultCode.MQ_SEND_FAILED, "解析任务投递失败，请稍后重试");
+        }
 
         return new ReindexVO(DocConverter.str(id), DocStatus.PENDING.name(), newVersion);
+    }
+
+    /**
+     * 重建索引投递失败后的补偿：把文档退回重建之前那一版。
+     *
+     * <p><b>不补偿的后果是死胡同</b>：{@code guardNotBusy} 只放行终态，停在
+     * {@code PENDING} 的文档连重建索引都点不了，而没有任何服务在处理它。
+     *
+     * <p><b>为什么退回旧版而不是标 {@code FAILED}</b>：投递失败时旧版本的切片在 kb-ai 里
+     * 还在（清理是下一次 ingest 按版本覆盖做的），检索引擎照样能命中上一版的内容。
+     * 标成 {@code FAILED} 等于告诉用户"这份文档不可用"，与事实不符；
+     * 退回旧版则如实是"还是上一版，什么都没动"。
+     *
+     * <p>补偿本身失败只打 ERROR，<b>不往外抛</b>：调用方马上要抛的是原始的投递失败原因，
+     * 把它换掉会让排查的人以为问题出在补偿上。
+     */
+    private void compensateReindexFailure(Long id, DocStatusRow row,
+                                         int currentVersion, int newVersion, RuntimeException cause) {
+        try {
+            int rows = kbDocMapper.restoreAfterFailedReindex(id, DocStatus.PENDING.name(), newVersion,
+                    row.getStatus(), currentVersion, row.getChunkCount(), row.getErrorMessage());
+            if (rows == 0) {
+                log.error("重建索引投递失败，且**回退补偿没有生效** docId={} 期望退回 {} / 版本 {}"
+                                + " —— 这行在补偿之前被别的操作改过了，请人工核对该文档的状态",
+                        id, row.getStatus(), currentVersion, cause);
+                return;
+            }
+            log.warn("重建索引投递失败，已退回重建前状态 docId={} {} / 版本 {}",
+                    id, row.getStatus(), currentVersion, cause);
+        } catch (RuntimeException e) {
+            log.error("重建索引投递失败后的回退补偿**本身失败** docId={} —— 该文档可能停在 "
+                    + "PENDING 且没有任何人在处理它，需要人工重置状态", id, e);
+        }
     }
 
     // ------------------------------------------------------------------
@@ -422,6 +519,9 @@ public class DocServiceImpl implements DocService {
         // ---- 5. 落库 ----
         KbDoc doc = new KbDoc();
         doc.setKbId(kbId);
+        // 归属部门落库（V6 新增）：切片元数据的 dept_id 来自它，而重建索引必须沿用
+        // **文档原来的**归属，不能拿"点重建按钮那个人"的部门顶替。上传是唯一写它的地方。
+        doc.setDeptId(deptId);
         doc.setTitle(titleOf(form.title(), fileName));
         doc.setFileName(fileName);
         doc.setFileType(fileType);

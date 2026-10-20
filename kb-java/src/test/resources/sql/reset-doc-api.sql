@@ -38,32 +38,41 @@
 DELETE FROM kb_doc_segment WHERE doc_id >= 9820 AND doc_id < 9830;
 DELETE FROM kb_doc WHERE id >= 9820 AND id < 9830;
 
-INSERT INTO kb_doc (id, kb_id, title, file_name, file_type, file_size, status, chunk_count,
-                    index_version, error_message, page_count, ocr, heading_path_count,
+INSERT INTO kb_doc (id, kb_id, dept_id, oss_key, title, file_name, file_type, file_size, status,
+                    chunk_count, index_version, error_message, page_count, ocr, heading_path_count,
                     tags, extra_meta, uploaded_by, created_at, updated_at)
 VALUES
     -- 详情靶子：可选字段全给，值两两不同（creation 2026-01-03 / update 2026-01-06 / size 300）
-    (9820, 9002, 'DOCAPI-合同模板', 'contract.pdf', 'pdf',  300, 'READY',   5, 1, NULL, 12, 1, 7,
-     'a,b', '{"k":1}', 2, '2026-01-03 10:00:00', '2026-01-06 10:00:00'),
+    -- dept_id / oss_key 也是 2026-10-19 补的：reindex 现在真的会投递，两个缺一不可 ——
+    -- 缺 dept_id 会被拒（"早期版本上传的，请重新上传"），缺 oss_key 也会被拒（源文件不可读）。
+    (9820, 9002, 1001, 'docapi/contract.pdf', 'DOCAPI-合同模板', 'contract.pdf', 'pdf',  300,
+     'READY',   5, 1, NULL, 12, 1, 7, 'a,b', '{"k":1}', 2,
+     '2026-01-03 10:00:00', '2026-01-06 10:00:00'),
     -- 三种排序的三个基准：created_at 递增 9821 < 9822 < 9820，file_size 递增 9821 < 9822 < 9820，
     -- 而 updated_at 的次序刻意**与 created_at 不同**（9822 < 9821 < 9820），
     -- 否则"排序字段真的被用上了"和"降级成了 created_at"两种情况会给出同一个结果。
-    (9821, 9002, 'DOCAPI-报销说明', 'expense.md',   'md',   100, 'READY',   2, 1, NULL, NULL, 0, 0,
-     NULL,  NULL, 2, '2026-01-01 10:00:00', '2026-01-05 10:00:00'),
-    (9822, 9002, 'DOCAPI-考勤制度', 'attend.docx',  'docx', 200, 'READY',   3, 1, NULL, NULL, 0, 0,
-     NULL,  NULL, 2, '2026-01-02 10:00:00', '2026-01-04 10:00:00'),
-    -- FAILED 靶子：用来验 status 过滤、errorMessage 下发、以及"终态可以删"
-    (9823, 9002, 'DOCAPI-损坏文件', 'broken.txt',   'txt',  500, 'FAILED',  0, 1, '解析失败：文件损坏',
-     NULL, 0, 0, NULL, NULL, 2, '2026-01-04 10:00:00', '2026-01-04 10:00:00'),
+    (9821, 9002, 1001, NULL, 'DOCAPI-报销说明', 'expense.md',   'md',   100,
+     'READY',   2, 1, NULL, NULL, 0, 0, NULL, NULL, 2,
+     '2026-01-01 10:00:00', '2026-01-05 10:00:00'),
+    (9822, 9002, 1001, NULL, 'DOCAPI-考勤制度', 'attend.docx',  'docx', 200,
+     'READY',   3, 1, NULL, NULL, 0, 0, NULL, NULL, 2,
+     '2026-01-02 10:00:00', '2026-01-04 10:00:00'),
+    -- FAILED 靶子：用来验 status 过滤、errorMessage 下发、以及"终态可以删/可以重建"
+    (9823, 9002, 1001, 'docapi/broken.txt', 'DOCAPI-损坏文件', 'broken.txt',   'txt',  500,
+     'FAILED',  0, 1, '解析失败：文件损坏', NULL, 0, 0, NULL, NULL, 2,
+     '2026-01-04 10:00:00', '2026-01-04 10:00:00'),
     -- PENDING 靶子：非终态，删除 / 重建都必须被 30003 拦下
-    (9824, 9002, 'DOCAPI-排队中的',  'queued.pdf',  'pdf',  400, 'PENDING', 0, 1, NULL, NULL, 0, 0,
-     NULL,  NULL, 2, '2026-01-05 10:00:00', '2026-01-05 10:00:00'),
+    (9824, 9002, 1001, NULL, 'DOCAPI-排队中的',  'queued.pdf',  'pdf',  400,
+     'PENDING', 0, 1, NULL, NULL, 0, 0, NULL, NULL, 2,
+     '2026-01-05 10:00:00', '2026-01-05 10:00:00'),
     -- 只读库靶子：zhangsan 对 9004 只有 READ（DEPT 1000 授权含子部门），写操作必须 403
-    (9825, 9004, 'DOCAPI-只读库文档', 'readonly.pdf', 'pdf', 600, 'READY',   1, 1, NULL, NULL, 0, 0,
-     NULL,  NULL, 3, '2026-01-06 10:00:00', '2026-01-06 10:00:00'),
+    (9825, 9004, 1003, NULL, 'DOCAPI-只读库文档', 'readonly.pdf', 'pdf', 600,
+     'READY',   1, 1, NULL, NULL, 0, 0, NULL, NULL, 3,
+     '2026-01-06 10:00:00', '2026-01-06 10:00:00'),
     -- 不可见靶子：挂在 lisi 的私有库 9003 上，zhangsan 的列表里一行都不该出现它
-    (9826, 9003, 'DOCAPI-看不见的',  'hidden.pdf',  'pdf',  700, 'READY',   1, 1, NULL, NULL, 0, 0,
-     NULL,  NULL, 3, '2026-01-07 10:00:00', '2026-01-07 10:00:00');
+    (9826, 9003, 1001, NULL, 'DOCAPI-看不见的',  'hidden.pdf',  'pdf',  700,
+     'READY',   1, 1, NULL, NULL, 0, 0, NULL, NULL, 3,
+     '2026-01-07 10:00:00', '2026-01-07 10:00:00');
 
 -- 切片：9820 挂两条用来验"重建索引清空旧切片元数据"；9823 挂一条用来验"删除物理清切片"
 INSERT INTO kb_doc_segment (id, doc_id, kb_id, chunk_index, heading_path, index_version) VALUES

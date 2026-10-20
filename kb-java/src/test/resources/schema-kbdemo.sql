@@ -108,6 +108,9 @@ CREATE TABLE kb_grant (
 CREATE TABLE kb_doc (
     id          BIGINT       NOT NULL PRIMARY KEY,
     kb_id       BIGINT       NOT NULL,
+    -- V6 新增：文档归属部门。重建索引用它保持原可见范围（不能拿操作者的部门顶替）。
+    -- 允许 NULL，因为 V6 之前上传的历史行没有值 —— 那些文档不能重建索引。
+    dept_id     BIGINT,
     title       VARCHAR(255) NOT NULL,
     file_name   VARCHAR(255) NOT NULL,
     file_type   VARCHAR(16)  NOT NULL,
@@ -277,9 +280,9 @@ INSERT INTO kb_grant (id, kb_id, subject_type, subject_id, perm_level, include_s
     (9501, 9004, 'DEPT', 1000, 'READ', 1, 3);
 
 -- ===== 种子：文档（挂在 9002 上，用来验统计与"库内仍有文档"）=====
-INSERT INTO kb_doc (id, kb_id, title, file_name, file_type, file_size, status, chunk_count, uploaded_by) VALUES
-    (9601, 9002, '研发规范 v1', 'rd-spec.pdf', 'pdf', 10240, 'READY',   10, 2),
-    (9602, 9002, '待解析的草稿', 'draft.docx', 'docx', 2048, 'PENDING',  0, 2);
+INSERT INTO kb_doc (id, kb_id, dept_id, title, file_name, file_type, file_size, status, chunk_count, uploaded_by) VALUES
+    (9601, 9002, 1001, '研发规范 v1', 'rd-spec.pdf', 'pdf', 10240, 'READY',   10, 2),
+    (9602, 9002, 1001, '待解析的草稿', 'draft.docx', 'docx', 2048, 'PENDING',  0, 2);
 
 INSERT INTO kb_doc_segment (id, doc_id, kb_id, chunk_index, heading_path, index_version) VALUES
     (9701, 9601, 9002, 0, '研发规范 > 一、分支策略', 1),

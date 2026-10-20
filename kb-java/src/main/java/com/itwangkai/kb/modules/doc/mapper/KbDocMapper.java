@@ -161,6 +161,41 @@ public interface KbDocMapper extends BaseMapper<KbDoc> {
                         @Param("targetStatus") String targetStatus);
 
     /**
+     * {@link #resetForReindex} 的<b>反向补偿</b>：投递解析任务失败时，把文档退回重建之前那一版。
+     *
+     * <p><b>为什么必须补偿，而不是"失败了就让它停在 PENDING"</b>：
+     * {@code guardNotBusy} 只放行终态（{@code READY} / {@code FAILED}），
+     * 一份停在 {@code PENDING} 的文档<b>连重建索引都点不了</b> ——
+     * 用户看到的是"正在处理中"，而实际没有任何人在处理它。这是死胡同，不是"稍等一下"。
+     *
+     * <p><b>为什么退回旧版，而不是标 {@code FAILED}</b>：
+     * 投递失败时<b>旧版本的切片在 kb-ai 里还在</b>（重建流程没有清它们，清理是
+     * {@code /ai/ingest} 落库时按版本覆盖做的）。标成 {@code FAILED} 等于告诉用户
+     * "这份文档不可用"，而实际上检索还能命中上一版的内容 —— 状态与事实不符。
+     * 退回旧版则如实描述："还是上一版，什么都没动"。
+     *
+     * <p><b>WHERE 里的两个乐观锁条件不能少</b>：只有"状态仍是 PENDING 且版本仍是刚写进去的
+     * 那个新版本"时才回退。否则说明在"投递失败"到"执行补偿"之间有人动过这行
+     * （并发删除、或一条野生动物回调），这时硬写回去会覆盖掉别人的结果。
+     *
+     * @param id                 文档 ID
+     * @param expectStatus       刚写进去的目标状态（{@code DocStatus.PENDING.name()}）
+     * @param expectIndexVersion 刚写进去的新版本号
+     * @param status             退回的目标状态（重建之前那个）
+     * @param indexVersion       退回的版本号
+     * @param chunkCount         退回的切片数（{@code resetForReindex} 把它清成了 0）
+     * @param errorMessage       退回的失败原因（可能为 {@code null}）
+     * @return 实际更新行数；<b>0 表示补偿没生效</b>（这行已经变成别的样子了），调用方要打 ERROR
+     */
+    int restoreAfterFailedReindex(@Param("id") Long id,
+                                  @Param("expectStatus") String expectStatus,
+                                  @Param("expectIndexVersion") Integer expectIndexVersion,
+                                  @Param("status") String status,
+                                  @Param("indexVersion") Integer indexVersion,
+                                  @Param("chunkCount") Integer chunkCount,
+                                  @Param("errorMessage") String errorMessage);
+
+    /**
      * 按 {@code doc_id} <b>物理</b>删除切片元数据行。删除文档（§3.5.8）与重建索引（§3.5.9）都用它。
      *
      * <p><b>物理删除而不是逻辑删除</b>，理由和 {@code KbInfoMapper#deleteSegmentsByKbId} 一样：

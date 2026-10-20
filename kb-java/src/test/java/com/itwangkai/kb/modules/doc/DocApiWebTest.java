@@ -1,6 +1,8 @@
 package com.itwangkai.kb.modules.doc;
 
 import com.itwangkai.kb.security.TestHttp;
+import com.itwangkai.kb.support.StubHttpServer;
+import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
@@ -10,8 +12,13 @@ import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.core.env.Environment;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.context.ActiveProfiles;
+import org.springframework.test.context.DynamicPropertyRegistry;
+import org.springframework.test.context.DynamicPropertySource;
 import org.springframework.test.context.jdbc.Sql;
 
+import java.io.IOException;
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
@@ -75,6 +82,33 @@ class DocApiWebTest {
     /** "研发规范" 的 URL 编码。测试的 URI 里不塞非 ASCII，免得某个 HTTP 客户端实现改了口径 */
     private static final String ZH_TITLE = "%E7%A0%94%E5%8F%91%E8%A7%84%E8%8C%83";
 
+    /**
+     * kb-ai 的桩。<b>2026-10-19 起 {@code reindex} 会真的投递 {@code /ai/ingest}</b>
+     * （V6 给 {@code kb_doc} 补了 {@code dept_id}，投递需要的数据才齐），
+     * 不架桩的话每条重建用例都会以 {@code 50002} 结束 —— 而且失败原因看起来像"重建接口坏了"。
+     */
+    private static final StubHttpServer STUB = startStub();
+
+    private static StubHttpServer startStub() {
+        try {
+            return StubHttpServer.start(request ->
+                    StubHttpServer.Answer.json("{\"accepted\":true,\"taskId\":\"task-docapi-1\"}"));
+        } catch (IOException e) {
+            throw new IllegalStateException("kb-ai 桩起不来", e);
+        }
+    }
+
+    /** 把出站地址指到桩上。kbdemo profile 里默认是 {@code 127.0.0.1:18000}（没人监听）。 */
+    @DynamicPropertySource
+    static void aiBaseUrl(DynamicPropertyRegistry registry) {
+        registry.add("kb.ai.base-url", STUB::baseUrl);
+    }
+
+    @AfterAll
+    static void stopStub() {
+        STUB.close();
+    }
+
     @Autowired
     private Environment environment;
 
@@ -90,6 +124,30 @@ class DocApiWebTest {
         http = new TestHttp(environment.getRequiredProperty("local.server.port", Integer.class));
         zhangsan = login("zhangsan");
         lisi = login("lisi");
+        seedStorageFiles();
+    }
+
+    /**
+     * 给种子文档放一份真实的字节。
+     *
+     * <p><b>为什么非放不可</b>：{@code reindex} 现在真的会投递 {@code /ai/ingest}，
+     * 而投递前要调 {@code StorageService#fetchableUrl} 把 {@code oss_key} 变成下游能读的地址 ——
+     * 那个方法<b>会先确认文件在</b>（{"不确定的东西不要发出去"}，见
+     * {@code LocalDiskStorage#fetchableUrl} 的注释）。文件不存在就抛，整条重建变成 50002，
+     * 而失败原因看起来像"重建接口坏了"。
+     *
+     * <p>每次用例都重写一遍：{@code DocUploadApiWebTest} 会清 {@code target/test-storage}
+     * 这棵树，两个类共用一个目录，谁先跑都不该让另一边的夹具消失。
+     */
+    private void seedStorageFiles() throws IOException {
+        Path root = Path.of("target", "test-storage");
+        // 只有会走到 reindex 的两个靶子需要真实字节（9820 READY / 9823 FAILED），
+        // 其余种子文档的 oss_key 是 NULL —— 那正好是"历史上传未完成"的真实形态。
+        for (String key : List.of("docapi/contract.pdf", "docapi/broken.txt")) {
+            Path file = root.resolve(key);
+            Files.createDirectories(file.getParent());
+            Files.writeString(file, "docapi fixture: " + key);
+        }
     }
 
     /**
@@ -566,9 +624,9 @@ class DocApiWebTest {
     // ==================================================================
 
     @Test
-    @DisplayName("重建索引：版本 +1、状态推回 PENDING、切片数与失败原因一并清空")
+    @DisplayName("★ 重建索引：版本 +1、推回 PENDING、清空切片数与失败原因，并**真的投递**解析任务")
     void reindexResetsMetadata() throws Exception {
-        assertThat(segmentCount(DOC_FULL)).as("前提：这行本来有 2 条切片").isEqualTo(2);
+        STUB.clearRequests();
 
         TestHttp.Resp r = http.postJson("/api/doc/" + DOC_FULL + "/reindex", "", zhangsan, Map.of());
         assertThat(r.status()).as(r.body()).isEqualTo(200);
@@ -582,10 +640,43 @@ class DocApiWebTest {
         assertThat(row.get("index_version")).as("版本用来把新旧两批切片分开").isEqualTo(2);
         assertThat(row.get("chunk_count")).as("旧版的切片数描述的不是这一版，必须清零").isEqualTo(0);
         assertThat(row.get("error_message")).as("旧版的失败原因同理").isNull();
-        assertThat(segmentCount(DOC_FULL)).as("旧切片元数据要清掉，否则新旧两版混在一起").isEqualTo(0);
+
+        // 【这条断言在 2026-10-19 之前不可能存在】以前 reindex 只改元数据、不投递，
+        // 文档从 FAILED 变 PENDING 之后就永远停在那儿，而没有任何测试能发现它
+        // （前端看起来是"正在解析"，比直接失败更糟）。
+        assertThat(STUB.requests()).as("重建索引必须真的把任务发出去，不能只改元数据").hasSize(1);
+        StubHttpServer.Request sent = STUB.lastRequest();
+        assertThat(sent.method()).isEqualTo("POST");
+        assertThat(sent.path()).isEqualTo("/ai/ingest");
+        assertThat(sent.body()).contains("\"docId\":\"" + DOC_FULL + "\"")
+                .as("发出去的必须是**新**版本：库里已经是 2 了，还发 1 的话 Python 的回调也会带 1，"
+                        + "被版本判据当旧版本丢掉，文档又卡在 PENDING")
+                .contains("\"indexVersion\":2")
+                .as("部门必须是**文档自己的**（1001），不是点按钮那个人所在的部门 —— "
+                        + "顶替的后果是把文档挪进另一个部门的可见范围")
+                .contains("\"deptId\":\"1001\"");
 
         TestHttp.Resp status = http.get("/api/doc/" + DOC_FULL + "/status", zhangsan);
         assertThat(status.body()).contains("\"progress\":0").contains("\"finished\":false");
+    }
+
+    @Test
+    @DisplayName("★ 没有部门归属的历史文档 → 30003，且版本号一动都不动（否则会卡在 PENDING 出不来）")
+    void reindexRefusesDocWithoutDept() throws Exception {
+        // V6 之前上传的行就是 dept_id IS NULL。这种文档不能重建索引 ——
+        // 拿操作者的部门顶替会把文档挪进另一个部门的可见范围。
+        jdbc.update("UPDATE kb_doc SET dept_id = NULL WHERE id = ?", DOC_FULL);
+        STUB.clearRequests();
+
+        TestHttp.Resp r = http.postJson("/api/doc/" + DOC_FULL + "/reindex", "", zhangsan, Map.of());
+        assertThat(r.status()).as(r.body()).isEqualTo(200);
+        assertThat(r.body()).contains("\"code\":30003");
+
+        assertThat(jdbc.queryForObject("SELECT index_version FROM kb_doc WHERE id = ?", Integer.class, DOC_FULL))
+                .as("拒绝必须发生在改数据**之前**：先把状态推成 PENDING 再拒绝，"
+                        + "文档就卡在非终态里了（guardNotBusy 只放行终态），用户连重试都点不了")
+                .isEqualTo(1);
+        assertThat(STUB.requests()).as("连投递都不该发生").isEmpty();
     }
 
     @Test

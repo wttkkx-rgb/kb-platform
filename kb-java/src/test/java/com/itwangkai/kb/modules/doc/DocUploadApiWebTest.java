@@ -551,11 +551,13 @@ class DocUploadApiWebTest {
     @Test
     @DisplayName("文档没有对象键（上传接口落地前的历史数据）→ 404 / 10004 并说清原因")
     void downloadWithoutOssKeyIsNotFound() throws Exception {
-        // 9820 是 READY 的种子文档，但没有 oss_key —— 本接口落地之前的数据都长这样
-        assertThat(jdbc.queryForObject("SELECT oss_key FROM kb_doc WHERE id = 9820", String.class))
+        // 9821 是 READY 的种子文档，但没有 oss_key —— 本接口落地之前的数据都长这样。
+        // （原来是拿 9820 做这个靶子的，2026-10-19 起 9820 必须带 oss_key：
+        //   它同时是"重建索引会真的投递"那条用例的靶子，而投递要先取文件地址。）
+        assertThat(jdbc.queryForObject("SELECT oss_key FROM kb_doc WHERE id = 9821", String.class))
                 .as("前提：这个夹具确实没有 oss_key").isNull();
 
-        TestHttp.BinaryResp r = http.getBinary("/api/doc/9820/download", zhangsan);
+        TestHttp.BinaryResp r = http.getBinary("/api/doc/9821/download", zhangsan);
 
         assertThat(r.status()).isEqualTo(404);
         assertThat(new String(r.body(), StandardCharsets.UTF_8)).contains("\"code\":10004");
