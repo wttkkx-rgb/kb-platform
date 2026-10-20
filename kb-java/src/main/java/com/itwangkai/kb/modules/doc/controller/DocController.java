@@ -3,17 +3,23 @@ package com.itwangkai.kb.modules.doc.controller;
 import com.itwangkai.kb.common.result.PageResult;
 import com.itwangkai.kb.common.result.Result;
 import com.itwangkai.kb.common.util.IdUtils;
+import com.itwangkai.kb.modules.doc.dto.DocChunkVO;
 import com.itwangkai.kb.modules.doc.dto.DocDetailVO;
 import com.itwangkai.kb.modules.doc.dto.DocDownload;
 import com.itwangkai.kb.modules.doc.dto.DocQuery;
 import com.itwangkai.kb.modules.doc.dto.DocSegmentVO;
 import com.itwangkai.kb.modules.doc.dto.DocStatusSnapshot;
 import com.itwangkai.kb.modules.doc.dto.DocStatusVO;
+import com.itwangkai.kb.modules.doc.dto.DocUploadCompleteForm;
+import com.itwangkai.kb.modules.doc.dto.DocUploadCompleteVO;
 import com.itwangkai.kb.modules.doc.dto.DocUploadForm;
+import com.itwangkai.kb.modules.doc.dto.DocUploadInitForm;
+import com.itwangkai.kb.modules.doc.dto.DocUploadInitVO;
 import com.itwangkai.kb.modules.doc.dto.DocUploadVO;
 import com.itwangkai.kb.modules.doc.dto.DocVO;
 import com.itwangkai.kb.modules.doc.dto.ReindexVO;
 import com.itwangkai.kb.modules.doc.service.DocService;
+import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
 import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
@@ -27,6 +33,8 @@ import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.PutMapping;
+import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestHeader;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
@@ -39,16 +47,17 @@ import java.net.URLEncoder;
 import java.nio.charset.StandardCharsets;
 
 /**
- * 文档接口（文档 §3.5.1、§3.5.5 ~ §3.5.10）。
+ * 文档接口（文档 §3.5.1 ~ §3.5.11，十一个全在）。
  *
  * <p><b>类上没有 {@code @PreAuthorize}</b>，与 {@code KbController} 同样的理由：
  * 这几个接口只要求"已登录"，再往下是<b>按库</b>判权限（读要 READ、写要 WRITE），
  * 不是按角色。写成注解就会出现两套权限来源。
  *
- * <p><b>§3.5 还有三个接口没有实现</b>：§3.5.2~3.5.4（分片上传的 init / 上传 / 合并）。
- * 它们需要对象存储的多段上传能力（{@code infra/storage} 目前只有本地磁盘实现，
- * 它没有"分片"这个概念）。
- * 这里不占位、不返回假数据 —— 一个"永远返回空"的接口比 404 更容易误导人。
+ * <p><b>§3.5.2~3.5.4（分片上传）2026-10-20 补上了</b>：之前一直标着"需要对象存储的
+ * 多段上传能力，本地磁盘实现没有这个概念"。这个判断是错的 —— 分片上传要的不是
+ * "对象存储的分片 API"，而是"<b>把半成品放哪、怎么知道收过哪几片</b>"，
+ * 一个目录加一个会话文件就够了（`infra/storage/UploadStaging`）。
+ * 真正需要对象存储多段支持时才换实现，接口形状不变。
  *
  * <p><b>§3.5.11（切片原文）2026-10-19 补上了</b>：kb-ai 有了 {@code GET /ai/segment}，
  * 而 Java 侧改为直连它取正文+页码+标题路径（{@code kb_doc_segment} 那张表删掉之后，
@@ -89,6 +98,59 @@ public class DocController {
                                       @RequestParam(value = "tags", required = false) String tags,
                                       @RequestParam(value = "extraMeta", required = false) String extraMeta) {
         return Result.ok(docService.upload(new DocUploadForm(kbId, file, title, tags, extraMeta)));
+    }
+
+    /**
+     * 初始化分片上传（§3.5.2）。需目标库 {@code WRITE} 权限。
+     *
+     * <p><b>它只建会话，不占资源</b>：不写库、不写对象存储，只在暂存区留一个目录。
+     * 所以"init 之后不传了"的唯一后果是一个过期目录，由下一次 init 顺手清掉。
+     *
+     * <p>返回的 {@code uploadId} 要一直带到 {@code chunk} 与 {@code complete}。
+     * <b>它绑定发起人</b>：换个人拿同一个 uploadId 塞分片会被 {@code 10003} 拒掉
+     * （合并出来的文档归属建会话的那个人，不能让别人的字节混进去）。
+     */
+    @PostMapping("/upload/init")
+    public Result<DocUploadInitVO> initUpload(@RequestBody DocUploadInitForm form) {
+        return Result.ok(docService.initUpload(form));
+    }
+
+    /**
+     * 上传一个分片（§3.5.3）。需目标库 {@code WRITE} 权限（在 init 与 complete 时判定）。
+     *
+     * <p><b>请求体是裸字节，不是 multipart、也不是 JSON</b> —— 所以下面用
+     * {@code request.getInputStream()} 而不是 {@code @RequestBody byte[]}：
+     * 后者会把一整片（默认 5MB，最大 50MB）读进堆内存，并发几个上传就是几百 MB。
+     * 流式读的代价只有一个：字节数要自己校验（{@code Content-Length} 在这一层最可信，
+     * 而"实际读到的字节数"由 Service 在写盘时数）。
+     *
+     * <p><b>重复上传同一 {@code partNumber} = 覆盖</b>，所以断点续传的客户端不需要
+     * 先问"这片收过没有"—— 无脑重传是幂等的。
+     */
+    @PutMapping(value = "/upload/{uploadId}/chunk", consumes = MediaType.APPLICATION_OCTET_STREAM_VALUE)
+    public Result<DocChunkVO> uploadChunk(@PathVariable String uploadId,
+                                          @RequestParam("partNumber") int partNumber,
+                                          HttpServletRequest request) throws IOException {
+        long declared = request.getContentLengthLong();
+        return Result.ok(docService.uploadChunk(uploadId, partNumber, declared, request.getInputStream()));
+    }
+
+    /**
+     * 合并分片并创建文档（§3.5.4）。需目标库 {@code WRITE} 权限（**会重新判一次**：
+     * 会话可能建在一天前，这期间授权可能被撤、库可能被删）。
+     *
+     * <p>成功之后与直传完全一致：拿 {@code docId} 去轮询 {@code /status}。
+     * <b>{@code PENDING} 只代表投递成功，不代表解析完了。</b>
+     *
+     * <p>请求体允许为空（{@code required = false}）：为空就用 init 时登记的那个 MD5。
+     * 契约里它是必填，但服务端已经有这个值 —— 强制必填只会让手写的调试请求
+     * 因为"少一个字段"被拒，那不是在校验，是在为难调用方。
+     */
+    @PostMapping("/upload/{uploadId}/complete")
+    public Result<DocUploadCompleteVO> completeUpload(
+            @PathVariable String uploadId,
+            @RequestBody(required = false) DocUploadCompleteForm form) {
+        return Result.ok(docService.completeUpload(uploadId, form == null ? null : form.fileMd5()));
     }
 
     /**

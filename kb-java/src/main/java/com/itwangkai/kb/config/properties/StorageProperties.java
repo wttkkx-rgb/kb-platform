@@ -7,6 +7,7 @@ import org.springframework.util.unit.DataSize;
 
 import java.nio.file.Path;
 import java.nio.file.Paths;
+import java.time.Duration;
 
 /**
  * 文件存储的配置，绑定 {@code kb.storage.*}。
@@ -62,6 +63,33 @@ public class StorageProperties {
     private DataSize maxFileSize = DataSize.ofMegabytes(50);
 
     /**
+     * 分片上传的临时区根目录（§3.5.2~§3.5.4）。
+     *
+     * <p><b>为什么不和 {@link #root} 共用</b>：两个目录的语义完全不同 ——
+     * {@code root} 下放的是<b>业务对象</b>（会进 {@code kb_doc.oss_key}、会被下载、会被投递给
+     * kb-ai），而这里是**半成品**（合并完就该消失）。混在一起的后果很具体：
+     * 一个"清理孤儿对象"的任务、或者一次对 {@code oss_key} 的扫描，
+     * 会把这些临时分片当成业务文件处理；反过来，分片也不该被 {@code fetchableUrl} 拿到。
+     *
+     * <p><b>它必须是本机可写的正式目录，不能是 {@code java.io.tmpdir}</b>：
+     * 系统临时目录会被一些"磁盘清理"工具和重启策略直接清空，而分片上传的价值恰恰在
+     * "断了可以续"。放在自己的数据目录下，重启之后 {@code uploadedParts} 才是真的。
+     */
+    private String stagingRoot = "./.data/uploads";
+
+    /**
+     * 一个上传会话多久没动静就作废。默认 24 小时。
+     *
+     * <p>为什么是"从最后一次写入算"，而不是"从 init 算"：一个 40MB 的文件在慢网络上
+     * 传两个小时是正常的事，按 init 计时会把正在传的会话删掉 —— 而且是在用户不知情的
+     * 情况下删，下一次 {@code PUT chunk} 得到"会话不存在"，看起来像后端把东西弄丢了。
+     *
+     * <p>这个值同时也是"没人调 complete 的孤儿分片"的清理期限。
+     */
+    private Duration uploadExpire = Duration.ofHours(24);
+
+
+    /**
      * 校验配置。由 {@code LocalDiskStorage} 在构造函数里调用 —— 失败即启动失败。
      *
      * <p>与 {@code AiProperties#validate()} 同一个理由：配置错了要么立刻说，
@@ -83,6 +111,28 @@ public class StorageProperties {
             throw new IllegalStateException(
                     "配置 kb.storage.max-file-size 必须是正数（如 50MB），当前 = " + maxFileSize);
         }
+        if (!StringUtils.hasText(stagingRoot)) {
+            throw new IllegalStateException(
+                    "缺少配置 kb.storage.staging-root —— 分片上传的临时区要有一个落地目录。");
+        }
+        if (stagingRootPath().equals(rootPath())) {
+            // 两个目录相同是个很容易犯的错（都写 "./.data"），而它不会立刻出错：
+            // 分片会和业务对象混在一起，直到某天清理临时区时把真文档一起删了。
+            throw new IllegalStateException(
+                    "kb.storage.staging-root 不能与 kb.storage.root 相同（当前都是 "
+                            + rootPath() + "）—— 临时分片与业务对象必须分开。");
+        }
+        if (uploadExpire == null || uploadExpire.isNegative() || uploadExpire.isZero()) {
+            throw new IllegalStateException(
+                    "配置 kb.storage.upload-expire 必须是正的时长（如 24h），当前 = " + uploadExpire);
+        }
+    }
+
+    /**
+     * 把 {@link #stagingRoot} 解析成绝对、规范化之后的路径。理由同 {@link #rootPath()}。
+     */
+    public Path stagingRootPath() {
+        return Paths.get(stagingRoot).toAbsolutePath().normalize();
     }
 
     /**

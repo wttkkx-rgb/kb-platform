@@ -11,6 +11,7 @@ import com.itwangkai.kb.common.exception.BizException;
 import com.itwangkai.kb.common.result.ResultCode;
 import com.itwangkai.kb.config.properties.StorageProperties;
 import com.itwangkai.kb.infra.storage.StorageService;
+import com.itwangkai.kb.infra.storage.UploadStaging;
 import com.itwangkai.kb.modules.doc.dto.DocStatusRow;
 import com.itwangkai.kb.modules.doc.dto.ReindexVO;
 import com.itwangkai.kb.modules.doc.entity.KbDoc;
@@ -95,6 +96,9 @@ class DocServiceImplUnitTest {
                 // 但要能 verify 它是不是被按对参数调了（见 deleteTellsAiToPurge）。
                 aiPurgeNotifier,
                 new StorageProperties(),
+                // 分片上传的暂存区。这个类的用例都不走分片那条路，
+                // 给 mock 是为了不在模块目录下真建一个 ./.data/uploads
+                mock(UploadStaging.class),
                 new ObjectMapper());
         UserContext.set(new LoginUser(2L, "zhangsan", "张三", 1001L, List.of("USER")));
         // buildIngestReq 会把"当前用户可见的部门"填进 aclDeptIds。不 stub 的话它返回 null，

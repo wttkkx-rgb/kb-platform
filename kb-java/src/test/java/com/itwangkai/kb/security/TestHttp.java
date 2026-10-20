@@ -141,6 +141,25 @@ public final class TestHttp {
     }
 
     /**
+     * 带登录态发**裸字节** PUT（§3.5.3 分片上传用）。
+     *
+     * <p>不是 multipart、也不是 JSON：一个分片就是一段字节，服务端直接读
+     * {@code HttpServletRequest#getInputStream()}。所以这里必须显式给
+     * {@code Content-Type: application/octet-stream} —— Controller 上的
+     * {@code consumes} 就是它，少了这个头会得到 415，而 415 看起来像"接口不存在"。
+     *
+     * <p>{@code ofByteArray} 会自动带上 {@code Content-Length}：服务端拿这个头做
+     * "客户端声称的长度"的校验（与实际的 {@code fileSize} 算出来的该片大小比对），
+     * 所以测试必须让它自然带上，不能改成 chunked。
+     */
+    public Resp putBytes(String path, String token, byte[] content) throws Exception {
+        HttpRequest.Builder builder = HttpRequest.newBuilder(URI.create(base + path))
+                .header("Content-Type", "application/octet-stream")
+                .PUT(HttpRequest.BodyPublishers.ofByteArray(content));
+        return send(builder, token, Map.of());
+    }
+
+    /**
      * 带登录态发 {@code multipart/form-data}（§3.5.1 上传用）。
      *
      * <p><b>手拼 body 而不是找一个 multipart 客户端</b>：JDK 的 {@code HttpClient} 没有

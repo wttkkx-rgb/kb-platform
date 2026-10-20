@@ -1,36 +1,41 @@
 package com.itwangkai.kb.modules.doc.service;
 
 import com.itwangkai.kb.common.result.PageResult;
+import com.itwangkai.kb.modules.doc.dto.DocChunkVO;
 import com.itwangkai.kb.modules.doc.dto.DocDetailVO;
 import com.itwangkai.kb.modules.doc.dto.DocDownload;
 import com.itwangkai.kb.modules.doc.dto.DocQuery;
 import com.itwangkai.kb.modules.doc.dto.DocSegmentVO;
 import com.itwangkai.kb.modules.doc.dto.DocStatusSnapshot;
+import com.itwangkai.kb.modules.doc.dto.DocUploadCompleteVO;
 import com.itwangkai.kb.modules.doc.dto.DocUploadForm;
+import com.itwangkai.kb.modules.doc.dto.DocUploadInitForm;
+import com.itwangkai.kb.modules.doc.dto.DocUploadInitVO;
 import com.itwangkai.kb.modules.doc.dto.DocUploadVO;
 import com.itwangkai.kb.modules.doc.dto.DocVO;
 import com.itwangkai.kb.modules.doc.dto.ReindexVO;
 
+import java.io.InputStream;
+
 /**
- * 文档元数据服务。文档 §3.5.5 ~ §3.5.9。
+ * 文档元数据服务。文档 §3.5.5 ~ §3.5.11，外加 §3.5.1~§3.5.4 的上传两条路。
  *
- * <p><b>这里只有"元数据侧"的五个接口。</b> §3.5 一共有十一个，另外六个做不了，
- * 原因各不相同，都不是"还没写"：
+ * <p><b>§3.5 的十一个接口现在都有了</b>（2026-10-20 补齐了最后三个）：
  * <ul>
- *   <li>§3.5.1 ~ §3.5.4（小文件直传 / 分片上传的 init、上传、合并）需要对象存储，
- *       {@code infra/oss} 还没建，本机也没有 MinIO（没有 Docker）。</li>
- *   <li>§3.5.10（下载地址）需要 OSS 预签名 URL，同上。</li>
- *   <li>§3.5.11（取单个切片原文）要调 Python 的 {@code /ai/segment}，
- *       {@code kb-ai} 目录都还没建。</li>
+ *   <li>§3.5.1 小文件直传 → {@link #upload}；</li>
+ *   <li>§3.5.2 ~ §3.5.4 分片上传三件套 → {@link #initUpload} / {@link #uploadChunk} /
+ *       {@link #completeUpload}；</li>
+ *   <li>§3.5.5 ~ §3.5.9 元数据侧（列表 / 详情 / 状态 / 删除 / 重建）；</li>
+ *   <li>§3.5.10 下载 → {@link #download}（直接流字节，不是预签名 URL）；</li>
+ *   <li>§3.5.11 切片原文 → {@link #segment}（转调 kb-ai 的 {@code /ai/segment}）。</li>
  * </ul>
- * 所以现在的状态是：<b>能读能删能重建，但没有任何一条路径能把文档"造"出来</b> ——
- * 造文档要靠上传，而上传卡在 OSS 上。这一段在接口文档里是 Step 1 的内容，
- * 本轮的定位是"把不依赖基础设施的那一半先做实"。
+ * 早先这里写着"另外六个做不了，都卡在对象存储/kb-ai 上"——那段已经是历史：
+ * 本地磁盘实现把上传下载跑通了，{@code kb_doc_segment} 删掉之后溯源也换了条路。
  *
  * <p><b>权限分工</b>（§3.5 各接口的"认证"行）：
  * <ul>
- *   <li>读（列表 / 详情 / 状态）→ 所属库 {@code READ} 及以上</li>
- *   <li>写（删除 / 重建索引）→ 所属库 {@code WRITE} 及以上</li>
+ *   <li>读（列表 / 详情 / 状态 / 下载 / 切片原文）→ 所属库 {@code READ} 及以上</li>
+ *   <li>写（上传 / 删除 / 重建 / 分片合并）→ 所属库 {@code WRITE} 及以上</li>
  * </ul>
  * 注意"写文档"和"改知识库配置"不是一档：前者要 {@code WRITE}，后者要 {@code MANAGE}。
  */
@@ -90,6 +95,43 @@ public interface DocService {
      * @return {@code status = PENDING}；投递成功才有响应，失败一律抛异常
      */
     DocUploadVO upload(DocUploadForm form);
+
+    /**
+     * 初始化分片上传（§3.5.2）。需目标库 {@code WRITE} 及以上。
+     *
+     * <p>它做的事是<b>把所有校验提前</b>：类型、大小、{@code chunkSize}×{@code chunkTotal}
+     * 与 {@code fileSize} 的算术关系、{@code fileMd5} 的形态、{@code extraMeta} 是否合法 JSON。
+     * 全部通过才建会话 —— 让用户传完 50MB 才被告知"类型不支持"是纯浪费。
+     *
+     * <p>不写库、不写对象存储，只碰暂存区。所以没有"会话建好了但文件坏了"这种中间态。
+     *
+     * @param form 见 {@link DocUploadInitForm}（比契约多三个可选字段，理由在那边）
+     * @return {@code uploadId} + 已收到的分片（首次为空）。{@code fastUpload} 恒 false
+     */
+    DocUploadInitVO initUpload(DocUploadInitForm form);
+
+    /**
+     * 上传一个分片（§3.5.3）。**只判会话归属，不判库权限**（`complete` 会重判）。
+     *
+     * <p>重复上传同一序号 = 覆盖，客户端可以无脑重传。
+     *
+     * @param uploadId      init 拿到的会话 ID
+     * @param partNumber    从 1 开始
+     * @param declaredBytes 请求的 {@code Content-Length}；{@code -1} 表示没给（分块传输）。
+     *                      给了就必须与应有的字节数一致
+     * @param content       分片字节流，<b>由本方法读完，不负责关闭</b>
+     */
+    DocChunkVO uploadChunk(String uploadId, int partNumber, long declaredBytes, InputStream content);
+
+    /**
+     * 合并分片并创建文档（§3.5.4）。需目标库 {@code WRITE} 及以上（**会重新判一次**）。
+     *
+     * <p>合并 → 自己算一遍 MD5 与声明值比对 → 落对象存储 → 落库 → 投递 → 清会话。
+     * MD5 不符时**保留分片**（重传坏的那一片再合并即可，不用重传整份）。
+     *
+     * @param fileMd5 可选；为空则用 init 时登记的值。<b>给了就必须与登记值一致</b>
+     */
+    DocUploadCompleteVO completeUpload(String uploadId, String fileMd5);
 
     /**
      * 取原始文件（§3.5.10）。需所属库 {@code READ} 及以上。

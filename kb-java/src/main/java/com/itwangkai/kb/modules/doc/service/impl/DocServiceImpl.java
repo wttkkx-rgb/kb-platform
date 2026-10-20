@@ -15,7 +15,9 @@ import com.itwangkai.kb.common.tx.AfterCommit;
 import com.itwangkai.kb.common.util.IdUtils;
 import com.itwangkai.kb.config.properties.StorageProperties;
 import com.itwangkai.kb.infra.storage.StorageService;
+import com.itwangkai.kb.infra.storage.UploadStaging;
 import com.itwangkai.kb.modules.doc.convert.DocConverter;
+import com.itwangkai.kb.modules.doc.dto.DocChunkVO;
 import com.itwangkai.kb.modules.doc.dto.DocDetailRow;
 import com.itwangkai.kb.modules.doc.dto.DocDetailVO;
 import com.itwangkai.kb.modules.doc.dto.DocDownload;
@@ -25,7 +27,10 @@ import com.itwangkai.kb.modules.doc.dto.DocSegmentVO;
 import com.itwangkai.kb.modules.doc.dto.DocStatusRow;
 import com.itwangkai.kb.modules.doc.dto.DocStatusSnapshot;
 import com.itwangkai.kb.modules.doc.dto.DocStatusVO;
+import com.itwangkai.kb.modules.doc.dto.DocUploadCompleteVO;
 import com.itwangkai.kb.modules.doc.dto.DocUploadForm;
+import com.itwangkai.kb.modules.doc.dto.DocUploadInitForm;
+import com.itwangkai.kb.modules.doc.dto.DocUploadInitVO;
 import com.itwangkai.kb.modules.doc.dto.DocUploadVO;
 import com.itwangkai.kb.modules.doc.dto.DocVO;
 import com.itwangkai.kb.modules.doc.dto.ReindexVO;
@@ -169,6 +174,16 @@ public class DocServiceImpl implements DocService {
     /** {@code kb_doc.title} 同样是 {@code VARCHAR(255)} */
     private static final int MAX_TITLE_LENGTH = 255;
 
+    /**
+     * 分片上传允许的最大片数。
+     *
+     * <p>不是为了"限制用户"，是为了让"已上传分片"这个列表、以及 {@code openAll} 里
+     * 预先打开的那一堆流有一个已知上界。50MB 上限下，5MB 一片是 10 片、
+     * 256KB 一片是 200 片 —— 200 已经足够宽松，而 100 万片那种请求
+     * （{@code chunkSize=1}）会在 {@code openAll} 里直接打开十万个文件句柄。
+     */
+    private static final int MAX_CHUNK_TOTAL = 200;
+
     private final KbDocMapper kbDocMapper;
     private final KbPermissionService permissionService;
     private final UserService userService;
@@ -181,6 +196,13 @@ public class DocServiceImpl implements DocService {
      */
     private final AiPurgeNotifier aiPurgeNotifier;
     private final StorageProperties storageProperties;
+    /**
+     * 分片上传的暂存区。
+     *
+     * <p>它只碰目录，不碰数据库 —— 会话的生命周期（最长 24 小时、随合并消失）与
+     * {@code kb_doc} 完全不同，不该进同一张表。理由写在 {@code UploadStaging} 的类注释里。
+     */
+    private final UploadStaging uploadStaging;
     /**
      * 只用来校验 {@code extraMeta} 是不是合法 JSON。
      *
@@ -540,16 +562,8 @@ public class DocServiceImpl implements DocService {
         permissionService.requireWrite(current, kbId);
 
         // ---- 2. 部门归属：切片的权限过滤字段，缺了 kb-ai 会直接拒绝 ----
-        Long deptId = current.deptId();
-        if (deptId == null) {
-            // 为什么不"兜底成根部门"或"留空"：
-            // 留空 → kb-ai 的 /ai/ingest 直接 400（它把 deptId 列为必填，理由同样是"缺了就没有权限字段"）；
-            // 兜底成根部门 → 等于让这份文档对全公司可见，那是**往宽的方向猜**，属于泄漏。
-            // 所以拒绝，并把"该怎么办"写进文案 —— 这是个管理员能修的问题，不该让用户干瞪眼。
-            throw new BizException(ResultCode.PARAM_INVALID,
-                    "当前账号没有所属部门，无法上传文档。切片需要部门归属才能参与检索过滤，"
-                            + "请联系管理员为你的账号分配部门后重试。");
-        }
+        // 判定与文案在 requireDeptId（分片上传的 init 用的是同一个方法）。
+        long deptId = requireDeptId(current);
 
         // ---- 3. 文件本体：全部在写盘之前校验 ----
         MultipartFile file = form.file();
@@ -575,57 +589,14 @@ public class DocServiceImpl implements DocService {
         String ossKey = newOssKey(fileType);
         String fileMd5 = saveAndDigest(file, ossKey, size);
 
-        // ---- 5. 落库 ----
-        KbDoc doc = new KbDoc();
-        doc.setKbId(kbId);
-        // 归属部门落库（V6 新增）：切片元数据的 dept_id 来自它，而重建索引必须沿用
-        // **文档原来的**归属，不能拿"点重建按钮那个人"的部门顶替。上传是唯一写它的地方。
-        doc.setDeptId(deptId);
-        doc.setTitle(titleOf(form.title(), fileName));
-        doc.setFileName(fileName);
-        doc.setFileType(fileType);
-        doc.setFileSize(size);
-        doc.setFileMd5(fileMd5);
-        doc.setOssKey(ossKey);
-        doc.setStatus(KbDoc.STATUS_PENDING);
-        doc.setIndexVersion(INITIAL_INDEX_VERSION);
-        doc.setTags(trimToNull(form.tags()));
-        doc.setExtraMeta(extraMeta);
-        doc.setUploadedBy(current.id());
-        // chunk_count / ocr / heading_path_count 不设：它们是**解析结果**，
-        // 上传这一刻还没有值，交给 DDL 的默认值（0）比在这里写 0 更不容易和解析侧的真值混淆。
-        try {
-            kbDocMapper.insert(doc);
-        } catch (RuntimeException e) {
-            deleteQuietly(ossKey, "元数据落库失败");
-            log.error("文档元数据落库失败，已删除刚写入的文件 docId={} ossKey={}", doc.getId(), ossKey, e);
-            throw new BizException(ResultCode.STORAGE_ERROR, "保存文档元数据失败，请稍后重试");
-        }
-
-        // ---- 6. 投递解析（异步受理，立刻返回）----
-        try {
-            AiIngestResp resp = aiClient.ingest(buildIngestReq(doc, kb, current, deptId));
-            if (resp == null || !Boolean.TRUE.equals(resp.getAccepted())) {
-                // accepted = false 是**正常响应**，不是异常（kb-ai 可能因为版本过期/重复而拒收）。
-                // 但对我们来说这次上传就是失败了 —— 没有人在处理这份文档。
-                log.error("ingest 未被受理 docId={} kbId={} taskId={}",
-                        doc.getId(), kbId, resp == null ? null : resp.getTaskId());
-                throw new BizException(ResultCode.MQ_SEND_FAILED, "解析任务未被受理，请稍后重试");
-            }
-            log.info("文档上传成功 docId={} kbId={} type={} bytes={} md5={} taskId={} 操作者={}",
-                    doc.getId(), kbId, fileType, size, fileMd5, resp.getTaskId(), current.id());
-        } catch (RuntimeException e) {
-            // 【失败即无残留】不把状态标成 FAILED 再返回 200，因为当前 reindex 不会重新投递
-            // （见类注释第 4 点），那样用户会看到一条永远停在 FAILED 的文档，点"重试"也没用。
-            // 删掉记录 + 删掉文件，让用户重传 —— 这是唯一一条真的能走通的路。
-            deleteQuietly(ossKey, "投递失败");
-            rollbackDoc(doc.getId());
-            if (e instanceof BizException biz && biz.getResultCode() == ResultCode.MQ_SEND_FAILED) {
-                throw biz;
-            }
-            log.error("解析任务投递失败，已回滚 docId={} ossKey={}", doc.getId(), ossKey, e);
-            throw new BizException(ResultCode.MQ_SEND_FAILED, "解析任务投递失败，请稍后重试");
-        }
+        // ---- 5. 落库 + 投递 ----
+        // 这两步（以及它们各自的补偿）抽到 persistAndDispatch 里，因为分片上传的
+        // complete（§3.5.4）走到这里之后要做的事**一模一样**：同样是"插一行 + 投一次
+        // ingest + 任何一步失败都删干净"。复制一份的话，两条路上只要有一条后来加了
+        // 一个补偿步骤，另一条就会静默地漏掉。
+        KbDoc doc = persistAndDispatch(new DocDraft(
+                kbId, kb, current, deptId, fileName, fileType, size, fileMd5, ossKey,
+                titleOf(form.title(), fileName), trimToNull(form.tags()), extraMeta));
 
         return new DocUploadVO(
                 DocConverter.str(doc.getId()),
@@ -637,6 +608,302 @@ public class DocServiceImpl implements DocService {
                 fileMd5,
                 fileType,
                 INITIAL_INDEX_VERSION);
+    }
+
+    // ------------------------------------------------------------------
+    // 落库 + 投递（直传 §3.5.1 与分片合并 §3.5.4 共用）
+    // ------------------------------------------------------------------
+
+    /**
+     * 一份"待落库并投递"的文档草稿。
+     *
+     * <p><b>为什么要有这个东西</b>：直传与分片合并的<b>后半段完全一样</b>（插一行
+     * {@code kb_doc} → 投一次 {@code /ai/ingest} → 任何一步失败都要删干净），
+     * 而前半段完全不同（一个从 {@code MultipartFile} 边写边算 MD5，一个从分片里拼）。
+     * 抽成一个参数对象，比给 {@code persistAndDispatch} 传 12 个位置参数安全：
+     * 里面有三个相邻的 {@code String}（{@code fileName / fileType / fileMd5}），
+     * 传错顺序编译通过、跑起来也"正常"，只有人去看库才发现文件名变成了 MD5。
+     */
+    private record DocDraft(long kbId,
+                            KbDetailVO kb,
+                            LoginUser current,
+                            long deptId,
+                            String fileName,
+                            String fileType,
+                            long fileSize,
+                            String fileMd5,
+                            String ossKey,
+                            String title,
+                            String tags,
+                            String extraMeta) {
+    }
+
+    /**
+     * 插一行 {@code kb_doc} 并投递解析任务；**任何一步失败都不留半成品**。
+     *
+     * <p>补偿的两条原则（与 {@code upload} 的方法注释同源，这里不重复）：
+     * 落库失败 → 删对象文件；投递失败 → 删对象文件 + 逻辑删记录，并抛 {@code 50002}
+     * 让用户重传，而不是标 {@code FAILED} 留一条没人处理的文档。
+     *
+     * @return 已落库、已投递的实体（{@code id} 已由 MyBatis-Plus 的雪花生成器填好）
+     */
+    private KbDoc persistAndDispatch(DocDraft draft) {
+        KbDoc doc = new KbDoc();
+        doc.setKbId(draft.kbId());
+        // 归属部门落库（V6 新增）：切片元数据的 dept_id 来自它，而重建索引必须沿用
+        // **文档原来的**归属，不能拿"点重建按钮那个人"的部门顶替。上传是唯一写它的地方。
+        doc.setDeptId(draft.deptId());
+        doc.setTitle(draft.title());
+        doc.setFileName(draft.fileName());
+        doc.setFileType(draft.fileType());
+        doc.setFileSize(draft.fileSize());
+        doc.setFileMd5(draft.fileMd5());
+        doc.setOssKey(draft.ossKey());
+        doc.setStatus(KbDoc.STATUS_PENDING);
+        doc.setIndexVersion(INITIAL_INDEX_VERSION);
+        doc.setTags(draft.tags());
+        doc.setExtraMeta(draft.extraMeta());
+        doc.setUploadedBy(draft.current().id());
+        // chunk_count / ocr / heading_path_count 不设：它们是**解析结果**，
+        // 上传这一刻还没有值，交给 DDL 的默认值（0）比在这里写 0 更不容易和解析侧的真值混淆。
+        try {
+            kbDocMapper.insert(doc);
+        } catch (RuntimeException e) {
+            deleteQuietly(draft.ossKey(), "元数据落库失败");
+            log.error("文档元数据落库失败，已删除刚写入的文件 docId={} ossKey={}",
+                    doc.getId(), draft.ossKey(), e);
+            throw new BizException(ResultCode.STORAGE_ERROR, "保存文档元数据失败，请稍后重试");
+        }
+
+        try {
+            AiIngestResp resp = aiClient.ingest(
+                    buildIngestReq(doc, draft.kb(), draft.current(), draft.deptId()));
+            if (resp == null || !Boolean.TRUE.equals(resp.getAccepted())) {
+                // accepted = false 是**正常响应**，不是异常（kb-ai 可能因为版本过期/重复而拒收）。
+                // 但对我们来说这次上传就是失败了 —— 没有人在处理这份文档。
+                log.error("ingest 未被受理 docId={} kbId={} taskId={}",
+                        doc.getId(), draft.kbId(), resp == null ? null : resp.getTaskId());
+                throw new BizException(ResultCode.MQ_SEND_FAILED, "解析任务未被受理，请稍后重试");
+            }
+            log.info("文档上传成功 docId={} kbId={} type={} bytes={} md5={} taskId={} 操作者={}",
+                    doc.getId(), draft.kbId(), draft.fileType(), draft.fileSize(),
+                    draft.fileMd5(), resp.getTaskId(), draft.current().id());
+        } catch (RuntimeException e) {
+            // 【失败即无残留】不把状态标成 FAILED 再返回 200：上传失败意味着这一行
+            // 根本不该存在，而 FAILED 是"解析失败了"的终态 —— 混用之后，
+            // 一条"投递就没成功"的文档在界面上看起来像"解析失败"，而点重试也只是
+            // 再投一次没有源文件的解析。删掉记录 + 删掉文件，让用户重传。
+            deleteQuietly(draft.ossKey(), "投递失败");
+            rollbackDoc(doc.getId());
+            if (e instanceof BizException biz && biz.getResultCode() == ResultCode.MQ_SEND_FAILED) {
+                throw biz;
+            }
+            log.error("解析任务投递失败，已回滚 docId={} ossKey={}", doc.getId(), draft.ossKey(), e);
+            throw new BizException(ResultCode.MQ_SEND_FAILED, "解析任务投递失败，请稍后重试");
+        }
+        return doc;
+    }
+
+    // ------------------------------------------------------------------
+    // 分片上传（§3.5.2 ~ §3.5.4）
+    // ------------------------------------------------------------------
+
+    /**
+     * 初始化分片上传（§3.5.2）。
+     *
+     * <p><b>这个方法做的事是"把校验全部提前"</b>，而不是"建一个会话"。
+     * 分片上传最贵的资源是用户的等待：一个 50MB 的文件传了十分钟、到 {@code complete}
+     * 才被告知"这个类型不支持"或者"片数对不上"，那是纯浪费。所以后缀、大小、
+     * {@code chunkSize}/{@code chunkTotal} 的算术关系、{@code fileMd5} 的形态、
+     * {@code extraMeta} 是不是合法 JSON —— 全部在这里判完，会话才建。
+     *
+     * <p>与直传的一处刻意不同：<b>这里不写库、不写对象存储</b>。整个方法只碰暂存区
+     * （一个目录 + 一个 properties 文件），所以不存在"建完会话但文件写坏了"这种中间态。
+     */
+    @Override
+    public DocUploadInitVO initUpload(DocUploadInitForm form) {
+        LoginUser current = UserContext.require();
+
+        // ---- 1. 目标库存在 + 有 WRITE ----
+        Long kbId = IdUtils.parseLong(form.kbId(), "知识库 ID");
+        kbService.detail(kbId);
+        permissionService.requireWrite(current, kbId);
+
+        // ---- 2. 部门归属：与直传同一个口子（切片的权限过滤字段） ----
+        long deptId = requireDeptId(current);
+
+        // ---- 3. 文件名与类型（.doc 在这里就被拒，不是等到合并完）----
+        String fileName = safeFileName(form.fileName());
+        String fileType = resolveFileType(fileName);
+
+        // ---- 4. 大小 ----
+        long fileSize = form.fileSize();
+        if (fileSize <= 0) {
+            throw new BizException(ResultCode.PARAM_INVALID, "文件大小必须大于 0");
+        }
+        long maxBytes = storageProperties.getMaxFileSize().toBytes();
+        if (fileSize > maxBytes) {
+            throw new BizException(ResultCode.DOC_TOO_LARGE,
+                    "文件超过大小限制（上限 " + (maxBytes / 1024 / 1024) + " MB）");
+        }
+
+        // ---- 5. 分片算术：chunkTotal 必须正好等于 ceil(fileSize / chunkSize) ----
+        int chunkSize = form.chunkSize();
+        int chunkTotal = form.chunkTotal();
+        if (chunkSize <= 0) {
+            throw new BizException(ResultCode.PARAM_INVALID, "chunkSize 必须大于 0");
+        }
+        if (chunkTotal <= 0 || chunkTotal > MAX_CHUNK_TOTAL) {
+            throw new BizException(ResultCode.PARAM_INVALID,
+                    "chunkTotal 必须在 1 ~ " + MAX_CHUNK_TOTAL + " 之间，当前 = " + chunkTotal);
+        }
+        long expectedChunks = (fileSize + chunkSize - 1) / chunkSize;
+        if (expectedChunks != chunkTotal) {
+            // **必须严格相等，不能取小的那个、也不能"以 chunkTotal 为准"**：
+            // 片数写错时，合并出来的字节数一定不是 fileSize —— 最后表现成
+            // "MD5 校验不通过"，而用户会去怀疑自己的文件。在这里拦住，
+            // 一句"应该是 N 片"就能让人立刻明白哪里错了。
+            throw new BizException(ResultCode.PARAM_INVALID,
+                    "分片数与文件大小对不上：fileSize=" + fileSize + "、chunkSize=" + chunkSize
+                            + " 应该是 " + expectedChunks + " 片，收到 " + chunkTotal);
+        }
+
+        // ---- 6. 内容指纹与额外元数据 ----
+        String fileMd5 = normalizeMd5(form.fileMd5());
+        String extraMeta = normalizeExtraMeta(form.extraMeta());
+
+        // 顺手打扫过期会话。放在 init 里而不是定时任务里，理由见 UploadStaging#purgeExpired
+        uploadStaging.purgeExpired();
+
+        String uploadId = uploadStaging.create(new UploadStaging.Session(
+                kbId, fileName, fileSize, fileMd5, chunkSize, chunkTotal, deptId,
+                current.id(), form.title(), form.tags(), extraMeta, System.currentTimeMillis()));
+        log.info("分片上传会话已建 uploadId={} kbId={} file={} bytes={} chunk={}x{} 操作者={}",
+                uploadId, kbId, fileName, fileSize, chunkSize, chunkTotal, current.id());
+
+        // fastUpload 恒 false、docId 恒 null：秒传没做，理由与 DocUploadVO 的注释同源。
+        return new DocUploadInitVO(uploadId, false, null, List.of());
+    }
+
+    /**
+     * 上传一个分片（§3.5.3）。
+     *
+     * <p><b>重复上传同一序号 = 覆盖</b>（契约要求幂等）：断点续传的客户端不需要知道
+     * "这一片到底收过没有"，无脑重传是安全的。
+     *
+     * <p><b>这里只判"会话是不是你的"，不判库权限</b>：每片都查一次授权对一个
+     * 50MB 的文件是几十次多余查询，而 <b>{@code complete} 会重新判一次</b> ——
+     * 中途被撤权的人最多白传几片，拿不到文档。这是刻意的取舍，不是漏判。
+     *
+     * @param declaredBytes 请求的 {@code Content-Length}；{@code -1} 表示客户端没给
+     *                      （分块传输）。给了就必须与应有的字节数一致 ——
+     *                      这是"客户端自己都说这片的长度不对"时最早能拦下来的地方
+     */
+    @Override
+    public DocChunkVO uploadChunk(String uploadId, int partNumber, long declaredBytes, InputStream content) {
+        LoginUser current = UserContext.require();
+        UploadStaging.Session session = uploadStaging.read(uploadId);
+        requireSessionOwner(session, current);
+
+        if (partNumber < 1 || partNumber > session.chunkTotal()) {
+            throw new BizException(ResultCode.PARAM_INVALID,
+                    "partNumber 必须在 1 ~ " + session.chunkTotal() + " 之间，当前 = " + partNumber);
+        }
+        long expected = expectedPartSize(session, partNumber);
+        if (declaredBytes >= 0 && declaredBytes != expected) {
+            throw new BizException(ResultCode.PARAM_INVALID,
+                    "分片 " + partNumber + " 的 Content-Length 不符：应为 " + expected + "，声明 " + declaredBytes);
+        }
+
+        uploadStaging.writePart(uploadId, partNumber, content, expected);
+        return new DocChunkVO(partNumber, true);
+    }
+
+    /**
+     * 合并分片并创建文档（§3.5.4）。
+     *
+     * <p>顺序与每一步的失败语义：
+     * <ol>
+     *   <li><b>权限重新判一次</b>（会话可能是昨天建的：库可能被删、授权可能被撤）；</li>
+     *   <li><b>分片必须齐</b> —— 缺哪几片要说出来，一句"分片不全"没法排查；</li>
+     *   <li><b>边拼边算 MD5</b>，写到对象存储，再与声明的值比对。<b>不等就直接拒绝</b>：
+     *       用户会拿到一份"状态 READY、内容却不是自己传的文件"，那是最坏的结果；</li>
+     *   <li><b>落库 + 投递</b>复用 {@link #persistAndDispatch}，补偿行为与直传完全一致；</li>
+     *   <li><b>清掉会话</b>。清理失败不影响响应（会话会由下一次 init 的清扫收走）。</li>
+     * </ol>
+     *
+     * <p><b>MD5 不符时不删分片</b>：那说明某一片传坏了，重传那一片再 {@code complete}
+     * 就行。把会话删掉等于让用户重传整份文件 —— 而"不用重传整份"正是分片上传存在的理由。
+     *
+     * <p><b>全程 {@code lockComplete}</b>：两次并发 {@code complete} 会各落一条文档、
+     * 各投一次解析，用户拿到两个 docId，而其中一份永远不会被引用（也让
+     * {@code chunk_count} 对不上）。互斥靠一个标记文件，不引分布式锁。
+     */
+    @Override
+    public DocUploadCompleteVO completeUpload(String uploadId, String fileMd5) {
+        LoginUser current = UserContext.require();
+        UploadStaging.Session session = uploadStaging.read(uploadId);
+        requireSessionOwner(session, current);
+
+        // 权限重新判：会话活 24 小时，这期间"能写"这件事完全可能已经变了
+        KbDetailVO kb = kbService.detail(session.kbId());
+        permissionService.requireWrite(current, session.kbId());
+
+        List<Integer> missing = uploadStaging.missingParts(uploadId, session.chunkTotal());
+        if (!missing.isEmpty()) {
+            throw new BizException(ResultCode.PARAM_INVALID, "分片不全，还缺：" + missing);
+        }
+
+        String expectedMd5 = normalizeMd5(StringUtils.hasText(fileMd5) ? fileMd5 : session.fileMd5());
+        if (!expectedMd5.equals(session.fileMd5())) {
+            // 两次说法不一致：不是"传输损坏"，是调用方拿错了文件（或者算错了）。
+            // 提前拦住，别浪费一次完整的合并 + 一次存储写入。
+            throw new BizException(ResultCode.PARAM_INVALID,
+                    "请求里的 fileMd5 与初始化时登记的不一致，请重新发起上传");
+        }
+
+        String fileType = resolveFileType(session.fileName());
+        uploadStaging.lockComplete(uploadId);
+        try {
+            String ossKey = newOssKey(fileType);
+            MessageDigest md5 = newMd5();
+            try (InputStream all = uploadStaging.openAll(uploadId, session.chunkTotal());
+                 DigestInputStream digest = new DigestInputStream(all, md5)) {
+                // 一遍读完：StorageService#save 会校验"实际写入 == 声明大小"，
+                // DigestInputStream 顺便把整文件 MD5 算出来 —— 不需要再读第二遍。
+                storage.save(ossKey, digest, session.fileSize());
+            } catch (IOException e) {
+                deleteQuietly(ossKey, "合并分片失败");
+                throw new BizException(ResultCode.STORAGE_ERROR, "合并分片失败：" + e.getMessage());
+            } catch (RuntimeException e) {
+                deleteQuietly(ossKey, "合并分片失败");
+                throw e;
+            }
+
+            String actualMd5 = HexFormat.of().formatHex(md5.digest());
+            if (!actualMd5.equals(expectedMd5)) {
+                deleteQuietly(ossKey, "MD5 校验不通过");
+                log.warn("分片合并后 MD5 不符 uploadId={} 期望={} 实际={}（分片已保留，可重传后重试）",
+                        uploadId, expectedMd5, actualMd5);
+                throw new BizException(ResultCode.PARAM_INVALID,
+                        "合并后的 MD5 与声明的值不符（可能某个分片传输损坏）。分片已保留，"
+                                + "重传出问题的分片后可以重新合并");
+            }
+
+            KbDoc doc = persistAndDispatch(new DocDraft(
+                    session.kbId(), kb, current, session.deptId(),
+                    session.fileName(), fileType, session.fileSize(), actualMd5, ossKey,
+                    titleOf(session.title(), session.fileName()),
+                    trimToNull(session.tags()),
+                    trimToNull(session.extraMeta())));
+
+            uploadStaging.discard(uploadId);
+            log.info("分片上传合并完成 docId={} uploadId={} bytes={} md5={}",
+                    doc.getId(), uploadId, session.fileSize(), actualMd5);
+            return new DocUploadCompleteVO(DocConverter.str(doc.getId()), KbDoc.STATUS_PENDING);
+        } finally {
+            uploadStaging.unlockComplete(uploadId);
+        }
     }
 
     /**
@@ -1041,6 +1308,82 @@ public class DocServiceImpl implements DocService {
             log.error("补偿删除文档记录失败 docId={} —— 该记录会停在 PENDING 且无人处理", docId, e);
         }
     }
+
+    /**
+     * 取上传人的部门；没有部门就**拒绝上传**。
+     *
+     * <p>为什么不"兜底成根部门"或"留空"：
+     * <ul>
+     *   <li>留空 → kb-ai 的 {@code /ai/ingest} 直接 400（它把 {@code deptId} 列为必填，
+     *       理由同样是"缺了就没有权限字段"）；</li>
+     *   <li>兜底成根部门 → 等于让这份文档对全公司可见，那是<b>往宽的方向猜</b>，属于泄漏。</li>
+     * </ul>
+     * 所以拒绝，并把"该怎么办"写进文案 —— 这是个管理员能修的问题，不该让用户干瞪眼。
+     */
+    private static long requireDeptId(LoginUser current) {
+        Long deptId = current.deptId();
+        if (deptId == null) {
+            throw new BizException(ResultCode.PARAM_INVALID,
+                    "当前账号没有所属部门，无法上传文档。切片需要部门归属才能参与检索过滤，"
+                            + "请联系管理员为你的账号分配部门后重试。");
+        }
+        return deptId;
+    }
+
+    /**
+     * 上传会话必须是<b>当前这个人</b>发起的。
+     *
+     * <p>这不是审计，是访问控制：{@code uploadId} 是路径参数，拿到它就能往那个会话里
+     * 塞分片、甚至触发合并 —— 而合并出来的文档属于<b>建会话的那个人</b>（部门、上传者
+     * 都来自会话）。不判归属的话，任何拿到一个 uploadId 的人都能往别人的文档里混进字节。
+     *
+     * <p>uploadId 是 UUID、猜不到，但"猜不到"从来不是权限模型 ——
+     * 它会出现在日志、浏览器历史、截图里。用 {@code 10003} 而不是 {@code 10004}：
+     * 会话确实存在，只是不属于你，这与全站其它越权的口径一致。
+     *
+     * <p>为什么不用"MD5 相同就允许"之类的宽松判据：合并出来的文档只有一个主人，
+     * 而两个用户各自的 {@code deptId} 可能不同 —— 让 B 去合并 A 的会话，
+     * 等于让 A 的文档落进 B 的部门可见范围。
+     */
+    private static void requireSessionOwner(UploadStaging.Session session, LoginUser current) {
+        if (!Objects.equals(current.id(), session.uploadedBy())) {
+            throw new BizException(ResultCode.FORBIDDEN, "这个上传会话属于其他用户，无法继续");
+        }
+    }
+
+    /**
+     * 第 {@code partNumber} 片应有的字节数。**最后一片通常小于 chunkSize**。
+     *
+     * <p>算错这一片是分片上传最经典的 bug：按 {@code chunkSize} 要求最后一片，
+     * 客户端永远凑不够（它只有 {@code fileSize % chunkSize} 那么多字节），
+     * 表现成"文件传完但永远合并不了"。
+     */
+    private static long expectedPartSize(UploadStaging.Session session, int partNumber) {
+        if (partNumber < session.chunkTotal()) {
+            return session.chunkSize();
+        }
+        return session.fileSize() - (long) (session.chunkTotal() - 1) * session.chunkSize();
+    }
+
+    /**
+     * 规范 {@code fileMd5}：必须存在、32 位十六进制、统一小写。
+     *
+     * <p>不校验就存下去的话，一次 {@code complete} 的比对必然失败，而错误信息会变成
+     * "MD5 不符（可能传输损坏）"—— 把"前端算错了值"误导成"网络有问题"。
+     */
+    private static String normalizeMd5(String raw) {
+        if (!StringUtils.hasText(raw)) {
+            throw new BizException(ResultCode.PARAM_INVALID, "缺少 fileMd5（整文件 MD5）");
+        }
+        String value = raw.trim().toLowerCase(Locale.ROOT);
+        if (!MD5_HEX.matcher(value).matches()) {
+            throw new BizException(ResultCode.PARAM_INVALID, "fileMd5 必须是 32 位十六进制字符串");
+        }
+        return value;
+    }
+
+    private static final java.util.regex.Pattern MD5_HEX =
+            java.util.regex.Pattern.compile("[0-9a-f]{32}");
 
     private static MessageDigest newMd5() {
         try {

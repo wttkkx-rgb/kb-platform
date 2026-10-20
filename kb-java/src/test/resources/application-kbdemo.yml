@@ -68,6 +68,10 @@ kb:
   # 每个用真存储的用例自己清这一棵子树（见 DocApiWebTest 的 @BeforeEach）。
   storage:
     root: ./target/test-storage
+    # 分片上传的暂存区。**必须与 root 分开，且必须显式指定**：
+    # 默认值 ./.data/uploads 会在模块目录下留垃圾，而 UploadStaging 的构造函数
+    # 会拒绝"staging-root 与 root 相同"（那会把临时分片和业务对象混在一起）。
+    staging-root: ./target/test-uploads
     max-file-size: 50MB
   login-rate-limit:
     # 关掉限流：测试里会故意用错密码/连续登录，别让限流把无关的用例弄红。
