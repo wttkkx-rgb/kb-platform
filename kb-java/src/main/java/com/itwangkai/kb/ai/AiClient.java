@@ -7,6 +7,9 @@ import com.itwangkai.kb.ai.dto.AiPurgeReq;
 import com.itwangkai.kb.ai.dto.AiPurgeResp;
 import com.itwangkai.kb.ai.dto.AiRetrieveReq;
 import com.itwangkai.kb.ai.dto.AiRetrieveResp;
+import com.itwangkai.kb.ai.dto.AiSegment;
+import com.itwangkai.kb.common.exception.BizException;
+import com.itwangkai.kb.common.result.ResultCode;
 import com.itwangkai.kb.common.trace.TraceId;
 import com.itwangkai.kb.config.RestClientConfig;
 import com.itwangkai.kb.config.properties.AiProperties;
@@ -51,11 +54,16 @@ public class AiClient {
     private static final String PATH_CHAT = "/ai/chat";
     private static final String PATH_PURGE = "/ai/purge";
 
+    /** §3.5.11 的后端：按 segmentId 取一条切片原文。路径参数拼在后面，见 {@link #segment} */
+    private static final String PATH_SEGMENT = "/ai/segment";
+
     /** 日志里用来指代是哪个调用，别用中文（要能在日志里搜） */
     private static final String OP_INGEST = "ingest";
     private static final String OP_RETRIEVE = "retrieve";
     private static final String OP_CHAT = "chat";
     private static final String OP_PURGE = "purge";
+
+    private static final String OP_SEGMENT = "segment";
 
     /** SSE 一次读这么大的块。2KB 足够放下几条事件，又不至于让首字延迟变差 */
     private static final int RELAY_BUFFER_SIZE = 2048;
@@ -159,6 +167,38 @@ public class AiClient {
                 .body(request)
                 .retrieve()
                 .body(AiPurgeResp.class));
+    }
+
+    /**
+     * 按 {@code segmentId} 取一条切片原文（文档 §3.5.11 的后端）。
+     *
+     * <p><b>为什么需要它</b>：引用溯源点开之后要展示"这段原文出自哪份文档的第几页、
+     * 在哪个标题下"。这些数据全在 kb-ai 的 {@code chunk} 表里，Java 侧一个字都没存
+     * （{@code kb_doc_segment} 已在 V7 删掉 —— 它从建成起就没有写入方，双写只会不一致）。
+     * 所以 {@code GET /api/doc/{id}/segments/{segmentId}} 只能转调这里。
+     *
+     * <p><b>404 单独翻译成 {@code 10004}，不套 {@code 40002}</b>：
+     * 切片不存在是可预期的业务状态（重建索引之后旧 segmentId 就失效了，
+     * 而前端的引用卡片本来就允许"点开时已经过期"）。报"知识库服务暂不可用"会把排查的人
+     * 引到"kb-ai 是不是挂了"上，而真相是"这条引用过期了"。
+     *
+     * <p><b>不需要 {@code X-Internal-Token}</b>：这个接口只读、不改数据，
+     * 与 {@link #purge} 不同（kb-ai 只给会删数据的接口加了闸门，见 {@code app/api/segment.py}）。
+     *
+     * @throws com.itwangkai.kb.common.exception.BizException 切片不存在 {@code 10004}、
+     *                                                     超时 {@code 40001}、不可用 {@code 40002}
+     */
+    public AiSegment segment(String segmentId) {
+        return call(OP_SEGMENT, () -> aiRestClient.get()
+                // 用模板占位而不是字符串拼接：segmentId 会作为**路径段**编码，
+                // 里面出现 / 或空格时也不会把路径切歪（雪花号 + 短横线不会，但别依赖这一点）
+                .uri(PATH_SEGMENT + "/{segmentId}", segmentId)
+                .retrieve()
+                .onStatus(status -> status.value() == 404, (request, response) -> {
+                    throw new BizException(ResultCode.NOT_FOUND,
+                            "该引用已失效（切片可能已随重建索引或删除被清理）");
+                })
+                .body(AiSegment.class));
     }
 
     /**

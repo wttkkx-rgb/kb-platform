@@ -91,11 +91,39 @@ class DocApiWebTest {
 
     private static StubHttpServer startStub() {
         try {
-            return StubHttpServer.start(request ->
-                    StubHttpServer.Answer.json("{\"accepted\":true,\"taskId\":\"task-docapi-1\"}"));
+            return StubHttpServer.start(DocApiWebTest::respond);
         } catch (IOException e) {
             throw new IllegalStateException("kb-ai 桩起不来", e);
         }
+    }
+
+    /**
+     * 桩的应答，按路径分派。
+     *
+     * <p>{@code /ai/segment/{id}} 的 id 形态是 {@code {docId}-{indexVersion}-{chunkIndex}}，
+     * 所以桩能从路径里自己解析出 docId —— 这样"Java 转发对了没有"就能用真接口验，
+     * 而不必把整条链路 mock 掉。
+     *
+     * <p>版本号是 {@code 99} 的一律回 404：那是"重建索引之后旧引用失效"的模拟，
+     * 用来验 Java 把 404 翻译成 {@code 10004} 而不是 {@code 40002}。
+     */
+    private static StubHttpServer.Answer respond(StubHttpServer.Request request) {
+        String path = request.path() == null ? "" : request.path();
+        if (path.startsWith("/ai/segment/")) {
+            String segmentId = path.substring("/ai/segment/".length());
+            String[] parts = segmentId.split("-");
+            if (parts.length >= 2 && "99".equals(parts[1])) {
+                return StubHttpServer.Answer.status(404);
+            }
+            String docId = parts.length > 0 ? parts[0] : "";
+            return StubHttpServer.Answer.json(
+                    "{\"segmentId\":\"" + segmentId + "\",\"docId\":\"" + docId + "\","
+                            + "\"docTitle\":\"DOCAPI-合同模板\","
+                            + "\"content\":\"第 3.2 节：年假按工龄计算。\","
+                            + "\"headingPath\":\"员工手册 > 第三章 考勤 > 3.2 年假\","
+                            + "\"pageNo\":18}");
+        }
+        return StubHttpServer.Answer.json("{\"accepted\":true,\"taskId\":\"task-docapi-1\"}");
     }
 
     /** 把出站地址指到桩上。kbdemo profile 里默认是 {@code 127.0.0.1:18000}（没人监听）。 */
@@ -727,6 +755,92 @@ class DocApiWebTest {
         TestHttp.Resp r = http.postJson("/api/doc/" + DOC_ABSENT + "/reindex", "", zhangsan, Map.of());
         assertThat(r.status()).as(r.body()).isEqualTo(404);
         assertThat(r.body()).contains("\"code\":10004");
+    }
+
+    // ==================================================================
+    // 九、切片原文（§3.5.11）
+    // ==================================================================
+
+    @Test
+    @DisplayName("★ 取切片原文：正文/页码/标题路径原样转发，且真的打到了 kb-ai 的 /ai/segment")
+    void segmentProxiesToAi() throws Exception {
+        STUB.clearRequests();
+
+        TestHttp.Resp r = http.get("/api/doc/" + DOC_FULL + "/segments/9820-1-0", zhangsan);
+
+        assertThat(r.status()).as(r.body()).isEqualTo(200);
+        // 这三样是引用溯源的**全部内容**：少了页码和标题路径，用户只看到一段
+        // 不知道出自哪里的字，还不如不给他看。
+        assertThat(r.body()).contains("\"segmentId\":\"9820-1-0\"")
+                .contains("\"docId\":\"9820\"")
+                .contains("\"content\":\"第 3.2 节：年假按工龄计算。\"")
+                .contains("\"headingPath\":\"员工手册 > 第三章 考勤 > 3.2 年假\"")
+                .contains("\"pageNo\":18");
+
+        assertThat(STUB.requests()).as("必须真的转发一次，不能自己造一个空壳返回").hasSize(1);
+        assertThat(STUB.lastRequest().method()).isEqualTo("GET");
+        assertThat(STUB.lastRequest().path()).isEqualTo("/ai/segment/9820-1-0");
+        assertThat(STUB.lastRequest().header("X-Internal-Token"))
+                .as("这个接口只读，不该带内部密钥（带错了 kb-ai 那边会 401）")
+                .isNull();
+    }
+
+    @Test
+    @DisplayName("★ segmentId 不属于这份文档 → 10001，且一次出站请求都不发")
+    void segmentRejectsForeignSegmentId() throws Exception {
+        STUB.clearRequests();
+
+        // 9821-1-0 是**另一份**文档的切片。ID 里编着 docId，前缀一比就能判，
+        // 不需要查任何表 —— 这正是把 docId 编进 ID 的好处（kb_doc_segment 已删）。
+        TestHttp.Resp r = http.get("/api/doc/" + DOC_FULL + "/segments/9821-1-0", zhangsan);
+
+        assertThat(r.status()).as(r.body()).isEqualTo(400);
+        assertThat(r.body()).contains("\"code\":10001");
+        assertThat(STUB.requests()).as("判据命中就该直接拒，别浪费一次跨进程调用").isEmpty();
+    }
+
+    @Test
+    @DisplayName("★ 前缀判据要按 'docId-' 比，不能按 'docId' —— 否则 9820 会把 98201 的切片认成自己的")
+    void segmentPrefixCheckIsNotNaiveStartsWith() throws Exception {
+        STUB.clearRequests();
+
+        // "98201-1-0".startsWith("9820") == true，这条就是用来钉住那个写法错误的。
+        // 按 "9820-" 比才会拒绝。判错了的后果是"能打开不属于这份文档的切片"。
+        TestHttp.Resp r = http.get("/api/doc/" + DOC_FULL + "/segments/98201-1-0", zhangsan);
+
+        assertThat(r.status()).as(r.body()).isEqualTo(400);
+        assertThat(r.body()).contains("\"code\":10001");
+        assertThat(STUB.requests()).as("判据命中就该直接拒").isEmpty();
+    }
+
+    @Test
+    @DisplayName("切片已失效（kb-ai 回 404）→ 10004，不能报成 40002「服务暂不可用」")
+    void segmentGoneIsNotFoundNotUnavailable() throws Exception {
+        // 桩对版本号 99 一律回 404 —— 模拟"重建索引之后旧引用失效"
+        TestHttp.Resp r = http.get("/api/doc/" + DOC_FULL + "/segments/9820-99-0", zhangsan);
+
+        assertThat(r.status()).as(r.body()).isEqualTo(404);
+        assertThat(r.body()).contains("\"code\":10004");
+        // 报 40002 会把排查的人引到"kb-ai 是不是挂了"，而真相是这条引用过期了
+        assertThat(r.body()).doesNotContain("\"code\":40002");
+    }
+
+    @Test
+    @DisplayName("取不存在的文档的切片 → 404 / 10004")
+    void segmentUnknownDocIsNotFound() throws Exception {
+        TestHttp.Resp r = http.get("/api/doc/" + DOC_ABSENT + "/segments/" + DOC_ABSENT + "-1-0", zhangsan);
+
+        assertThat(r.status()).as(r.body()).isEqualTo(404);
+        assertThat(r.body()).contains("\"code\":10004");
+    }
+
+    @Test
+    @DisplayName("★ 越权取切片 → 403 / 10003（界面看不见 ≠ 安全边界，接口自己也得挡）")
+    void segmentWithoutReadPermissionIsForbidden() throws Exception {
+        TestHttp.Resp r = http.get("/api/doc/" + DOC_HIDDEN + "/segments/" + DOC_HIDDEN + "-1-0", zhangsan);
+
+        assertThat(r.status()).as(r.body()).isEqualTo(403);
+        assertThat(r.body()).contains("\"code\":10003");
     }
 
     // ==================================================================

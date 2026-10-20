@@ -4,6 +4,7 @@ import com.itwangkai.kb.ai.AiClient;
 import com.itwangkai.kb.ai.AiPurgeNotifier;
 import com.itwangkai.kb.ai.dto.AiIngestReq;
 import com.itwangkai.kb.ai.dto.AiIngestResp;
+import com.itwangkai.kb.ai.dto.AiSegment;
 import com.itwangkai.kb.common.context.LoginUser;
 import com.itwangkai.kb.common.context.UserContext;
 import com.itwangkai.kb.common.exception.BizException;
@@ -371,6 +372,53 @@ class DocServiceImplUnitTest {
         d.setTitle("研发规范");
         d.setIndexVersion(1);
         return d;
+    }
+
+    // ==================================================================
+    // 切片原文（§3.5.11）：两道校验
+    // ==================================================================
+
+    @Test
+    @DisplayName("★ segmentId 不属于这份文档 → 10001，且一次出站请求都不发")
+    void segmentRejectsForeignIdBeforeCallingAi() {
+        when(kbDocMapper.selectStatusById(DOC_ID)).thenReturn(row("READY", 1));
+
+        assertThatThrownBy(() -> service.segment(DOC_ID, "98201-1-0"))
+                .isInstanceOf(BizException.class)
+                .extracting(e -> ((BizException) e).getResultCode())
+                .as("必须按 'docId-' 比前缀。按 'docId' 比的话 \"98201-1-0\".startsWith(\"9820\") 是 true，"
+                        + "这条会变成放行")
+                .isEqualTo(ResultCode.PARAM_INVALID);
+
+        verify(aiClient, never()).segment(anyString());
+    }
+
+    @Test
+    @DisplayName("kb-ai 回了 200 却没给体 → 10004，不是 NPE（NPE 会变成 99999，把失效报成系统故障）")
+    void segmentNullBodyBecomesNotFound() {
+        when(kbDocMapper.selectStatusById(DOC_ID)).thenReturn(row("READY", 1));
+        when(aiClient.segment(DOC_ID + "-1-0")).thenReturn(null);
+
+        assertThatThrownBy(() -> service.segment(DOC_ID, DOC_ID + "-1-0"))
+                .isInstanceOf(BizException.class)
+                .extracting(e -> ((BizException) e).getResultCode())
+                .isEqualTo(ResultCode.NOT_FOUND);
+    }
+
+    @Test
+    @DisplayName("★ kb-ai 回的 docId 与请求的不一致 → 10004（宁可报失效，也不能把别人的正文返回去）")
+    void segmentRejectsMismatchedDocIdFromAi() {
+        when(kbDocMapper.selectStatusById(DOC_ID)).thenReturn(row("READY", 1));
+        AiSegment wrong = new AiSegment();
+        wrong.setSegmentId(DOC_ID + "-1-0");
+        wrong.setDocId("999999");  // 编得像，但属于另一份文档
+        wrong.setContent("别人的正文");
+        when(aiClient.segment(DOC_ID + "-1-0")).thenReturn(wrong);
+
+        assertThatThrownBy(() -> service.segment(DOC_ID, DOC_ID + "-1-0"))
+                .isInstanceOf(BizException.class)
+                .extracting(e -> ((BizException) e).getResultCode())
+                .isEqualTo(ResultCode.NOT_FOUND);
     }
 
     private static DocStatusRow row(String status, Integer indexVersion) {

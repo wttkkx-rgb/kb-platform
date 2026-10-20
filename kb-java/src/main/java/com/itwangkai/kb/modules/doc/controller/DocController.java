@@ -6,6 +6,7 @@ import com.itwangkai.kb.common.util.IdUtils;
 import com.itwangkai.kb.modules.doc.dto.DocDetailVO;
 import com.itwangkai.kb.modules.doc.dto.DocDownload;
 import com.itwangkai.kb.modules.doc.dto.DocQuery;
+import com.itwangkai.kb.modules.doc.dto.DocSegmentVO;
 import com.itwangkai.kb.modules.doc.dto.DocStatusSnapshot;
 import com.itwangkai.kb.modules.doc.dto.DocStatusVO;
 import com.itwangkai.kb.modules.doc.dto.DocUploadForm;
@@ -44,11 +45,14 @@ import java.nio.charset.StandardCharsets;
  * 这几个接口只要求"已登录"，再往下是<b>按库</b>判权限（读要 READ、写要 WRITE），
  * 不是按角色。写成注解就会出现两套权限来源。
  *
- * <p><b>§3.5 还有五个接口没有实现</b>：§3.5.2~3.5.4（分片上传的 init / 上传 / 合并）
- * 与 §3.5.11（切片原文）。前者需要对象存储的多段上传能力（
- * {@code infra/storage} 目前只有本地磁盘实现，它没有"分片"这个概念）；
- * 后者要调 Python 的 {@code /ai/segment}，而 kb-ai 侧还没有这个接口。
+ * <p><b>§3.5 还有三个接口没有实现</b>：§3.5.2~3.5.4（分片上传的 init / 上传 / 合并）。
+ * 它们需要对象存储的多段上传能力（{@code infra/storage} 目前只有本地磁盘实现，
+ * 它没有"分片"这个概念）。
  * 这里不占位、不返回假数据 —— 一个"永远返回空"的接口比 404 更容易误导人。
+ *
+ * <p><b>§3.5.11（切片原文）2026-10-19 补上了</b>：kb-ai 有了 {@code GET /ai/segment}，
+ * 而 Java 侧改为直连它取正文+页码+标题路径（{@code kb_doc_segment} 那张表删掉之后，
+ * Java 手里已经没有这些数据了 —— 也没必要再存一份）。
  *
  * <p><b>§3.5.1 收窄了一处，必须知道</b>：契约的后缀白名单里写了 {@code .doc}，
  * 但 kb-ai 只能解析 {@code docx}（Word 97-2003 的二进制格式它读不了）。
@@ -195,12 +199,29 @@ public class DocController {
      * 重建索引 / 重试（§3.5.9）。需所属库 WRITE 权限。
      *
      * <p>文档处于非终态时返回 {@code 30003}（同一 docId 只允许一个进行中的任务）。
-     * <b>本轮只实现了元数据侧</b>：状态推回 {@code PENDING}、版本 +1、旧的切片元数据清空，
-     * 但**不会投递解析任务**（{@code infra/mq} 与 {@code infra/oss} 未接入）。
+     * 2026-10-19 起<b>会真的投递解析任务</b>（V6 给 {@code kb_doc} 补了 {@code dept_id}，
+     * 投递需要的那个"文档原来的部门"才有地方取）。投递失败会补偿回重建之前那一版并抛
+     * {@code 50002} —— 不会留下一条停在 {@code PENDING} 且没人处理的文档。
      */
     @PostMapping("/{id}/reindex")
     public Result<ReindexVO> reindex(@PathVariable String id) {
         return Result.ok(docService.reindex(IdUtils.parseLong(id, "文档 ID")));
+    }
+
+    /**
+     * 取单个切片原文（§3.5.11）。需所属库 READ 权限。引用溯源 UI 的支撑接口。
+     *
+     * <p>{@code segmentId} 的形态是 {@code {docId}-{indexVersion}-{chunkIndex}}
+     * （见 kb-ai 的 {@code segment_id_for}），所以它<b>自带 docId</b> ——
+     * 服务层拿前缀就能判断"这个 ID 配不配这份文档"，不需要查任何表。
+     *
+     * <p>失败分三种，别混：{@code 10004} 文档不存在 / {@code 10003} 无权 /
+     * {@code 10001} 这个 segmentId 不属于这份文档 / {@code 10004} 切片已失效
+     * （重建索引之后旧 ID 就查不到了，这是正常现象）。
+     */
+    @GetMapping("/{id}/segments/{segmentId}")
+    public Result<DocSegmentVO> segment(@PathVariable String id, @PathVariable String segmentId) {
+        return Result.ok(docService.segment(IdUtils.parseLong(id, "文档 ID"), segmentId));
     }
 
     /**

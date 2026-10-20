@@ -265,6 +265,26 @@ def visible_rows(
         return list(conn.execute(sql, [*kb_ids, *dept_ids]))
 
 
+def get_chunk(db_path: Path, segment_id: str) -> sqlite3.Row | None:
+    """按 `segment_id` 取一条切片（含正文）。取不到返回 `None`。
+
+    【为什么这里**不做**权限过滤】
+    与 `/ai/retrieve` 同一个口径：本服务不知道"是谁在问"，可见范围由 Java 算好传下来
+    （retrieve 传 `deptIds` / `kbIds`）。`/ai/segment` 是 §3.5.11 的后端，
+    调用方只有 Java 的 `AiClient`，而 Java 在调之前已经校验过两件事：
+    「这个人对这份文档所属的库有没有 READ」和「这个 segmentId 配不配这个 docId」。
+    在这里再猜一遍可见范围只会造成两套规则 —— 那正是 `visible_rows` 的注释反复强调的
+    "可见性判定只能有一个入口"。
+
+    【为什么不用 `visible_rows` 挑一遍再找】
+    那要先把整个可见范围的切片全读出来（十万级）再筛一条，代价完全是白付的。
+    """
+    with connect(db_path) as conn:
+        return conn.execute(
+            "SELECT * FROM chunk WHERE segment_id = ?", (segment_id,)
+        ).fetchone()
+
+
 def count_document(db_path: Path, doc_id: str) -> int:
     with connect(db_path) as conn:
         row = conn.execute("SELECT COUNT(*) AS n FROM chunk WHERE doc_id = ?", (doc_id,)).fetchone()

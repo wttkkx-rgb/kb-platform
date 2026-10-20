@@ -4,6 +4,7 @@ import com.itwangkai.kb.ai.AiClient;
 import com.itwangkai.kb.ai.AiPurgeNotifier;
 import com.itwangkai.kb.ai.dto.AiIngestReq;
 import com.itwangkai.kb.ai.dto.AiIngestResp;
+import com.itwangkai.kb.ai.dto.AiSegment;
 import com.itwangkai.kb.common.context.LoginUser;
 import com.itwangkai.kb.common.context.UserContext;
 import com.itwangkai.kb.common.enums.DocStatus;
@@ -20,6 +21,7 @@ import com.itwangkai.kb.modules.doc.dto.DocDetailVO;
 import com.itwangkai.kb.modules.doc.dto.DocDownload;
 import com.itwangkai.kb.modules.doc.dto.DocListRow;
 import com.itwangkai.kb.modules.doc.dto.DocQuery;
+import com.itwangkai.kb.modules.doc.dto.DocSegmentVO;
 import com.itwangkai.kb.modules.doc.dto.DocStatusRow;
 import com.itwangkai.kb.modules.doc.dto.DocStatusSnapshot;
 import com.itwangkai.kb.modules.doc.dto.DocStatusVO;
@@ -445,9 +447,68 @@ public class DocServiceImpl implements DocService {
         }
     }
 
+    /**
+     * 取单个切片原文（§3.5.11）。
+     *
+     * <p>这个方法是"两道校验 + 一次转发"，没有别的逻辑：
+     * <ol>
+     *   <li><b>这份文档在不在、这个人能不能读</b> —— 与详情/下载同一套（{@code 10004 / 10003}）；</li>
+     *   <li><b>这个 segmentId 配不配这份文档</b> —— 判据就是 ID 的形态
+     *       {@code {docId}-{indexVersion}-{chunkIndex}}。**不查任何表**，这正是
+     *       "把 docId 编进 ID"的好处：{@code kb_doc_segment} 删掉之后（V7）
+     *       Java 侧已经没有任何地方能查"这个切片存不存在"了；</li>
+     *   <li>转发给 kb-ai 的 {@code /ai/segment}，把结果原样搬回来。</li>
+     * </ol>
+     *
+     * <p><b>顺序不能换</b>：先判权限再判 ID 形态。反过来的话，一个没有库权限的人
+     * 可以通过"ID 形态对不对"的报错（10001 vs 10003）探出"这份文档存在、这个 ID 编得对" ——
+     * 那是信息泄露，虽然很小，但没有任何理由给它。
+     */
+    @Override
+    public DocSegmentVO segment(Long id, String segmentId) {
+        LoginUser current = UserContext.require();
+        DocStatusRow row = requireRow(id);
+        permissionService.requireRead(current, row.getKbId());
+
+        // 用 "id + -" 而不是 "id"：否则文档 1 会把文档 10 的片段认成自己的
+        String expectedPrefix = id + "-";
+        if (!StringUtils.hasText(segmentId) || !segmentId.startsWith(expectedPrefix)) {
+            throw new BizException(ResultCode.PARAM_INVALID,
+                    "segmentId 与文档不匹配：" + segmentId + " 不属于文档 " + id);
+        }
+
+        AiSegment seg = aiClient.segment(segmentId);
+        if (seg == null) {
+            // kb-ai 的契约是"取不到就 404"，走到这里说明它回了 200 却没给体。
+            // 当成"取不到"，别 NPE —— 空指针会变成 99999，把一次可预期的失效报成系统故障。
+            log.warn("kb-ai 对 /ai/segment 返回了空响应体 segmentId={}", segmentId);
+            throw new BizException(ResultCode.NOT_FOUND, "该引用已失效");
+        }
+        // 再核一次 docId。前缀判据只能挡住"明显不是这份文档"的 ID，挡不住
+        // "ID 编得像、kb-ai 却说它属于另一份文档"—— 那种情况说明两侧对 ID 的理解已经不一致，
+        // 与其把别人的正文返回去，不如报失效。
+        if (seg.getDocId() != null && !String.valueOf(id).equals(seg.getDocId())) {
+            log.error("切片归属对不上 segmentId={} 请求的docId={} kb-ai回的docId={}",
+                    segmentId, id, seg.getDocId());
+            throw new BizException(ResultCode.NOT_FOUND, "该引用已失效");
+        }
+
+        return new DocSegmentVO(
+                seg.getSegmentId(),
+                seg.getDocId(),
+                seg.getDocTitle(),
+                seg.getContent(),
+                seg.getHeadingPath(),
+                seg.getPageNo(),
+                // 分数的口径见 DocSegmentVO 的注释：kb-ai 这个接口不返分数，
+                // 所以实际是 null。这里原样透传而不是填 0 —— "没算过"和"得了 0 分"是两件事。
+                seg.getScore());
+    }
+
     // ------------------------------------------------------------------
     // 上传 / 下载（§3.5.1 / §3.5.10）
     // ------------------------------------------------------------------
+
 
     /**
      * 上传（§3.5.1）。

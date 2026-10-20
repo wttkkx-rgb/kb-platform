@@ -7,6 +7,7 @@ import com.itwangkai.kb.ai.dto.AiPurgeReq;
 import com.itwangkai.kb.ai.dto.AiPurgeResp;
 import com.itwangkai.kb.ai.dto.AiRetrieveReq;
 import com.itwangkai.kb.ai.dto.AiRetrieveResp;
+import com.itwangkai.kb.ai.dto.AiSegment;
 import com.itwangkai.kb.common.exception.BizException;
 import com.itwangkai.kb.common.result.ResultCode;
 import com.itwangkai.kb.common.trace.OutboundTraceInterceptor;
@@ -229,6 +230,63 @@ class AiClientContractTest {
 
             assertThat(failure.getResultCode()).isEqualTo(ResultCode.AI_UNAVAILABLE);
         });
+    }
+
+    // ---------- §3.5.11 POST/GET /ai/segment ----------
+
+    @Test
+    @DisplayName("segment：GET 到 /ai/segment/{id}，不带内部密钥，按 AiSegment 反序列化")
+    void segmentGetsByPathAndParsesLocators() throws IOException {
+        try (StubHttpServer stub = StubHttpServer.start(request -> StubHttpServer.Answer.json(
+                "{\"segmentId\":\"1847362905999999999-2-7\","
+                        + "\"docId\":\"1847362905999999999\","
+                        + "\"docTitle\":\"员工手册\","
+                        + "\"content\":\"年假按工龄计算。\","
+                        + "\"headingPath\":\"员工手册 > 第三章 考勤 > 3.2 年假\","
+                        + "\"pageNo\":18}"))) {
+            contextFor(stub).run(context -> {
+                assertThat(context.getStartupFailure()).as("装配不该失败").isNull();
+                MDC.put(TraceId.MDC_KEY, "trace-seg-01");
+
+                AiSegment response = context.getBean(AiClient.class)
+                        .segment("1847362905999999999-2-7");
+
+                // 字段名写错一个字母**不会报错**，只会静默得到 null ——
+                // 引用卡片上的页码和标题路径直接消失，且没有任何异常。所以逐个断言。
+                assertThat(response.getSegmentId()).isEqualTo("1847362905999999999-2-7");
+                assertThat(response.getDocId()).isEqualTo("1847362905999999999");
+                assertThat(response.getContent()).isEqualTo("年假按工龄计算。");
+                assertThat(response.getHeadingPath()).isEqualTo("员工手册 > 第三章 考勤 > 3.2 年假");
+                assertThat(response.getPageNo()).isEqualTo(18);
+
+                StubHttpServer.Request sent = stub.lastRequest();
+                assertThat(sent.method()).isEqualTo("GET");
+                assertThat(sent.path()).isEqualTo("/ai/segment/1847362905999999999-2-7");
+                assertThat(sent.header(TraceId.HEADER)).isEqualTo("trace-seg-01");
+                // 这个接口只读（kb-ai 只给会删数据的 /ai/purge 加了闸门）。
+                // 带上了也不至于出错，但那意味着有人把读接口当成写接口来护 —— 记一笔。
+                assertThat(sent.header("X-Internal-Token")).isNull();
+            });
+        }
+    }
+
+    @Test
+    @DisplayName("segment：kb-ai 回 404 → 10004（不是 40002）——「引用过期」和「服务挂了」是两回事")
+    void segmentNotFoundBecomesNotFoundNotUnavailable() throws IOException {
+        try (StubHttpServer stub = StubHttpServer.start(request -> StubHttpServer.Answer.status(404))) {
+            contextFor(stub).run(context -> {
+                assertThat(context.getStartupFailure()).as("装配不该失败").isNull();
+                AiClient client = context.getBean(AiClient.class);
+
+                BizException failure = catchThrowableOfType(
+                        () -> client.segment("1847362905999999999-1-0"), BizException.class);
+
+                assertThat(failure).as("必须抛 BizException，而不是裸的 RestClientResponseException").isNotNull();
+                assertThat(failure.getResultCode())
+                        .as("报 40002 会把排查的人引到「kb-ai 是不是挂了」，而真相是这条引用过期了")
+                        .isEqualTo(ResultCode.NOT_FOUND);
+            });
+        }
     }
 
     // ---------- §4.6 purge ----------
