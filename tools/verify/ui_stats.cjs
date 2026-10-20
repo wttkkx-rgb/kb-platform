@@ -334,6 +334,19 @@ async function main() {
         }
         const del = await api(cdp, 'DELETE', `/api/kb/${kbId}?force=true`)
         check('F1 测试库已级联删除', del.body?.code === 0, `code=${del.body?.code}`)
+        // 逻辑删除（deleted=1）行还在表里，再物理清一遍。不这么做，每跑一次就积
+        // 一行 kb_info，而 kb_crud.py / kb_authorize.py 收尾用的是**全表计数**
+        // （SELECT COUNT(*) 不带 WHERE）—— 跑到几轮之后它们会开始报"没清干净"，
+        // 看着像后端删除坏了，其实是这里漏了（2026-10-20 实测积了 10 行）。
+        // 条件写死：code 精确匹配 + deleted=1，绝不按名字前缀删。
+        const rows = sql(`SELECT id FROM kb_info WHERE code = '${KB_CODE}' AND deleted = 1`)
+        const ids = (rows || '').split('\n').map((s) => s.trim()).filter(Boolean).join(',')
+        if (ids) {
+          sql(`DELETE FROM kb_grant WHERE kb_id IN (${ids})`)
+          sql(`DELETE FROM kb_doc WHERE kb_id IN (${ids})`)
+          sql(`DELETE FROM kb_info WHERE id IN (${ids})`)
+          log(`   [清理] 物理清掉 code=${KB_CODE} 的 ${ids.split(',').length} 行`)
+        }
       }
     } catch (e) {
       log('   [清理失败] ' + (e && e.message))

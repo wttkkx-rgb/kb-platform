@@ -15,11 +15,20 @@
        之后的文本（`{"k": 1}`，键和值之间多一个空格），不是原样写进去的那串。
        H2 里这列退化成 VARCHAR，所以"JSON 列真的收得下、也能原样取回"只有这里能验。
     C. 状态接口的 ETag / 304，以及**只有 index_version 变**时校验器也必须变
-    D. ★ 重建索引：resetForReindex 是手写 UPDATE、SET 里刻意不含 updated_at，
-       MySQL 的 ON UPDATE CURRENT_TIMESTAMP(3) 会不会真的把它推前 —— H2 对 ON UPDATE
-       的支持与 MySQL 不一致，**这一条是本脚本存在的主要理由**
-    E. 删除：逻辑删主表 + 物理删切片；非终态 30003
+    D. ★ 重建索引：两样前置（{@code dept_id} / {@code oss_key}）缺一样就拒绝，而且
+       **在动任何数据之前**拒绝；两样都在时真的走到投递，投递失败必须**补偿退回旧版**
+       而不是标 FAILED。resetForReindex 与 restoreAfterFailedReindex 都是手写 UPDATE、
+       SET 里刻意不含 updated_at，MySQL 的 ON UPDATE CURRENT_TIMESTAMP(3) 会不会真的
+       把它推前 —— H2 对 ON UPDATE 的支持与 MySQL 不一致，**这几条是本脚本存在的主要理由**
+    E. 删除：逻辑删主表（切片表已在 V7 删掉，"物理删切片"这回事没有了）；非终态 30003
     F. 权限：只授 READ 的人不能删/重建（绕过前端直打接口也过不去）
+
+【本脚本为什么故意让重建索引失败】重建成功需要三样：两样前置 + 一个真能读到的源文件
++ 有人接这个任务（kb-ai）。本脚本的前提只有 MySQL 与 Java 两个进程，所以它把 D1 的
+oss_key 指向一个**不存在的文件** —— `fetchableUrl` 会先确认文件在，于是必然投递失败。
+这不是偷懒：**补偿那条路径本来就极难验**（要制造"Python 已受理但 Java 要回滚"的时机），
+而这里用一次不存在的文件就能稳定走到它。真正"重建成功 → 旧引用失效"的验收在
+`doc_upload.py` 的 J 组，那边有真 kb-ai、真文件、真版本号。
 
 环境变量
     KB_APP      后端直连地址，默认 http://127.0.0.1:8081
@@ -27,7 +36,7 @@
 
 依赖：本机 MySQL + 后端进程。**会动数据库，但自建自清** ——
 造两个知识库（99100000001/99100000002）与六行文档（9910000000001~、
-9910000000011）、三行切片，跑完按 id 段 DELETE 掉并核对真的没了。
+9910000000011），跑完按 id 段 DELETE 掉并核对真的没了。
 id 都是 13 位，雪花号是 19 位，撞不上。
 """
 import json
@@ -54,7 +63,9 @@ D3 = 9910000000003          # READY，size 居中 / created 居中 / updated 最
 D4 = 9910000000004          # FAILED，终态，可删
 D5 = 9910000000005          # PENDING，非终态
 D6 = 9910000000011          # 挂在 KB_B 上，admin 在列表里不该看到它
-SEG = (9910000000021, 9910000000022, 9910000000023)
+# 【原来这里还有 SEG = (9910000000021, 9910000000022, 9910000000023)】
+# 2026-10-19 删掉了：kb_doc_segment 那张表在 V7 里 DROP，所以"插三行切片再断言它被
+# 物理删掉"这件事已经不成立了 —— 留着只会让 setup() 整段 SQL 失败。
 GRANT_ID = 9910000000031
 
 TITLE_PREFIX = "真机验证"
@@ -191,16 +202,31 @@ def setup():
         "  NULL, NULL, 2, '2026-02-07 10:00:00', '2026-02-07 10:00:00');"
         % (D1, KB_A, TITLE_PREFIX, D2, KB_A, TITLE_PREFIX, D3, KB_A, TITLE_PREFIX,
            D4, KB_A, TITLE_PREFIX, D5, KB_A, TITLE_PREFIX, D6, KB_B, TITLE_PREFIX))
-    sql("INSERT INTO kb_doc_segment (id, doc_id, kb_id, chunk_index, heading_path, index_version)"
-        " VALUES (%d, %d, %d, 0, '合同模板 > 一', 1), (%d, %d, %d, 1, '合同模板 > 二', 1),"
-        " (%d, %d, %d, 0, '损坏文件 > 残片', 1);"
-        % (SEG[0], D1, KB_A, SEG[1], D1, KB_A, SEG[2], D4, KB_A))
+    # 【V6 之后重建索引要两样前置：dept_id 与 oss_key】用三条 UPDATE 补，而不是塞进
+    # 上面那个大 INSERT：那个 INSERT 的列名与占位符已经一一对齐，动它有错位风险，
+    # 而"串列"在真库上表现为某一行字段全是别的值 —— 比直接报错难查得多。
+    #   D1 两样都有，但 oss_key 指向一个**不存在**的文件（故意的，见 group_d_reindex）
+    #   D2 有部门没源文件 → 用来区分两道校验是分开的（拒绝理由必须是"源文件"）
+    #   D3 没有部门（V6 之前的历史文档）→ 验"没部门就拒绝，且状态一个字不动"
+    #
+    # ★ 每条 UPDATE 都必须**把 updated_at 显式写回原值**（2026-10-20 踩的坑）：
+    #   kb_doc.updated_at 是 ON UPDATE CURRENT_TIMESTAMP(3)，SET 里不出现这一列时
+    #   MySQL 会自动把它推成"现在"。而下面 A/B 组的排序断言全靠种子里那几个固定的
+    #   时间（02-01 / 02-05 / 02-06 …）—— 被推成今天以后，排序断言就会红，
+    #   红的现象是"列表次序不对"，跟"加了两列"看起来毫无关系。
+    sql("UPDATE kb_doc SET dept_id = 1001, oss_key = 'verify_doc_api/contract_real.pdf',"
+        " updated_at = '2026-02-06 10:00:00' WHERE id = %d;" % D1)
+    sql("UPDATE kb_doc SET dept_id = 1001, updated_at = '2026-02-05 10:00:00'"
+        " WHERE id = %d;" % D2)
     row = cells("SELECT COUNT(*) FROM kb_doc WHERE kb_id IN (%d, %d);" % (KB_A, KB_B))
     return row is not None and row[0] == "6"
 
 
 def teardown():
-    sql("DELETE FROM kb_doc_segment WHERE doc_id BETWEEN 9910000000001 AND 9910000000099;")
+    # 只有 kb_doc 要清 —— 原来这里还有一句删 kb_doc_segment，表在 V7 删掉了。
+    # ★ "表没了但脚本还在用"这类残留**不会让脚本失败**：sql() 只把 mysql 的报错打到
+    #   屏幕上、返回 None，跑完整轮照样可以全绿。所以删表时必须连脚本一起搜一遍 ——
+    #   否则留下的是一句安静的 `[mysql] Table ... doesn't exist` 和一张没清干净的库。
     sql("DELETE FROM kb_doc WHERE id BETWEEN 9910000000001 AND 9910000000099;")
     sql("DELETE FROM kb_grant WHERE kb_id IN (%d, %d);" % (KB_A, KB_B))
     sql("DELETE FROM kb_info WHERE id IN (%d, %d);" % (KB_A, KB_B))
@@ -345,38 +371,78 @@ def group_c_etag(admin, zhangsan):
 
 
 def group_d_reindex(admin):
-    before = doc_cells(D1, "status, chunk_count, index_version, error_message, updated_at")
-    seg_before = cells("SELECT COUNT(*) FROM kb_doc_segment WHERE doc_id = %d;" % D1)
-    check("重建：前置条件（D1 是 READY v1、有 2 条切片、无失败原因）",
-          before is not None and before[0] == "READY" and before[2] == "1"
-          and seg_before[0] == "2" and before[3] == "NULL",
-          "行=%s 切片=%s" % (before, seg_before))
+    # ---- 0. V6 加的那两列，在**这个真库**上真的存在吗 ----
+    # 迁移只在真库跑一次，而 H2 那份 schema 是手写的，两边可以各自成立。
+    # 取不到这两列时，下面几条会以"重建被拒 30003"的形式红 —— 理由却是错的，
+    # 所以先单独把"列在、值对"这一条钉住。
+    cols = doc_cells(D1, "dept_id, oss_key") or []
+    check("重建：真库 kb_doc 已有 dept_id，且 D1 的两样前置都在（V6 真落到了这个库）",
+          len(cols) >= 2 and cols[0] == "1001"
+          and cols[1] == "verify_doc_api/contract_real.pdf",
+          "dept_id=%s oss_key=%s" % (cols[0] if cols else "?",
+                                     cols[1] if len(cols) > 1 else "?"))
 
+    before = doc_cells(D1, "status, chunk_count, index_version, error_message, updated_at")
+    check("重建：前置条件（D1 是 READY v1、chunk_count=5、无失败原因）",
+          before is not None and before[0] == "READY" and before[2] == "1"
+          and before[3] == "NULL", "行=%s" % before)
+
+    # ---- 1. 两样前置缺一样就拒绝，而且**数据一个字不动** ----
+    # 顺序不能换：先把状态推成 PENDING 再发现"没法投递"，文档就卡死了 ——
+    # guardNotBusy 只放行终态，用户连重试都点不了。所以这里断言的靶子是
+    # "被拒之后那一行与之前**完全相同**"，不是"报了个 30003"。
+    d3_before = doc_cells(D3, "status, index_version, chunk_count")
+    st, raw, _ = call("/api/doc/%d/reindex" % D3, method="POST", body={}, token=admin)
+    payload = as_json(raw) or {}
+    msg = payload.get("message") or ""
+    check("重建：没有 dept_id 的历史文档 → 30003，且明说要重新上传",
+          payload.get("code") == 30003 and "部门" in msg,
+          "%s msg=%s" % (pair(st, raw), msg))
+    check("★ 重建：被拒之后 D3 的 status / index_version / chunk_count 全都没动",
+          doc_cells(D3, "status, index_version, chunk_count") == d3_before,
+          "%s -> %s" % (d3_before, doc_cells(D3, "status, index_version, chunk_count")))
+
+    # D2 有部门、没源文件 —— 这条不是重复："两道校验分开"只有两条**不同理由**的 30003
+    # 才能证明。只验一条的话，一个把两种拒绝写成同一句兜底话的实现也能过。
+    st, raw, _ = call("/api/doc/%d/reindex" % D2, method="POST", body={}, token=admin)
+    payload = as_json(raw) or {}
+    msg = payload.get("message") or ""
+    check("重建：有部门但没有源文件 → 30003，理由是「源文件」（两道校验是分开的）",
+          payload.get("code") == 30003 and "源文件" in msg,
+          "%s msg=%s" % (pair(st, raw), msg))
+
+    # ---- 2. 两样都在 → 真的往下走到投递 ----
+    # D1 的 oss_key 指向一个**不存在**的文件（setup 里故意这么写），而
+    # LocalDiskStorage#fetchableUrl 会先确认文件在（"不确定的东西不要发出去"），
+    # 于是投递必然失败 —— 这就是本脚本能稳定验到"补偿"的办法。
     st, raw, _ = call("/api/doc/%d/reindex" % D1, method="POST", body={}, token=admin)
-    check("重建：200 + status=PENDING + indexVersion=2",
-          st == 200 and data_of(raw).get("status") == "PENDING"
-          and data_of(raw).get("indexVersion") == 2, pair(st, raw))
+    payload = as_json(raw) or {}
+    check("重建：源文件读不到 → 50002（业务码，HTTP 仍是 200）",
+          payload.get("code") == 50002, pair(st, raw))
 
     after = doc_cells(D1, "status, chunk_count, index_version, error_message, updated_at")
-    check("重建：库里 status=PENDING / index_version=2 / chunk_count 清零 / error_message 置 NULL",
-          after is not None and after[0] == "PENDING" and after[2] == "2"
-          and after[1] == "0" and after[3] == "NULL", "行=%s" % after)
+    check("★ 重建：投递失败后补偿退回 READY / v1 / chunk_count=5"
+          "（不是标 FAILED，也不是卡在 PENDING）",
+          after is not None and after[0] == "READY" and after[2] == "1" and after[1] == "5",
+          "行=%s" % after)
 
-    # ★★ 本脚本最重要的一条：resetForReindex 是手写 UPDATE，<set> 里刻意不列 updated_at，
-    # 于是 MySQL 的 ON UPDATE CURRENT_TIMESTAMP(3) 真的会把它推前。
-    # H2 对 ON UPDATE 的支持与 MySQL 不一致，这条**只能在真库上验**。
+    # ★★ 本脚本最重要的一条：resetForReindex 与 restoreAfterFailedReindex 都是手写
+    # UPDATE，<set> 里都刻意不列 updated_at，于是 MySQL 的 ON UPDATE
+    # CURRENT_TIMESTAMP(3) 真的会把它推前。H2 对 ON UPDATE 的支持与 MySQL 不一致，
+    # 这条**只能在真库上验** —— 也正是这个脚本存在的主要理由。
     check("★ 重建：真库上 updated_at 真的被推前了（ON UPDATE CURRENT_TIMESTAMP 生效）",
           before is not None and after is not None and before[4] != after[4]
           and after[4] > before[4], "%s -> %s" % (before[4] if before else None,
                                                  after[4] if after else None))
 
-    seg_after = cells("SELECT COUNT(*) FROM kb_doc_segment WHERE doc_id = %d;" % D1)
-    check("重建：旧切片元数据被物理清掉", seg_after is not None and seg_after[0] == "0",
-          "实际 %s" % seg_after)
-
+    # 补偿是不是"看起来退回去了、其实卡在非终态"？只有再点一次才知道。
+    # 靶子写成"这一次仍然走完整条路（还是 50002）" —— 一个卡在 PENDING 的实现
+    # 会回 30003，一个标了 FAILED 的实现会回 200 + PENDING，两种都过不去。
     st, raw, _ = call("/api/doc/%d/reindex" % D1, method="POST", body={}, token=admin)
-    check("重建：已经是 PENDING（非终态）→ 30003 + HTTP 200",
-          st == 200 and (as_json(raw) or {}).get("code") == 30003, pair(st, raw))
+    again = doc_cells(D1, "status, index_version")
+    check("★ 重建：补偿之后还能再点（不是卡在 PENDING 谁都点不动）",
+          (as_json(raw) or {}).get("code") == 50002 and again == ["READY", "1"],
+          "%s 行=%s" % (pair(st, raw), again))
 
     st, raw, _ = call("/api/doc/%d/reindex" % D5, method="POST", body={}, token=admin)
     check("重建：PENDING 的文档 → 30003", (as_json(raw) or {}).get("code") == 30003, pair(st, raw))
@@ -392,16 +458,17 @@ def group_e_delete(admin):
     check("删除：被拒之后 deleted 仍是 0",
           doc_cells(D5, "deleted") == ["0"], "实际 %s" % doc_cells(D5, "deleted"))
 
-    seg_before = cells("SELECT COUNT(*) FROM kb_doc_segment WHERE doc_id = %d;" % D4)
     st, raw, _ = call("/api/doc/%d" % D4, method="DELETE", token=admin)
     check("删除：FAILED（终态）→ 200 + code 0", st == 200 and (as_json(raw) or {}).get("code") == 0,
           pair(st, raw))
     check("删除：真库上主表是逻辑删除（deleted=1，行还在）",
           doc_cells(D4, "deleted") == ["1"], "实际 %s" % doc_cells(D4, "deleted"))
-    seg_after = cells("SELECT COUNT(*) FROM kb_doc_segment WHERE doc_id = %d;" % D4)
-    check("删除：切片行是**物理**删除（H2 断言了 SQL，真库断言了行数）",
-          seg_before[0] == "1" and seg_after[0] == "0",
-          "前 %s 后 %s" % (seg_before, seg_after))
+    # 【原来这里还有一条"切片行是物理删除"】2026-10-19 删掉了，原因有两层：
+    #   1. kb_doc_segment 在 V7 里 DROP，这条 SQL 本身跑不动；
+    #   2. 更要紧的是**它的语义没了** —— Java 侧不再存切片，删文档时清的是 kb-ai 里
+    #      那份副本（POST /ai/purge，AfterCommit 之后调用）。这件事在本脚本里根本验不到：
+    #      本脚本的前提是"只有 MySQL + Java"，没有 kb-ai 可以数。
+    #   现在的靶子在 doc_upload.py 的 F2 / G3：直接开 kb-ai 的 sqlite 数切片。
 
     st, raw, _ = call(arg(kb_id=KB_A, keyword=TITLE_PREFIX), token=admin)
     check("删除：删掉的行不再出现在列表里（总数 5 → 4）",
@@ -460,11 +527,12 @@ def main():
         teardown()
         left_kb = cells("SELECT COUNT(*) FROM kb_info WHERE id IN (%d, %d);" % (KB_A, KB_B))
         left_doc = cells("SELECT COUNT(*) FROM kb_doc WHERE id BETWEEN 9910000000001 AND 9910000000099;")
-        left_seg = cells("SELECT COUNT(*) FROM kb_doc_segment WHERE doc_id BETWEEN 9910000000001 AND 9910000000099;")
         left_grant = cells("SELECT COUNT(*) FROM kb_grant WHERE kb_id IN (%d, %d);" % (KB_A, KB_B))
-        check("清理：靶子库/文档/切片/授权都清干净了（kb_crud.py 结尾会断言 kb_doc 是 0 行）",
-              left_kb[0] == "0" and left_doc[0] == "0" and left_seg[0] == "0" and left_grant[0] == "0",
-              "kb=%s doc=%s seg=%s grant=%s" % (left_kb, left_doc, left_seg, left_grant))
+        # 三张表，不是四张：切片表在 V7 删了。断言里少一张并不会让"没清干净"漏过去 ——
+        # 真正的清理由是"这几张表都是 0 行"，而切片已经不在这几张表里。
+        check("清理：靶子库/文档/授权都清干净了（kb_crud.py 结尾会断言 kb_doc 是 0 行）",
+              left_kb[0] == "0" and left_doc[0] == "0" and left_grant[0] == "0",
+              "kb=%s doc=%s grant=%s" % (left_kb, left_doc, left_grant))
 
     print("\n%s（通过 %d，失败 %d，跳过 %d）"
           % ("ALL PASS" if not _failed else "HAS FAILURES",

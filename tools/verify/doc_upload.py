@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
-"""真机验收：文档上传 → 解析切片 → #36 回调 → READY → 检索可召回（§3.5.1 / §3.5.10）。
+"""真机验收：文档上传 → 解析切片 → #36 回调 → READY → 检索 → 引用回查（§3.5.1 / §3.5.10 / §3.5.11）。
 
 为什么单独一个脚本，而不是并进 doc_api.py：
     doc_api.py 验的是"元数据侧"（列表/详情/状态/删除/重建），它的靶子文档是
@@ -9,7 +9,7 @@
     Java 把状态推到 READY → 检索真的能召回那一段。中间任何一环断了，
     症状都是"文档一直 PENDING"或"READY 但搜不到"，而这两种现象在 H2 测试里都造不出来。
 
-它验证的六组事情
+它验证的十组事情（编号是顺序，I / J 两组例外：它们必须赶在 F 组删掉文档之前跑）
 
     A. 前置：两个服务都活着，且验的是我们以为的那套配置
     B. 上传：响应字段、真库那一行、磁盘上那个文件，三处一致
@@ -30,6 +30,18 @@
        否则库里本来就是 0 条，断言恒绿、等于在验自己造的 0
     H. 收尾：真库回到 0 行。**这里不再断言"对象文件没了"** ——
        那条挪到了 F4 / G4，因为混在一起时"删文档不删文件"这种缺陷会照样绿
+    I. 切片原文（§3.5.11）：拿检索给的那个 segmentId 回查原文，正文 / 标题路径 / 页码
+       必须与检索给的一致，且**越权拿不到**。
+       ★ 这一组钉的是"引用能点开"。它之所以是真机验收：Java 侧这张表已经删了
+         （V7），正文只能从 kb-ai 拿 —— H2 测试里那个 Python 是桩，验不到真的
+         `/ai/segment` 有没有、`heading_path` 填的对不对。编号放在 H 后面只是
+         为了不打乱已有 A–H 的编号，**实际执行位置在 E 之后 F 之前**（F 会把
+         这份文档删掉，删完就没有原文可查了）
+    J. 重建索引：真的重新解析了一遍（推到 READY）、新 segmentId 里带新版本号、
+       **上一版的 segmentId 失效**。
+       ★ 这一组是"kb_doc_segment 删表 + reindex 真的投递"这件事的正面证据 ——
+         它在 doc_api.py 里验不了：那边故意让投递失败去验补偿（没有 kb-ai 也
+         没有能读的源文件），"重建成功"只能在这个有真接缝的地方验
 
 环境变量
 
@@ -88,9 +100,20 @@ TITLE_PREFIX = "E2E-"
 TITLE = TITLE_PREFIX + "年假制度"
 KB_CODE_PREFIX = "e2e-upload-"
 
-# 正文：一段带明确关键词的中文，用来验"检索真的召回了这一段"
-CONTENT = "员工每年享有五天带薪年假，工作满三年后增加到十天。年假需提前三个工作日在系统中申请。\n"
+# 正文：一段带明确关键词的中文，用来验"检索真的召回了这一段"。
+#
+# ★ 开头那两行 `#` 标题不是装饰（2026-10-19 加）：I 组要验"引用能定位到原文哪一节"，
+#   而 `heading_path` 只有真解析过带层级的文件才有值 —— 纯正文的 md 它恒为 NULL，
+#   那时断言"非空"会红、断言"可以为空"则什么都没验。两级标题还能顺带钉住
+#   `A > B` 这个拼接格式，而不只是"有个非空字符串"。
+CONTENT = ("# 员工手册\n"
+           "\n"
+           "## 第二章 休假\n"
+           "\n"
+           "员工每年享有五天带薪年假，工作满三年后增加到十天。年假需提前三个工作日在系统中申请。\n")
 QUESTION = "员工每年有多少天年假？"
+# kb-ai 的 md 解析器把 `#` 层级拼成 `A > B`（见 parse.py 的 _parse_text）
+EXPECTED_HEADING = "员工手册 > 第二章 休假"
 
 # 第二份文档：只为"删库 → 整库切片清空"那一组造数据。
 # 第一份在 F 组已经被删掉了，那时库里的切片本来就是 0 ——
@@ -376,8 +399,15 @@ def main():
             cols = cols or []
             oss_key = nv(cols[1]) if len(cols) >= 2 else ""
             _state["oss_key"] = oss_key or None
-            check("B7 真库那一行：status=PENDING 且 oss_key 非空",
-                  len(cols) >= 3 and nv(cols[0]) == "PENDING" and bool(oss_key),
+            # ★ 这里**不能**断言 status == "PENDING"（2026-10-20 实测改的）。
+            #   上传接口返回时解析任务已经投出去了，本机 kb-ai 快到在脚本查库之前
+            #   就回调完 —— "刚上传那一行还是 PENDING"是个**观察不到的中间态**，
+            #   断言它只会随机器快慢时红时绿（实测这一轮查到的是 READY）。
+            #   真正不变的是三件事：行落库了、oss_key 有值、状态不是 FAILED。
+            #   "上传返回时确实还没解析完"这件事由 B2（响应体里的 status）钉住，
+            #   那是**接口返回值**，没有竞态。
+            check("B7 真库那一行：oss_key 非空，状态是 PENDING 或已 READY（不是 FAILED）",
+                  len(cols) >= 3 and bool(oss_key) and nv(cols[0]) in ("PENDING", "READY"),
                   "status=%s ossKey=%s" % (nv(cols[0]) if cols else "?", oss_key))
             check("B8 真库 file_md5 与响应一致",
                   len(cols) >= 3 and nv(cols[2]) == expected_md5,
@@ -504,6 +534,145 @@ def main():
         else:
             skip("E5/E6 中文文件名编码", "拿不到 mysql 客户端")
 
+        # ---------------- I. 切片原文（§3.5.11） ----------------
+        # ★ 为什么必须真机验：Java 侧那张 `kb_doc_segment` 已经删了（V7），
+        #   "点开引用看原文"这里只有一条路 —— Java 拿 segmentId 去调 kb-ai 的
+        #   `/ai/segment`。H2 测试里那个 Python 是桩，桩永远回我们让它回的东西，
+        #   所以路径对不对、正文/页码/标题路径有没有被吃掉、404 怎么翻，
+        #   只有接真服务才验得出来。
+        #
+        # ★ 用的是**检索真实召回的那个 segmentId**，不是脚本照格式拼的 ——
+        #   拼出来的 ID 就算格式对，也可能压根不是这次检索命中的那一片。
+        own = next((s for s in segments if str(s.get("docId")) == str(doc_id)), None)
+        seg_id = (own or {}).get("segmentId")
+        seg_text = (own or {}).get("content") or ""
+        if not seg_id:
+            skip("I1-I9 切片原文",
+                 "D 组没召回到这份文档，拿不到真实 segmentId（不自己拼一个凑数）")
+        else:
+            seg_path = "/api/doc/%s/segments/%s" % (doc_id, seg_id)
+            status, raw, _ = call(seg_path, token=token)
+            payload = body_json(raw)
+            seg = payload.get("data") or {}
+            check("I1 回查原文 200 + code 0",
+                  status == 200 and payload.get("code") == 0,
+                  raw[:200].decode("utf-8", "replace"))
+
+            got = seg.get("content") or ""
+            # 与检索时那一条逐字比：两边都源自 kb-ai 同一行，任何「Java 存了副本
+            # 且副本过期」的实现都会在这里露出来。
+            check("I2 ★ 回查到的正文与检索时给的逐字相同",
+                  bool(got) and got == seg_text,
+                  "回查 %d 字 / 检索 %d 字" % (len(got), len(seg_text)))
+            check("I3 正文里那句中奖的原文还在", "五天带薪年假" in got, got[:60])
+
+            # 标题目录是「引用能带用户跳回原文哪一节」的唯一依据。
+            # 断言等于具体路径，而不是「非空」—— 非空只能证明有个字符串。
+            check("I4 ★ 标题路径是 md 里那两级（A > B，不是随便一个非空串）",
+                  seg.get("headingPath") == EXPECTED_HEADING,
+                  "%r vs %r" % (seg.get("headingPath"), EXPECTED_HEADING))
+
+            # md 没有页的概念，pageNo 就该是 null。填 1 是编数据 —— 前端会显示
+            # 「第 1 页」，而原文根本没有页。score 同理：分数是某次检索给这一段的
+            # 打分，单独取原文没有检索上下文，填 0.0 会被显示成「相似度 0」。
+            check("I5 页码与分数都是 null（没有的东西不许编一个 0 出来）",
+                  seg.get("pageNo") is None and seg.get("score") is None,
+                  "pageNo=%r score=%r" % (seg.get("pageNo"), seg.get("score")))
+
+            check("I6 回显的 docId 就是路径上那个", str(seg.get("docId")) == str(doc_id),
+                  "%r vs %r" % (seg.get("docId"), str(doc_id)))
+
+            # ★ 串号：doc_id 与「doc_id 后面再接一位数字」是不同的文档。
+            #   如果实现写成 `segmentId.startsWith(String.valueOf(id))`（少了那道横杠），
+            #   这个 ID 会被当成"本文档的"，于是变成 10004「已失效」——
+            #   一条 10001 与 10004 的差别，就是这行断言的靶子。
+            ghost_prefix = "%s1-1-0" % doc_id
+            st4, raw4, _ = call("/api/doc/%s/segments/%s" % (doc_id, ghost_prefix), token=token)
+            p4 = body_json(raw4)
+            check("I7 ★ 数字前缀串号不认（%s 不是本文档的切片）→ 10001" % ghost_prefix,
+                  st4 == 400 and p4.get("code") == 10001,
+                  "status=%s code=%s msg=%s" % (st4, p4.get("code"), p4.get("message")))
+
+            # 版本号是假的（99）→ kb-ai 那边查不到这个切片。它必须是「资源不存在」，
+            # 不能是 40002「知识库服务暂不可用」—— 后者会把排查引到"kb-ai 挂了吗"，
+            # 而真相是"这条引用已经随重建索引过期了"。
+            ghost_ver = "%s-99-0" % doc_id
+            st5, raw5, _ = call("/api/doc/%s/segments/%s" % (doc_id, ghost_ver), token=token)
+            p5 = body_json(raw5)
+            check("I8 ★ 失效的切片 → 10004（不是 40002「服务不可用」）",
+                  st5 == 404 and p5.get("code") == 10004,
+                  "status=%s code=%s msg=%s" % (st5, p5.get("code"), p5.get("message")))
+
+            # 越权：可见性判定只有 Java 这一处（kb-ai 的 /ai/segment 不做权限过滤）。
+            # 所以这条不能省 —— 少了它，"kb-ai 谁问都给"这个事实就没有任何断言约束。
+            if not other_token:
+                skip("I9 无权账号回查原文", "拿不到 zhangsan 的 token")
+            else:
+                st6, raw6, _ = call(seg_path, token=other_token)
+                p6 = body_json(raw6)
+                check("I9 ★ 无权账号拿不到原文（10003，不是 200 更不是空正文）",
+                      st6 == 403 and p6.get("code") == 10003,
+                      "status=%s code=%s msg=%s" % (st6, p6.get("code"), p6.get("message")))
+
+        # ---------------- J. 重建索引：真的重新解析了，上一版的引用随之失效 ----------------
+        # ★ 这一组是「kb_doc_segment 删表 + reindex 真的投递」这件事的**正面证据**。
+        #   C 方案当时给的理由是"结果能用真机验出来"，说的就是这里：
+        #     V6 给 kb_doc 补了 dept_id → reindex 不再只能改版本号，而是真的投给 kb-ai；
+        #     kb-ai 的 replace_document 按 doc_id 覆盖 → 上一版切片被清掉；
+        #     于是上一版那些 segmentId 必然失效，而新版本号会出现在新 ID 里。
+        #   这三件事串起来，任何一环退回旧实现（只改版本号、或按版本追加不覆盖），
+        #   都会在下面某一条上变红。
+        #
+        #   doc_api.py 里验不了：那边没有 kb-ai，也没有能读到的源文件，故意让投递失败
+        #   去验补偿；"成功重建"只能在有这个真接缝的地方验。
+        if not seg_id:
+            skip("J1-J5 重建索引后旧引用失效", "I 组没拿到真实的 segmentId")
+        else:
+            st, raw, _ = call("/api/doc/%s/reindex" % doc_id, method="POST", body={}, token=token)
+            payload = body_json(raw)
+            rdata = payload.get("data") or {}
+            # 版本号断言写死 2：这份文档是本脚本刚上传的，起点必然是 1
+            # （DEFAULT_INDEX_VERSION），没有别的历史可以叠上去。
+            # 状态接口**不回** indexVersion（§3.5.7 只有六项），所以想确认"这一轮是第几版"
+            # 只能看重建接口的返回值 —— 这也是它必须回版本号的理由。
+            check("J1 重建请求受理（200 + PENDING + 版本 1 → 2）",
+                  st == 200 and payload.get("code") == 0
+                  and rdata.get("status") == "PENDING" and rdata.get("indexVersion") == 2,
+                  raw[:200].decode("utf-8", "replace"))
+
+            final = wait_doc_final(token, doc_id)
+            check("J2 ★ 重建之后又推到 READY（真的重新解析了一遍，不是只改版本号）",
+                  final == "READY", "最终状态=%s" % final)
+
+            st, raw, _ = call("/api/ai/retrieve", method="POST", token=token, body={
+                "question": QUESTION, "topK": 5, "retrievalMode": "auto",
+            })
+            segs2 = ((body_json(raw).get("data") or {}).get("segments")) or []
+            fresh = next((s for s in segs2 if str(s.get("docId")) == str(doc_id)), None)
+            new_id = (fresh or {}).get("segmentId")
+            check("J3 ★ 新 segmentId 里带的是新版本号（形态 %s-2-*，与旧的 %s 不同）"
+                  % (doc_id, seg_id),
+                  bool(new_id) and str(new_id).startswith("%s-2-" % doc_id) and new_id != seg_id,
+                  "%r -> %r" % (seg_id, new_id))
+
+            # 旧 ID 现在必须查不到。kb-ai 的 replace_document 是"先按 doc_id 全删再插"，
+            # 所以上一版那几行已经不在库里了 —— 这一条同时钉住"覆盖"与"ID 随版本变"。
+            st, raw, _ = call("/api/doc/%s/segments/%s" % (doc_id, seg_id), token=token)
+            payload = body_json(raw)
+            check("J4 ★ 上一版的 segmentId 失效 → 10004（旧引用不会指向新正文）",
+                  payload.get("code") == 10004,
+                  "status=%s code=%s msg=%s" % (st, payload.get("code"), payload.get("message")))
+
+            if not new_id:
+                skip("J5 新版本的原文可回查", "J3 没拿到新 segmentId")
+            else:
+                st, raw, _ = call("/api/doc/%s/segments/%s" % (doc_id, new_id), token=token)
+                payload = body_json(raw)
+                got = (payload.get("data") or {}).get("content") or ""
+                check("J5 新版本的原文能回查（重建出来的那一版是能用的，不只是存在）",
+                      payload.get("code") == 0 and "五天带薪年假" in got,
+                      "code=%s 正文 %d 字" % (payload.get("code"), len(got)))
+
         # ---------------- F. 删文档：kb-ai 那边的切片必须一起消失 ----------------
         # ★ 这一组补的是"用户以为删干净了、其实还能被召回"。
         #   2026-10-19 之前 kb-ai 没有删除接口，Java 只能打一条 WARN 说"向量没清"；
@@ -628,8 +797,9 @@ def _cleanup_quietly(kb_id=None):
                     if line.strip().isdigit():
                         call("/api/doc/%s" % line.strip(), method="DELETE", token=token)
         if sql_ready():
-            sql("DELETE FROM kb_doc_segment WHERE doc_id IN "
-                "(SELECT id FROM kb_doc WHERE title LIKE '%s%%');" % TITLE_PREFIX)
+            # 【这里原来还有一句 DELETE FROM kb_doc_segment】2026-10-19 删掉了：
+            # 那张表已经在 V7 里 DROP，留着这句会让下面的 DELETE 一条都跑不到
+            # （异常被外层 except 吞掉），垃圾照样留在库里。
             sql("DELETE FROM kb_doc WHERE title LIKE '%s%%';" % TITLE_PREFIX)
             if target_kb:
                 sql("DELETE FROM kb_grant WHERE kb_id = %s;" % int(target_kb))

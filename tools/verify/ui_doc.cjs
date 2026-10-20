@@ -31,7 +31,13 @@
 const fs = require('node:fs')
 const os = require('node:os')
 const path = require('node:path')
+const { spawnSync } = require('node:child_process')
 const { launch, sleep, createChecker } = require('./lib/cdp')
+
+const MYSQL = process.env.KB_MYSQL || 'D:/MySQL/Server/bin/mysql.exe'
+const DB = process.env.KB_DB || 'kb_platform'
+const DB_USER = process.env.KB_DB_USER || 'root'
+const DB_PASS = process.env.KB_DB_PASS || '1234'
 
 const START = process.env.KB_APP || 'http://127.0.0.1:5173/login'
 const ADMIN_USER = process.env.KB_ADMIN_USER || 'admin'
@@ -49,6 +55,46 @@ const WORK_DIR = path.join(os.tmpdir(), 'kb-ui-doc-src')
 
 const { check, log, finish } = createChecker()
 const q = (s) => JSON.stringify(s)
+
+/* ---------------- 直连库（只用于收尾清盘） ---------------- */
+
+function sql(statement) {
+  const r = spawnSync(
+    MYSQL,
+    ['-u' + DB_USER, '-p' + DB_PASS, '--default-character-set=utf8mb4', '-N', '-B', DB, '-e', statement],
+    { encoding: 'utf8' },
+  )
+  if (r.status !== 0) {
+    const err = (r.stderr || '').split('\n').filter((l) => l && !l.includes('Using a password'))[0]
+    log('   [mysql] ' + (err || '执行失败').trim().slice(0, 300))
+    return null
+  }
+  return (r.stdout || '').trim()
+}
+
+/**
+ * 把本脚本造的那点数据**物理**清干净。
+ *
+ * 【为什么加这个】`DELETE /api/kb/{id}?force=true` 是**逻辑**删除（`deleted=1`，
+ * 行还在表里），所以每跑一次这里就留下一行 `kb_info`。而 `kb_crud.py` 与
+ * `kb_authorize.py` 收尾时是拿**全表计数**当"清干净"的判据的（`SELECT COUNT(*)`
+ * 不带 WHERE）。于是跑过几次界面验证之后，那两个元数据脚本会开始报
+ * "三张 kb 相关表回到 0 行"失败 —— 现象看着像后端没删干净，真正的原因在这里。
+ * 2026-10-19~20 实测：库里积了 10 行 `kbuidoc` / `kbstatui` 的残留，两个脚本因此变红。
+ *
+ * 【为什么条件写得这么死】只按 `code` 精确匹配 + `deleted = 1`，不按名字前缀、
+ * 不带通配。这个脚本会连真实的开发库跑，一条写宽的 DELETE 就能把别人的库删掉。
+ */
+function purgeRows() {
+  const rows = sql(`SELECT id FROM kb_info WHERE code = '${KB_CODE}' AND deleted = 1`)
+  if (!rows) return
+  const ids = rows.split('\n').map((s) => s.trim()).filter(Boolean).join(',')
+  if (!ids) return
+  sql(`DELETE FROM kb_grant WHERE kb_id IN (${ids})`)
+  sql(`DELETE FROM kb_doc WHERE kb_id IN (${ids})`)
+  sql(`DELETE FROM kb_info WHERE id IN (${ids})`)
+  log(`   [清理] 物理清掉 code=${KB_CODE} 的 ${ids.split(',').length} 行（连带授权与文档行）`)
+}
 
 /* ---------------- 小工具 ---------------- */
 
@@ -464,6 +510,9 @@ async function main() {
         const del = await api(cdp, 'DELETE', `/api/kb/${kbId}?force=true`)
         check('I1 测试库已级联删除', del.body?.code === 0, `code=${del.body?.code}`)
       }
+      // 接口删是逻辑删除，行还留在表里 —— 不物理清掉会让 kb_crud.py / kb_authorize.py
+      // 那条"三张表回到 0 行"开始报红（原因见 purgeRows 的注释）。
+      purgeRows()
     } catch (e) {
       log('   [清理失败] ' + (e && e.message))
     }

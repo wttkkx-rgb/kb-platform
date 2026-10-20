@@ -21,7 +21,8 @@
 脚本自己建的知识库全部通过接口 `DELETE ...?force=true` 删掉（这是被认可的删除路径），
 不直接删表。为了让"库内有文档"和"部门授权"这两类场景可验，会用 mysql 客户端
 插两行测试数据（kb_doc / kb_grant）—— 它们挂在自己建的库上，随库一起被级联清掉。
-结尾会核对 `kb_info / kb_grant / kb_doc / kb_doc_segment` 四张表回到 0 行。
+结尾会核对 `kb_info / kb_grant / kb_doc` 三张表回到 0 行
+（第四张 `kb_doc_segment` 已在 V7 里 DROP，不再有这张表）。
 
 **没装 mysql 客户端时不会假装通过**：依赖 SQL 的那几条会打印 SKIP 并计入跳过数，
 结尾把跳过条数写出来。所以"全绿 + 跳过 N"要看清楚 N。
@@ -258,8 +259,9 @@ def main():
         sql("INSERT INTO kb_doc (id, kb_id, title, file_name, file_type, status, chunk_count,"
             " uploaded_by) VALUES (9990002, %s, '验证用待解析', 'verify2.docx', 'docx',"
             " 'PENDING', 0, 1);" % kb_rd)
-        sql("INSERT INTO kb_doc_segment (id, doc_id, kb_id, chunk_index, index_version)"
-            " VALUES (9991001, 9990001, %s, 0, 1);" % kb_rd)
+        # 【原来这里还插了一行 kb_doc_segment】2026-10-19 删掉了：那张表在 V7 里 DROP。
+        # 它对本组的结论没有贡献 —— chunkCount 是 kb_doc.chunk_count 的 SUM，
+        # 不是数切片行数（见下面那条断言的说明），所以少了它不损失任何证据。
 
         st, raw = call(BACKEND + "/api/kb/%s" % kb_rd, token=zhangsan)
         d = data_of(raw) or {}
@@ -327,22 +329,24 @@ def main():
         # force 删除是**逻辑**删除，行还在（deleted=1）——这是设计如此，不是没删干净。
         # 所以先按 deleted=0 断言"业务上已不可见"，再把本次造的行物理删掉，
         # 让库回到验证开始前的样子（那时候这四张表都是 0 行）。
+        # 三张表：kb_doc_segment 在 V7 删掉了。两个循环 + 那句 DELETE 要一起改，
+        # 只改一处的话 `scalar()` 会拿到 None，而 `all(v == "0")` 在 None 上为假 ——
+        # 报出来的是一条"没清干净"，跟真实原因（表不存在）完全对不上。
         still_visible = {}
-        for t in ("kb_info", "kb_grant", "kb_doc", "kb_doc_segment"):
+        for t in ("kb_info", "kb_grant", "kb_doc"):
             still_visible[t] = scalar("SELECT COUNT(*) FROM %s WHERE deleted = 0;" % t)
         check("删除后业务上已不可见（deleted=0 计数全为 0）",
               all(v == "0" for v in still_visible.values()), str(still_visible))
 
         purge_ids = ",".join(str(k) for k, _ in _created_kb_ids) or "0"
-        sql("DELETE FROM kb_doc_segment WHERE kb_id IN (%s);" % purge_ids)
         sql("DELETE FROM kb_doc WHERE kb_id IN (%s);" % purge_ids)
         sql("DELETE FROM kb_grant WHERE kb_id IN (%s);" % purge_ids)
         sql("DELETE FROM kb_info WHERE id IN (%s);" % purge_ids)
 
         left = {}
-        for t in ("kb_info", "kb_grant", "kb_doc", "kb_doc_segment"):
+        for t in ("kb_info", "kb_grant", "kb_doc"):
             left[t] = scalar("SELECT COUNT(*) FROM %s;" % t)
-        check("四张 kb 相关表回到 0 行（连逻辑删除的行也物理清掉了）",
+        check("三张 kb 相关表回到 0 行（连逻辑删除的行也物理清掉了）",
               all(v == "0" for v in left.values()), str(left))
     else:
         skip("核对清理结果", "拿不到 mysql 客户端")

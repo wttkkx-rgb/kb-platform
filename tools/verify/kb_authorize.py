@@ -369,22 +369,24 @@ def main():
     if sql_ready():
         # force 删库会级联把授权置 deleted=1。先断言"业务上已不可见"，
         # 再把本次造的行物理删掉，让库回到验证开始前的样子。
+        # 三张表：kb_doc_segment 在 V7 删掉了。**不能只删这一处就完** —— 下面两个
+        # 循环用的都是同一份表名，漏一处会让 `scalar()` 拿到 None，
+        # 而 `all(v == "0")` 在 None 上为假，表现成一条莫名其妙的"没清干净"。
         visible = {}
-        for t in ("kb_info", "kb_grant", "kb_doc", "kb_doc_segment"):
+        for t in ("kb_info", "kb_grant", "kb_doc"):
             visible[t] = scalar("SELECT COUNT(*) FROM %s WHERE deleted = 0" % t)
         check("删除后业务上已不可见（deleted=0 计数全为 0）",
               all(v == "0" for v in visible.values()), str(visible))
 
         kids = ",".join(k for k, _ in _created) or "0"
-        sql("DELETE FROM kb_doc_segment WHERE kb_id IN (%s);" % kids)
         sql("DELETE FROM kb_doc WHERE kb_id IN (%s);" % kids)
         sql("DELETE FROM kb_grant WHERE kb_id IN (%s);" % kids)
         sql("DELETE FROM kb_info WHERE id IN (%s);" % kids)
 
         left = {}
-        for t in ("kb_info", "kb_grant", "kb_doc", "kb_doc_segment"):
+        for t in ("kb_info", "kb_grant", "kb_doc"):
             left[t] = scalar("SELECT COUNT(*) FROM %s" % t)
-        check("四张 kb 相关表回到 0 行（连逻辑删除的行也物理清掉了）",
+        check("三张 kb 相关表回到 0 行（连逻辑删除的行也物理清掉了）",
               all(v == "0" for v in left.values()), str(left))
     else:
         skip("核对清理结果", "拿不到 mysql 客户端")

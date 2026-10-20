@@ -687,7 +687,10 @@ async function main() {
       log(`   [清理] 现在库里可见的知识库：${left.map((k) => k.name).join('、') || '（空）'}`)
       if (sqlReady()) {
         sql(`DELETE FROM kb_doc WHERE id = ${DOC_FIXTURE_ID};`)
-        sql(`DELETE FROM kb_doc_segment WHERE id IN (9991001);`)
+        // 原来这里还有一句 DELETE FROM kb_doc_segment WHERE id IN (9991001) ——
+        // 那张表在 V7 删掉了，而且这一行本来就是别的脚本留下的孤儿夹具，这里只是顺手捡。
+        // 现在删表以后它会变成一条必然失败的 SQL，除了往日志里塞一句
+        // "Table ... doesn't exist" 没有任何作用。
         const rows = sql(
           `SELECT COUNT(*) FROM kb_info WHERE name LIKE '${KB_PREFIX}%' AND deleted = 0;`)
         log(`   [清理] 库内还剩同前缀且未删除的 kb_info 行数：${rows}`)
