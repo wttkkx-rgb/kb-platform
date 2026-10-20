@@ -161,7 +161,6 @@ class DocApiWebTest {
      */
     @AfterEach
     void cleanUp() {
-        jdbc.update("DELETE FROM kb_doc_segment WHERE doc_id >= 9820 AND doc_id < 9830");
         jdbc.update("DELETE FROM kb_doc WHERE id >= 9820 AND id < 9830");
     }
 
@@ -576,16 +575,26 @@ class DocApiWebTest {
     // ==================================================================
 
     @Test
-    @DisplayName("删除终态文档：逻辑删主表 + 物理删切片，并从列表里消失")
-    void deleteTerminalDocRemovesRowAndSegments() throws Exception {
-        assertThat(segmentCount(DOC_FAILED)).as("前提：这行本来有切片").isEqualTo(1);
+    @DisplayName("★ 删除终态文档：逻辑删主表、从列表消失，并真的通知 kb-ai 清切片")
+    void deleteTerminalDocRemovesRowAndPurgesAi() throws Exception {
+        STUB.clearRequests();
 
         TestHttp.Resp r = http.delete("/api/doc/" + DOC_FAILED, zhangsan);
         assertThat(r.status()).as(r.body()).isEqualTo(200);
         assertThat(r.body()).contains("\"code\":0");
 
         assertThat(deletedFlag(DOC_FAILED)).as("主表是逻辑删除：行还在、deleted 变 1").isEqualTo(1);
-        assertThat(segmentCount(DOC_FAILED)).as("切片元数据是物理删除").isEqualTo(0);
+
+        // 【这条断言 2026-10-19 换过靶子】原来是"本地切片元数据被物理删掉"，
+        // 而那张表整个删掉了 —— 留着那句话会变成一条恒真的断言。
+        // 现在切片只剩 kb-ai 那一份，要验的就是"通知真的发出去了、参数对不对"。
+        assertThat(STUB.requests()).as("删文档必须调一次 /ai/purge，否则切片永远留在 kb-ai 里")
+                .hasSize(1);
+        StubHttpServer.Request purge = STUB.lastRequest();
+        assertThat(purge.path()).isEqualTo("/ai/purge");
+        assertThat(purge.body()).contains("\"kbId\":\"" + KB_RD + "\"")
+                .as("docIds 必须是**单元素数组**：空数组在 kb-ai 侧等于「一行都不删」，传错了就是静默无效")
+                .contains("\"docIds\":[\"" + DOC_FAILED + "\"]");
 
         TestHttp.Resp list = http.get("/api/doc?kbId=" + KB_RD + "&keyword=" + PREFIX + "&pageSize=100", zhangsan);
         assertThat(docIds(list.body())).as("删掉的行不该再出现在列表里")
@@ -774,11 +783,5 @@ class DocApiWebTest {
 
     private int deletedFlag(long docId) {
         return jdbc.queryForObject("SELECT deleted FROM kb_doc WHERE id = ?", Integer.class, docId);
-    }
-
-    private int segmentCount(long docId) {
-        Integer n = jdbc.queryForObject(
-                "SELECT COUNT(*) FROM kb_doc_segment WHERE doc_id = ?", Integer.class, docId);
-        return n == null ? 0 : n;
     }
 }

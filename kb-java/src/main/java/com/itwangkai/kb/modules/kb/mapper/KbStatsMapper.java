@@ -19,9 +19,9 @@ import java.util.List;
  * 塞进哪个模块的 Mapper 都会让那个类同时依赖别的模块的表，看起来像它自己的数据。
  * 单独放一个"只读、只聚合"的 Mapper，依赖关系一眼可见。
  *
- * <p><b>归属说明</b>：这几个方法读的是别人的表，是当前阶段的权宜之计
- * （与 {@code KbInfoMapper#deleteSegmentsByKbId} 同样的处境 —— 那个方法读写的
- * {@code kb_doc_segment} 也属于将来的 {@code modules/doc}）。
+ * <p><b>归属说明</b>：这几个方法读的是别人的表，是当前阶段的权宜之计 ——
+ * {@code kb_doc} 属于 {@code modules/doc}，{@code ai_retrieval_log} 属于
+ * {@code modules/internal}。
  * 将来 {@code doc} 模块对外提供"按库统计文档状态"的服务方法之后，
  * {@link #countDocByStatus} 应该改成调它；日志那三个方法则等 {@code kb-ai} 建起来、
  * 日志量真的上来了再评估。现在拆会凭空多两层转发。

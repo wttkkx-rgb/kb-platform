@@ -71,27 +71,13 @@ public interface KbInfoMapper extends BaseMapper<KbInfo> {
     long countDocs(@Param("kbId") Long kbId);
 
     /**
-     * 物理删除某个库下的切片元数据行。{@code force=true} 删库时用。
+     * <b>逻辑</b>删除某个库下的文档元数据行。{@code force=true} 删库时用。
      *
-     * <p><b>这里是物理删除，不是逻辑删除</b>，而且没走 MyBatis-Plus 的逻辑删除机制
-     * （手写 SQL 不会自动带 {@code deleted} 条件）。理由：{@code force} 的语义是
-     * "库都没了，切片元数据留着没有任何用途"，而切片行是这几张表里唯一会
-     * 长到十万级的；软删只会让它一直堆着。审计需要的是 {@code kb_info} 与
-     * {@code kb_doc} 的记录（那两个走逻辑删除），切片正文本来就在向量库里。
-     *
-     * <p><b>归属待迁移</b>：{@code kb_doc} / {@code kb_doc_segment} 属于将来的
-     * {@code modules/doc}。现在放在这里是因为那个模块还没落地，而 {@code force}
-     * 删库必须真的删干净。{@code modules/doc} 建起来之后，这两个方法应该搬过去，
-     * 由它对外提供"按库级联删除"的服务方法，这里改成调它的 Service（§5.3 R2）。
-     */
-    int deleteSegmentsByKbId(@Param("kbId") Long kbId);
-
-    /**
-     * <b>逻辑</b>删除某个库下的文档元数据行。说明同 {@link #deleteSegmentsByKbId}。
-     *
-     * <p>和切片不一样，文档元数据走逻辑删除：它记录了"谁在什么时候传了什么文件"，
+     * <p>文档元数据走逻辑删除而不是物理删除：它记录了"谁在什么时候传了什么文件"，
      * 库删了之后仍可能有审计价值；而且它行数少（一个库几十到几千行），
-     * 没有非删不可的压力。
+     * 没有非删不可的压力。切片的物理删除本来和它配成一对，2026-10-19 随
+     * {@code kb_doc_segment} 整张表一起删掉了（V7）—— 真正的切片只剩 kb-ai 那份，
+     * 由 {@code AiPurgeNotifier} 清。
      */
     int logicDeleteDocsByKbId(@Param("kbId") Long kbId);
 }

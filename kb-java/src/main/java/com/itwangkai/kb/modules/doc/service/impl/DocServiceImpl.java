@@ -279,15 +279,13 @@ public class DocServiceImpl implements DocService {
         KbDoc doc = kbDocMapper.selectById(id);
         String ossKey = doc == null ? null : doc.getOssKey();
 
-        // 先删切片再删文档，与 KbServiceImpl#delete 同一个顺序、同一个理由：
-        // 中途失败时留下的是"文档在、切片没了"，重跑一次就能收敛；
-        // 反过来会留下"切片在、文档没了"，那些切片永远不会再被任何查询引用到。
-        int segDeleted = kbDocMapper.deleteSegmentsByDocId(id);
         // 逻辑删除本行。MyBatis-Plus 的 deleteById 会按逻辑删除配置生成 UPDATE ... SET deleted = 1
         kbDocMapper.deleteById(id);
 
-        log.info("删除文档 id={} kbId={} 切片元数据={} 行 操作者={}",
-                id, row.getKbId(), segDeleted, current.id());
+        // 【原来这里还有一句"先删切片元数据"】2026-10-19 起没有了：kb_doc_segment 整张表被删掉
+        // （V7）。切片的唯二副本是 kb-ai 的 chunk 表 —— 那一个由下面的 AiPurgeNotifier 清。
+        // 留一张"永远 0 行"的表 + 一句"删 0 行"的调用是最坏的状态：它看起来在工作。
+        log.info("删除文档 id={} kbId={} 操作者={}", id, row.getKbId(), current.id());
 
         // 【对象文件删在事务提交之后，失败不回滚】本方法带 @Transactional，
         // 而文件删除回滚不了：先删文件、再提交失败，数据库会回到"文档还在"、

@@ -12,8 +12,9 @@ package com.itwangkai.kb.modules.chat.dto;
  * <p>{@code vectorScore} / {@code bm25Score} 可能为 {@code null}：
  * 调用方没传对应的 {@code withXxxScore}（Java 侧做的响应投影，见 {@code RetrieveDebugReq}）。
  *
- * @param segmentId   切片 ID。<b>不一定是 {@code kb_doc_segment.id}</b> —— 这是待定项 ②，
- *                    两边是不是同一个 ID 空间要等 Python 侧起来才能定
+ * @param segmentId   切片 ID，<b>由 Python 生成</b>（{@code {docId}-{indexVersion}-{chunkIndex}}）。
+ *                    待定项 ② 2026-10-19 定案就是这个形态：Java 侧不再有自己的切片 ID
+ *                    （{@code kb_doc_segment} 已删），所以这里不存在"两套 ID 对不上"的问题
  * @param docId       来源文档 ID
  * @param docTitle    来源文档标题
  * @param headingPath 标题层级路径

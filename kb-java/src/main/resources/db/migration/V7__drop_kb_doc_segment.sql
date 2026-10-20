@@ -1,0 +1,37 @@
+-- =============================================================================
+-- V7__drop_kb_doc_segment.sql
+-- 删掉 kb_doc_segment。它从建成那天起就没有任何写入方 —— 是一张"不存在的数据"。
+--
+-- 【为什么删，而不是"留着标不启用"】
+--   这张表的 9 列里，7 列在 kb-ai 的 chunk 表里已经有权威值
+--   （chunk_index / heading_path / page_no / dept_id / index_version / segment_id …）。
+--   Java 再存一份就是双写，而双写迟早不一致。更要紧的是它**唯一的读取方**
+--   —— §3.5.11 取切片原文 —— 本来就要调 Python `/ai/segment` 拿正文，
+--   顺手就能拿到页码与标题路径，一次进程间调用办完两件事。
+--   留一张"永远 0 行"的表 + 两个"删 0 行"的调用（KbDocMapper#deleteSegmentsByDocId、
+--   KbInfoMapper#deleteSegmentsByKbId）是最坏的状态：它看起来在工作，
+--   下一个接手的人会把它当成 bug 去找那个不存在的写入方。
+--
+-- 【这改的是原设计，说清楚】
+--   §3.5.11 原句是「元数据存在 Java（MySQL），切片正文存在向量库」。落地时发现
+--   那句话在"正文本来就要调 Python"的前提下是多余的 —— 元数据一旦进了 Java，
+--   就要为它维护一条双写链路（回调带 segments[] 或新增分批落库接口），
+--   而收益只是省一次已有调用的往返。所以待定项 ① 定案为"Java 不写这张表"，
+--   引用溯源改由 Java 直连 kb-ai 的 /ai/segment 提供（2026-10-19 用户拍板）。
+--
+-- 【执行前必须确认这张表是空的】
+--   本机实测（2026-10-19）：SELECT COUNT(*) FROM kb_doc_segment → 0；
+--   全仓库搜不到任何 INSERT INTO kb_doc_segment（只有两个 DELETE）。
+--   换环境执行前请自己再确认一次 —— DROP TABLE 不会问第二遍。
+--
+-- 【V1 里那段 CREATE TABLE 为什么不删】
+--   已应用的迁移不能改（改 checksum 会让下一次启动的 validate-on-migrate 失败）。
+--   所以 V1 保留建表、由本迁移删掉。全新建库时会看到"建了又删"，
+--   那不是失误，是无法回头修 V1 的代价 —— 这段注释就是留给看到它的人。
+--
+--   同理，V4 的注释里还写着「见 KbInfoMapper#deleteSegmentsByKbId」「删库走 force 时
+--   kb_doc_segment 是物理删除」—— 那个方法已经随本迁移删掉了。那两句话是**当时**成立、
+--   现在指不到任何代码的陈述，改不了（checksum），知道就好。
+-- =============================================================================
+
+DROP TABLE IF EXISTS kb_doc_segment;

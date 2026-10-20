@@ -258,17 +258,12 @@ public class KbServiceImpl implements KbService {
                     "知识库下仍有 " + docCount + " 个文档，禁止删除；确认要一起删掉请传 force=true");
         }
 
-        int segDeleted = 0;
         int docDeleted = 0;
         // 对象键必须在**删之前**取：logicDeleteDocsByKbId 之后那些行的 deleted = 1，
         // 而 selectOssKeysByKbId 带 deleted = 0 —— 顺序错了不会报错，
         // 只会"静默地一个文件都不删"（这是最难受的一类失败：日志一切正常）。
         List<String> ossKeys = docCount > 0 ? kbDocMapper.selectOssKeysByKbId(id) : List.of();
         if (docCount > 0) {
-            // 先删切片再删文档：万一中途失败，留下的是"文档在、切片没了"，
-            // 重跑一次就能收敛；反过来会留下"切片在、文档没了"，
-            // 那些切片永远不会再被任何查询引用到，只能靠人工清理。
-            segDeleted = kbInfoMapper.deleteSegmentsByKbId(id);
             docDeleted = kbInfoMapper.logicDeleteDocsByKbId(id);
         }
         int grantDeleted = kbGrantMapper.logicDeleteByKbId(id);
@@ -286,8 +281,8 @@ public class KbServiceImpl implements KbService {
         // （空集合在 kb-ai 侧的含义是"一行都不删"）。
         aiPurgeNotifier.purgeKbAfterCommit(id, "删除知识库 kbId=" + id);
 
-        log.info("删除知识库 id={} force={} 文档={} 切片={} 授权={} 待清对象文件={} 操作者={}",
-                id, force, docDeleted, segDeleted, grantDeleted, ossKeys.size(), current.id());
+        log.info("删除知识库 id={} force={} 文档={} 授权={} 待清对象文件={} 操作者={}",
+                id, force, docDeleted, grantDeleted, ossKeys.size(), current.id());
 
         // 【这里原先有一条"Python 侧向量仍未清理"的 WARN，已于 2026-10-19 删掉】
         // 它当时是对的：kb-ai 没有删除接口，所以只能把"没做的那部分"记进日志。

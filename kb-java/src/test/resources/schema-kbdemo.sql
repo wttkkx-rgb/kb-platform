@@ -46,7 +46,6 @@ DROP TABLE IF EXISTS user_ai_config;
 DROP TABLE IF EXISTS chat_message;
 DROP TABLE IF EXISTS chat_session;
 DROP TABLE IF EXISTS ai_retrieval_log;
-DROP TABLE IF EXISTS kb_doc_segment;
 DROP TABLE IF EXISTS kb_doc;
 DROP TABLE IF EXISTS kb_grant;
 DROP TABLE IF EXISTS kb_info;
@@ -165,19 +164,11 @@ CREATE TABLE ai_retrieval_log (
 );
 
 
-CREATE TABLE kb_doc_segment (
-    id            BIGINT      NOT NULL PRIMARY KEY,
-    doc_id        BIGINT      NOT NULL,
-    kb_id         BIGINT      NOT NULL,
-    chunk_index   INT         NOT NULL,
-    heading_path  VARCHAR(512),
-    page_no       INT,
-    dept_id       BIGINT,
-    content_hash  VARCHAR(64),
-    index_version INT         NOT NULL DEFAULT 1,
-    created_at    TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
-    deleted       TINYINT     NOT NULL DEFAULT 0
-);
+-- kb_doc_segment 原来建在这里（V1 的第 6 张表）。2026-10-19 删掉了：
+-- 它从建成那天起就没有任何写入方，切片元数据与正文都在 kb-ai 的 chunk 表里，
+-- 引用溯源改成 Java 直连 kb-ai 的 /ai/segment 取。真库由 V7 删表，H2 这份直接不建
+-- （H2 的 schema 是手写的，不走 Flyway —— 两边必须同时改，否则"测试全绿、真库缺表"）。
+
 
 -- ---------------------------------------------------------------------------
 -- chat_session / chat_message —— §3.6.1~3.6.4 会话四件套的落点（2026-10-15 新增）
@@ -284,7 +275,5 @@ INSERT INTO kb_doc (id, kb_id, dept_id, title, file_name, file_type, file_size, 
     (9601, 9002, 1001, '研发规范 v1', 'rd-spec.pdf', 'pdf', 10240, 'READY',   10, 2),
     (9602, 9002, 1001, '待解析的草稿', 'draft.docx', 'docx', 2048, 'PENDING',  0, 2);
 
-INSERT INTO kb_doc_segment (id, doc_id, kb_id, chunk_index, heading_path, index_version) VALUES
-    (9701, 9601, 9002, 0, '研发规范 > 一、分支策略', 1),
-    (9702, 9601, 9002, 1, '研发规范 > 二、发布流程', 1),
-    (9703, 9601, 9002, 2, '研发规范 > 三、回滚',     1);
+-- （原来这里有三行 kb_doc_segment 种子，2026-10-19 随表一起删掉了。
+--   9601 的 chunk_count = 10 是 kb_doc 上的计数器，不依赖切片表，断言不用改。）

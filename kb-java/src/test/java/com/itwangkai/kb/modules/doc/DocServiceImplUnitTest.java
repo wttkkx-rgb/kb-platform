@@ -267,7 +267,7 @@ class DocServiceImplUnitTest {
     // ==================================================================
 
     @Test
-    @DisplayName("非终态（PENDING）不允许删除 → 30003，切片与主表都没动")
+    @DisplayName("非终态（PENDING）不允许删除 → 30003，主表与 kb-ai 切片都没动")
     void deleteRefusesNonTerminal() {
         when(kbDocMapper.selectStatusById(DOC_ID)).thenReturn(row("PENDING", 1));
 
@@ -276,16 +276,17 @@ class DocServiceImplUnitTest {
                 .extracting(e -> ((BizException) e).getResultCode())
                 .isEqualTo(ResultCode.DOC_STATUS_ILLEGAL);
 
-        verify(kbDocMapper, never()).deleteSegmentsByDocId(anyLong());
+        verify(kbDocMapper, never()).deleteById(anyLong());
+        verify(aiPurgeNotifier, never()).purgeDocsAfterCommit(anyLong(), any(), anyString());
     }
 
     @Test
-    @DisplayName("EMBEDDING 也属于'忙'—— 只拦 PARSING 的话，向量还在写、切片元数据已被清掉")
+    @DisplayName("EMBEDDING 也属于'忙'—— 只拦 PARSING 的话，向量还在写、切片已经被清掉")
     void deleteRefusesEmbeddingToo() {
         when(kbDocMapper.selectStatusById(DOC_ID)).thenReturn(row("EMBEDDING", 1));
 
         assertThatThrownBy(() -> service.delete(DOC_ID)).isInstanceOf(BizException.class);
-        verify(kbDocMapper, never()).deleteSegmentsByDocId(anyLong());
+        verify(kbDocMapper, never()).deleteById(anyLong());
     }
 
     @Test
@@ -298,19 +299,18 @@ class DocServiceImplUnitTest {
                 .extracting(e -> ((BizException) e).getResultCode())
                 .isEqualTo(ResultCode.DOC_STATUS_ILLEGAL);
 
-        verify(kbDocMapper, never()).deleteSegmentsByDocId(anyLong());
+        verify(kbDocMapper, never()).deleteById(anyLong());
     }
 
     @Test
-    @DisplayName("终态（FAILED）可以删：先物理删切片、再逻辑删主表，且确实走了 WRITE 闸门")
+    @DisplayName("终态（FAILED）可以删：逻辑删主表，且确实走了 WRITE 闸门")
     void deleteWorksOnTerminal() {
         when(kbDocMapper.selectStatusById(DOC_ID)).thenReturn(row("FAILED", 1));
-        when(kbDocMapper.deleteSegmentsByDocId(DOC_ID)).thenReturn(1);
 
         service.delete(DOC_ID);
 
         verify(permissionService).requireWrite(any(LoginUser.class), eq(KB_ID));
-        verify(kbDocMapper).deleteSegmentsByDocId(DOC_ID);
+        verify(kbDocMapper).deleteById(DOC_ID);
     }
 
     @Test

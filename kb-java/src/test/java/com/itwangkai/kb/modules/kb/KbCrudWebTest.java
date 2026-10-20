@@ -251,7 +251,8 @@ class KbCrudWebTest {
     void detailReturnsStats() throws Exception {
         TestHttp.Resp r = http.get("/api/kb/" + KB_RD_PRIVATE, zhangsan);
         assertThat(r.status()).as(r.body()).isEqualTo(200);
-        // chunkCount 取的是 kb_doc.chunk_count 之和（10 + 0），不是 kb_doc_segment 的行数（3）
+        // chunkCount 取的是 kb_doc.chunk_count 之和（10 + 0），不是去数切片表 ——
+        // 真切片在 kb-ai 那边，Java 侧只有这个计数器（V7 之后连"数本地切片"这条路都没了）
         assertThat(r.body())
                 .contains("\"docCount\":2")
                 .contains("\"readyCount\":1")
@@ -358,8 +359,6 @@ class KbCrudWebTest {
                 .isEqualTo(1);
         assertThat(countOne("SELECT COUNT(*) FROM kb_doc WHERE kb_id = ? AND deleted = 0", KB_RD_PRIVATE))
                 .isEqualTo(2);
-        assertThat(countOne("SELECT COUNT(*) FROM kb_doc_segment WHERE kb_id = ?", KB_RD_PRIVATE))
-                .isEqualTo(3);
     }
 
     @Test
@@ -373,7 +372,7 @@ class KbCrudWebTest {
     }
 
     @Test
-    @DisplayName("force=true 级联：kb_info 逻辑删、kb_doc 逻辑删、kb_doc_segment 物理删、kb_grant 作废")
+    @DisplayName("force=true 级联：kb_info 逻辑删、kb_doc 逻辑删、kb_grant 作废")
     void forceDeleteCascadesDatabase() throws Exception {
         // 现场造一个自己的库，不碰种子数据
         long kbId = 9201L;
@@ -384,8 +383,6 @@ class KbCrudWebTest {
         jdbc.update("INSERT INTO kb_doc (id, kb_id, title, file_name, file_type, status, chunk_count,"
                 + " uploaded_by) VALUES (?,?,?,?,?,?,?,?)",
                 9801L, kbId, "级联用文档", "cascade.pdf", "pdf", "READY", 5, 1L);
-        jdbc.update("INSERT INTO kb_doc_segment (id, doc_id, kb_id, chunk_index, index_version)"
-                + " VALUES (?,?,?,?,?)", 9901L, 9801L, kbId, 0, 1);
 
         TestHttp.Resp r = http.delete("/api/kb/" + kbId + "?force=true", admin);
         assertThat(r.status()).as(r.body()).isEqualTo(200);
@@ -395,8 +392,8 @@ class KbCrudWebTest {
                 .as("kb_info 逻辑删除").isEqualTo(1);
         assertThat(countOne("SELECT COUNT(*) FROM kb_doc WHERE kb_id = ? AND deleted = 1", kbId))
                 .as("kb_doc 逻辑删除").isEqualTo(1);
-        assertThat(countOne("SELECT COUNT(*) FROM kb_doc_segment WHERE kb_id = ?", kbId))
-                .as("kb_doc_segment 物理删除").isZero();
+        // 原来这里还断言 kb_doc_segment 被物理删掉，2026-10-19 那张表删掉了 ——
+        // 真正的切片只剩 kb-ai 那一份，由 AiPurgeNotifier 在提交后清（真机脚本验）。
         assertThat(countOne("SELECT COUNT(*) FROM kb_grant WHERE kb_id = ? AND deleted = 1", kbId))
                 .as("kb_grant 作废").isEqualTo(1);
 

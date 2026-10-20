@@ -10,8 +10,8 @@
   1) 手写 SQL 不会自动带逻辑删除条件。
      MyBatis-Plus 的 `logic-delete-field` 只对它自己生成的 SQL 生效，XML 原样下发。
      所以每条语句的 `deleted = 0` 都必须显式写 —— 漏了会把已删除的文档"复活"成可更新。
-     全文件唯一**故意不写**它的地方是 deleteSegmentsByDocId，因为那条是物理删除
-     （切片表没有"留着做审计"的价值，见 KbDocMapper#deleteSegmentsByDocId 的注释）。
+     （2026-10-19 起全文件都是 UPDATE / SELECT，没有一条物理删除 —— 唯一的那个
+      deleteSegmentsByDocId 随 kb_doc_segment 一起删掉了，见 V7 迁移。）
 
   2) 两条 UPDATE 的 `<set>` 里都刻意**不写** `updated_at`。
      MySQL 的 `ON UPDATE CURRENT_TIMESTAMP(3)` 只在"该列没有出现在 SET 子句里"时才填值。
@@ -235,13 +235,5 @@
           AND d.oss_key IS NOT NULL
           AND d.oss_key &lt;&gt; ''
     </select>
-
-    <!--
-      物理删除切片元数据。故意不带 deleted 条件，也不写 deleted = 1，
-      理由见 KbDocMapper#deleteSegmentsByDocId 的注释。走 idx_doc_version_chunk 的最左列。
-    -->
-    <delete id="deleteSegmentsByDocId">
-        DELETE FROM kb_doc_segment WHERE doc_id = #{docId}
-    </delete>
 
 </mapper>

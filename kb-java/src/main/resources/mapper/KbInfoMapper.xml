@@ -9,15 +9,16 @@
 
   1) 手写 SQL 不会自动带逻辑删除条件。MyBatis-Plus 的 `logic-delete-field` 只对它
      自己生成的 SQL 生效，XML 里是原样下发。所以 kb_info、kb_doc 两处都显式写了
-     `deleted = 0`（kb_doc_segment 是物理删除，没有这个条件是有意的）。
+     `deleted = 0`。（原来这里还有一句物理删切片的语句，2026-10-19 随
+     kb_doc_segment 整张表一起删掉了，见 V7 迁移。）
 
   2) 统计三件套用标量子查询，不用 JOIN + GROUP BY。
      用 JOIN 的话，"没有文档的库"会因为 INNER JOIN 直接消失（得改成 LEFT JOIN），
      而且 GROUP BY 会把分页彻底搞乱（LIMIT 是分组之后才生效的）。
      子查询走 idx_kb_status，三个子查询合计是三次索引查找，规模不大时更省心。
-     注意 chunkCount 取的是 SUM(kb_doc.chunk_count)，不是 COUNT(kb_doc_segment)：
-     chunk_count 是 EMBEDDING 阶段累加出来的计数器，取它就不用去扫切片表
-     （切片表会是最大的表）。
+     注意 chunkCount 取的是 SUM(kb_doc.chunk_count)，不是去数切片表：
+     chunk_count 是 EMBEDDING 阶段累加出来的计数器，取它就不用扫一遍切片
+     （真切片在 kb-ai 那边，跨进程数不了）。
 
   3) `keyword` 里的 `%` / `_` 会被当通配符。这是有意保持简单：
      它是"模糊搜索"不是"精确匹配"，用户输入 `%` 想看包含百分号的名称这种需求，
@@ -107,15 +108,6 @@
         FROM kb_doc
         WHERE kb_id = #{kbId} AND deleted = 0
     </select>
-
-    <!--
-      物理删除切片行：故意不带 deleted 条件，也不写 deleted = 1。
-      理由见 KbInfoMapper#deleteSegmentsByKbId 的注释。
-      按 kb_id 走 idx_kb 索引。
-    -->
-    <delete id="deleteSegmentsByKbId">
-        DELETE FROM kb_doc_segment WHERE kb_id = #{kbId}
-    </delete>
 
     <!--
       逻辑删除文档行。带 `deleted = 0` 是为了不重复更新已删行

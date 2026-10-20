@@ -191,12 +191,10 @@ class DocUploadApiWebTest {
      *   <li>{@code dept_id} 由用例临时造的无部门用户与它的库，一并删掉。</li>
      * </ol>
      *
-     * <p>顺序是"先切片、再文档"：留着 {@code kb_doc_segment} 的行指向已删的文档
-     * 虽然 H2 不报错（没有外键），但会让别的类数 {@code kb_doc_segment} 时多出来几行。
+     * <p>（原来这里还要先删 {@code kb_doc_segment}，2026-10-19 那张表删掉了。）
      */
     @AfterEach
     void cleanUp() {
-        jdbc.update("DELETE FROM kb_doc_segment WHERE doc_id >= 9820 AND doc_id < 9830");
         jdbc.update("DELETE FROM kb_doc WHERE title LIKE ?", TITLE_PREFIX + "%");
         jdbc.update("DELETE FROM kb_doc WHERE id >= 9820 AND id < 9830");
         jdbc.update("DELETE FROM kb_info WHERE id = ?", NODEPT_KB_ID);

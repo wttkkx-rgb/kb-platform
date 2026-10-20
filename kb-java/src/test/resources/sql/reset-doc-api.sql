@@ -35,7 +35,6 @@
 -- 本脚本显式写入 created_at / updated_at，是为了让三种排序有确定的、互不相同的依据。
 -- =============================================================================
 
-DELETE FROM kb_doc_segment WHERE doc_id >= 9820 AND doc_id < 9830;
 DELETE FROM kb_doc WHERE id >= 9820 AND id < 9830;
 
 INSERT INTO kb_doc (id, kb_id, dept_id, oss_key, title, file_name, file_type, file_size, status,
@@ -74,8 +73,7 @@ VALUES
      'READY',   1, 1, NULL, NULL, 0, 0, NULL, NULL, 3,
      '2026-01-07 10:00:00', '2026-01-07 10:00:00');
 
--- 切片：9820 挂两条用来验"重建索引清空旧切片元数据"；9823 挂一条用来验"删除物理清切片"
-INSERT INTO kb_doc_segment (id, doc_id, kb_id, chunk_index, heading_path, index_version) VALUES
-    (9830, 9820, 9002, 0, '合同模板 > 一、甲方', 1),
-    (9831, 9820, 9002, 1, '合同模板 > 二、乙方', 1),
-    (9833, 9823, 9002, 0, '损坏文件 > 残片',     1);
+-- （原来这里给 9820 / 9823 挂了三条 kb_doc_segment。2026-10-19 表删掉了：
+--   "重建索引清空旧切片"和"删除物理清切片"这两条断言随之消失 —— 前者的语义
+--   改由 kb-ai 按版本覆盖来做（Java 不再持有切片元数据），后者由 kb-ai 的
+--   /ai/purge 清，两件事都在 tools/verify/doc_upload.py 的 F/G 组里真机验。）

@@ -196,25 +196,6 @@ public interface KbDocMapper extends BaseMapper<KbDoc> {
                                   @Param("errorMessage") String errorMessage);
 
     /**
-     * 按 {@code doc_id} <b>物理</b>删除切片元数据行。删除文档（§3.5.8）与重建索引（§3.5.9）都用它。
-     *
-     * <p><b>物理删除而不是逻辑删除</b>，理由和 {@code KbInfoMapper#deleteSegmentsByKbId} 一样：
-     * 切片行是这几张表里唯一会长到十万级的，而"某个旧版本的切片元数据"留着没有任何用途 ——
-     * 向量已经不在了，正文本来也不在这张表里。软删只会让它一直堆着，
-     * 还要让所有查询都记得带 {@code deleted = 0}。审计需要的是 {@code kb_doc} 那一行。
-     *
-     * <p><b>按 {@code doc_id} 全删，不是按 {@code index_version} 只删旧的</b>：
-     * 重建的语义是"这一版的切片全部作废"，把旧版本的行留在表里，
-     * 会让 §3.5.11 的引用溯源指向一批已经不存在的向量 —— 那是比"查不到"更糟的结果。
-     *
-     * <p>走 {@code idx_doc_version_chunk} 的最左列 {@code doc_id}。
-     *
-     * @param docId 文档 ID
-     * @return 删掉的行数（可能是 0：文档还没走到 EMBEDDING 就被删了，本来就没有切片行）
-     */
-    int deleteSegmentsByDocId(@Param("docId") Long docId);
-
-    /**
      * 取某个知识库下所有未删除文档的对象键。<b>只有删库级联用它</b>
      * （单个删文档在 Service 里已经读到实体了，不需要再查一次）。
      *
