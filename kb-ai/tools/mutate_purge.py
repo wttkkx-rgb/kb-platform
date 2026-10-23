@@ -87,9 +87,16 @@ def main() -> int:
                 print(f"!! {name}: 还原后与原文件不一致 —— 立刻停下")
                 return 2
 
-        verdict = "红（符合预期）" if code != 0 else "★ 绿 —— 这条断言没钉住它"
+        # 退出码 4 = usage error（没收集到用例），此时**一个用例都没跑**。
+        # 判成"红"等于拿"什么都没验"当证据（LESSONS 115）。
+        if code == 4:
+            verdict = "★ 退出码 4 —— 用例没跑起来，不算红"
+        elif code == 0:
+            verdict = "★ 绿 —— 这条断言没钉住它"
+        else:
+            verdict = "红（符合预期）"
         print(f"{verdict} | {name}\n     {summary}")
-        if code == 0:
+        if code in (0, 4):
             failures.append(name)
 
     print("\n" + ("全部变异都变红了" if not failures else f"有 {len(failures)} 个变异没变红：{failures}"))
