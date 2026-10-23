@@ -1,15 +1,16 @@
 <script setup>
-import { computed, nextTick, ref } from 'vue'
+import { nextTick, ref } from 'vue'
 import { chatStream } from '@/api/sse'
-import { newTraceId } from '@/utils/trace'
 
 /**
  * 智能问答。走 `POST /api/ai/chat` 的 SSE 流（文档 3.6.5）。
  *
- * 后端 `AiProxyController → ChatStreamService` 已实现（2026-10-16），kb-ai 侧 2026-10-17
- * 接上了大模型实现类，所以这一页现在是能真答的 —— 前提是**模型配好了**：
- * 要么管理员配了系统级 `KB_AI_LLM_*`，要么自己在「我的 AI 设置」里填了 Key
- * （后者由 Java 出站时挂 `X-Ai-*` 头代传，待定项 ⑬ 的方案 A）。
+ * 多轮对话（2026-10-24）：页面记住当前会话的 sessionId —— **首问不传**（后端按
+ * §3.6.5「不传 sessionId 就新建」），`start` 事件带回新会话号后存下；后续每问带上，
+ * 后端把历史轮次装进 kb-ai 的上下文，于是追问（"那满三年呢"）才有意义。
+ * 「新会话」按钮清掉本地会话号与页面上的消息 —— 下一次发送又从"首问"开始。
+ *
+ * 页面不做"历史消息回显"（进页面时拉老会话的历史）——那属于另一件事，见会话接口。
  *
  * 两个"看起来成功、其实什么也没有"的分支在这一页要显式处理掉：
  * ① 没配模型 → 有召回的那一轮是**流内 `error(40002)`**（已输出的正文要保留）；
@@ -21,47 +22,44 @@ const question = ref('')
 const kbIds = ref('')
 const sending = ref(false)
 
-//: 刚发送出去的问题原文。输入框是"发送即清空"，所以这一轮问的什么
-// 由它兜着显示在答案区顶部 —— 否则问题清空后用户看不到自己问了什么。
-const asked = ref('')
+//: 当前会话号。null = 还没开始（下一问由后端新建会话）。
+const currentSessionId = ref(null)
 
-const answer = ref('')
-const stages = ref([])
-const citations = ref([])
-const retrieval = ref([])
-const traceId = ref('')
-const errorText = ref('')
-const latencyMs = ref(null)
-const rejected = ref(false)
+//: 页面内的消息列表 —— 每一条必是下面两种之一：
+//   { kind: 'q', text }                                       用户问题
+//   { kind: 'a', content, stages, retrieval, citations,
+//     error, rejected, latencyMs, traceId }                   助手回复（流式填充）
+const messages = ref([])
 
 let controller = null
-
-const hasOutput = computed(
-  () => asked.value || answer.value || stages.value.length || citations.value.length || retrieval.value.length,
-)
 
 async function send() {
   const q = question.value.trim()
   if (!q || sending.value) return
 
-  // 点发送立即清空输入框（用户明确要的行为）。问题文本已拿进 q，后面全部用 q；
-  // 同时把问题记进 `asked` 显示在答案区顶部，输入框空了问题也不"消失"。
+  // 点发送立即清空输入框（用户明确要的行为）。问题文本已拿进 q，后面全部用 q。
   question.value = ''
-  asked.value = q
   sending.value = true
-  answer.value = ''
-  stages.value = []
-  citations.value = []
-  retrieval.value = []
-  errorText.value = ''
-  latencyMs.value = null
-  rejected.value = false
-  traceId.value = newTraceId()
   controller = new AbortController()
+
+  const reply = {
+    kind: 'a',
+    content: '',
+    stages: [],
+    retrieval: [],
+    citations: [],
+    error: '',
+    rejected: false,
+    latencyMs: null,
+    traceId: '',
+  }
+  messages.value.push({ kind: 'q', text: q }, reply)
+  scrollToEnd()
 
   const payload = {
     question: q,
-    sessionId: null,
+    // null = 本轮新建会话；有值 = 追问（后端会把历史装进生成上下文）
+    sessionId: currentSessionId.value,
     // 留空 = 让后端按用户可见范围检索；填了就是指定知识库
     kbIds: kbIds.value
       ? kbIds.value.split(',').map((s) => s.trim()).filter(Boolean)
@@ -75,41 +73,43 @@ async function send() {
   }
 
   try {
-    traceId.value = await chatStream(payload, {
+    reply.traceId = await chatStream(payload, {
       signal: controller.signal,
       onStart: (d) => {
-        if (d?.traceId) traceId.value = d.traceId
+        // 首问时 start 事件带回新建的会话号，追问时带回的仍是同一个号 —— 一律认下。
+        if (d?.sessionId) currentSessionId.value = d.sessionId
+        if (d?.traceId) reply.traceId = d.traceId
       },
-      onStage: (d) => stages.value.push(d?.text || d?.stage || ''),
-      onRetrieval: (d) => (retrieval.value = d?.segments || []),
+      onStage: (d) => reply.stages.push(d?.text || d?.stage || ''),
+      onRetrieval: (d) => (reply.retrieval = d?.segments || []),
       onDelta: (d) => {
-        answer.value += d?.text || ''
+        reply.content += d?.text || ''
         scrollToEnd()
       },
-      onCitation: (d) => (citations.value = d?.citations || []),
+      onCitation: (d) => (reply.citations = d?.citations || []),
       onDone: (d) => {
-        latencyMs.value = d?.latencyMs ?? null
-        rejected.value = Boolean(d?.rejected)
+        reply.latencyMs = d?.latencyMs ?? null
+        reply.rejected = Boolean(d?.rejected)
       },
       onError: (d) => {
         // 错误结束：**已输出的内容要保留**，用户可能已经读到一半了
-        errorText.value = d?.message || '问答中断'
+        reply.error = d?.message || '问答中断'
       },
     })
   } catch (e) {
     if (e?.name === 'AbortError') {
-      errorText.value = '已手动停止'
+      reply.error = '已手动停止'
     } else if (e?.code === 40006) {
       // 没配 Key、或配了但那串密文解不开（服务端主密钥换过）。两种情况的动作一样：
       // 去设置里重填一遍。它是一条 **HTTP 200 + JSON**，不是流 —— 由 sse.js 按
       // Content-Type 拦下来；拦不住的话界面会是静默空白，没有任何提示
-      errorText.value = `${e?.displayMessage || '尚未配置 API Key'}（可在「我的 AI 设置」里填写）`
+      reply.error = `${e?.displayMessage || '尚未配置 API Key'}（可在「我的 AI 设置」里填写）`
     } else if (e?.status === 401) {
-      errorText.value = '登录已过期，请重新登录后再问'
+      reply.error = '登录已过期，请重新登录后再问'
     } else if (e?.status === 404 && e?.code === 10004) {
-      errorText.value = '会话不存在（可能已在别的标签页被删掉了）'
+      reply.error = '会话不存在（可能已在别的标签页被删掉了）'
     } else {
-      errorText.value = e?.displayMessage || e?.message || '问答失败'
+      reply.error = e?.displayMessage || e?.message || '问答失败'
     }
   } finally {
     sending.value = false
@@ -119,6 +119,14 @@ async function send() {
 
 function stop() {
   controller?.abort()
+}
+
+function newSession() {
+  // 正在生成的这一轮先掐掉，再清零 —— 后端侧旧会话还在（历史在那儿，不影响）
+  controller?.abort()
+  currentSessionId.value = null
+  messages.value = []
+  question.value = ''
 }
 
 const outputRef = ref()
@@ -135,78 +143,86 @@ function scrollToEnd() {
     <div class="toolbar">
       <h2 class="title">智能问答</h2>
       <div class="spacer" />
+      <span v-if="currentSessionId" class="muted mono session-badge">
+        会话 {{ currentSessionId }}
+      </span>
       <el-input
         v-model="kbIds"
         placeholder="限定知识库 ID，逗号分隔，留空=全部可见"
-        style="width: 320px"
+        style="width: 300px"
       />
+      <el-button plain :disabled="sending" @click="newSession">新会话</el-button>
     </div>
 
     <div ref="outputRef" class="output">
-      <div v-if="!hasOutput && !errorText" class="placeholder muted">
-        这里会显示答案。没有召回到任何片段时，后端会直接回一句「未找到相关依据」。
+      <div v-if="!messages.length" class="placeholder muted">
+        这里会显示对话。没有召回到任何片段时，后端会直接回一句「未找到相关依据」。
       </div>
 
-      <div v-if="asked" class="block">
-        <div class="block-title">我的问题</div>
-        <div class="question-text">{{ asked }}</div>
-      </div>
-
-      <div v-if="stages.length" class="stages">
-        <el-tag v-for="(s, i) in stages" :key="i" size="small" type="info" effect="plain">
-          {{ s }}
-        </el-tag>
-      </div>
-
-      <div v-if="retrieval.length" class="block">
-        <div class="block-title">召回片段（{{ retrieval.length }}）</div>
-        <!-- `retrieval` 事件**刻意不带切片正文**（kb-ai 侧写死的：正文只经 citation 的
-             snippet 出去一次，见 app/chat/pipeline.py 的 _retrieval_item）。
-             所以这里显示的是"召回了哪几段"，不是内容本身 -->
-        <div v-for="(seg, i) in retrieval" :key="i" class="segment">
-          <span class="score">{{ seg.score != null ? Number(seg.score).toFixed(3) : '-' }}</span>
-          <span>
-            {{ seg.docTitle || seg.docId }}
-            <span v-if="seg.headingPath" class="muted">· {{ seg.headingPath }}</span>
-            <span v-if="seg.pageNo" class="muted">· 第 {{ seg.pageNo }} 页</span>
-          </span>
+      <template v-for="(m, i) in messages" :key="i">
+        <div v-if="m.kind === 'q'" class="turn turn-q">
+          <div class="block-title">我的问题</div>
+          <div class="question-text">{{ m.text }}</div>
         </div>
-      </div>
 
-      <div v-if="answer" class="answer">{{ answer }}</div>
+        <div v-else class="turn turn-a">
+          <div v-if="m.stages.length" class="stages">
+            <el-tag v-for="(s, j) in m.stages" :key="j" size="small" type="info" effect="plain">
+              {{ s }}
+            </el-tag>
+          </div>
 
-      <div v-if="citations.length" class="block">
-        <div class="block-title">引用来源</div>
-        <ol class="citations">
-          <!-- 字段名按 §3.6.5 的 citation 契约：index / docId / docTitle / headingPath /
-               pageNo / segmentId / snippet。原先这里读的是 docName / documentName，
-               那两个键**契约里不存在**，于是永远显示兜底的「文档」 -->
-          <li v-for="(c, i) in citations" :key="c.index ?? i">
-            {{ c.docTitle || c.docId || '文档' }}
-            <span v-if="c.headingPath" class="muted">· {{ c.headingPath }}</span>
-            <span v-if="c.pageNo" class="muted">· 第 {{ c.pageNo }} 页</span>
-            <div v-if="c.snippet" class="muted snippet">{{ c.snippet }}</div>
-          </li>
-        </ol>
-      </div>
+          <div v-if="m.retrieval.length" class="block">
+            <div class="block-title">召回片段（{{ m.retrieval.length }}）</div>
+            <!-- `retrieval` 事件**刻意不带切片正文**（kb-ai 侧写死的：正文只经 citation 的
+                 snippet 出去一次，见 app/chat/pipeline.py 的 _retrieval_item）。
+                 所以这里显示的是"召回了哪几段"，不是内容本身 -->
+            <div v-for="(seg, j) in m.retrieval" :key="j" class="segment">
+              <span class="score">{{ seg.score != null ? Number(seg.score).toFixed(3) : '-' }}</span>
+              <span>
+                {{ seg.docTitle || seg.docId }}
+                <span v-if="seg.headingPath" class="muted">· {{ seg.headingPath }}</span>
+                <span v-if="seg.pageNo" class="muted">· 第 {{ seg.pageNo }} 页</span>
+              </span>
+            </div>
+          </div>
 
-      <el-alert
-        v-if="errorText"
-        type="error"
-        show-icon
-        :closable="false"
-        :title="errorText"
-        style="margin-top: 12px"
-      />
+          <div v-if="m.content" class="answer">{{ m.content }}</div>
 
-      <div v-if="rejected" class="muted" style="margin-top: 8px">
-        未找到相关依据（业务码 40003，属于正常判断，不是故障）
-      </div>
+          <div v-if="m.citations.length" class="block">
+            <div class="block-title">引用来源</div>
+            <ol class="citations">
+              <!-- 字段名按 §3.6.5 的 citation 契约：index / docId / docTitle / headingPath /
+                   pageNo / segmentId / snippet。原先这里读的是 docName / documentName，
+                   那两个键**契约里不存在**，于是永远显示兜底的「文档」 -->
+              <li v-for="(c, j) in m.citations" :key="c.index ?? j">
+                {{ c.docTitle || c.docId || '文档' }}
+                <span v-if="c.headingPath" class="muted">· {{ c.headingPath }}</span>
+                <span v-if="c.pageNo" class="muted">· 第 {{ c.pageNo }} 页</span>
+                <div v-if="c.snippet" class="muted snippet">{{ c.snippet }}</div>
+              </li>
+            </ol>
+          </div>
 
-      <div v-if="latencyMs != null || traceId" class="foot muted">
-        <span v-if="latencyMs != null">耗时 {{ latencyMs }} ms</span>
-        <span class="mono">traceId {{ traceId }}</span>
-      </div>
+          <el-alert
+            v-if="m.error"
+            type="error"
+            show-icon
+            :closable="false"
+            :title="m.error"
+            style="margin-top: 12px"
+          />
+
+          <div v-if="m.rejected" class="muted" style="margin-top: 8px">
+            未找到相关依据（业务码 40003，属于正常判断，不是故障）
+          </div>
+
+          <div v-if="m.latencyMs != null || m.traceId" class="foot muted">
+            <span v-if="m.latencyMs != null">耗时 {{ m.latencyMs }} ms</span>
+            <span class="mono">traceId {{ m.traceId }}</span>
+          </div>
+        </div>
+      </template>
     </div>
 
     <div class="composer">
@@ -234,6 +250,10 @@ function scrollToEnd() {
   font-size: 18px;
 }
 
+.session-badge {
+  font-size: 12px;
+}
+
 .output {
   min-height: 280px;
   max-height: 52vh;
@@ -247,6 +267,22 @@ function scrollToEnd() {
 .placeholder {
   padding-top: 90px;
   text-align: center;
+}
+
+.turn {
+  padding-bottom: 14px;
+}
+
+.turn-q {
+  margin-top: 12px;
+  border-top: 1px dashed #ebeef5;
+  padding-top: 12px;
+}
+
+.turn-q:first-child {
+  margin-top: 0;
+  border-top: none;
+  padding-top: 0;
 }
 
 .stages {
