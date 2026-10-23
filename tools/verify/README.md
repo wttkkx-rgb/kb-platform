@@ -15,7 +15,7 @@
 - **断言落在具体元素/具体字段上**，不拿整页文本蒙。
 - 关键修复要能**反向回退**证明断言会变红（`static_proxy.py` 就是给这件事用的）。
 
-## 十九个脚本 + 两个共用模块
+## 二十个脚本 + 两个共用模块
 
 ### `http_matrix.py` —— HTTP 状态码 / 业务码矩阵
 
@@ -317,6 +317,39 @@ KB_STORAGE_ROOT=F:/temp/kb-e2e/storage KB_AI_DATA_DIR=F:/temp/kb-e2e/data \
 > `AttributeError`；用 `scalar()` 取多列 `SELECT` 则只会**静默**拿到第一列。
 > 多列一律用本脚本里的 `cells()`，并且 `NULL` 要归一化（`mysql -N -B` 把它打成字面量
 > `NULL`，`bool("NULL")` 为真 —— 一条"字段非空"的断言会在空值上假绿）。
+
+### `doc_multipart.py` —— 分片上传：init → chunk → 断点续传 → complete（通过 29 / 0 跳过）
+
+**2026-10-20 新增。** 为什么不并进 `doc_upload.py`：那边验的是**直传**（一次 multipart 收完），
+而分片这条路要验的东西完全不一样 ——
+
+- 会话是**跨请求**的（init 拿 `uploadId`、chunk 用另一个请求、complete 又是一个），
+  "服务端真的把这个会话记住了"只有多请求才验得到；
+- **断点续传**是这条路唯一的存在理由，单请求的脚本结构里根本表达不出来
+  （D 组：只传两片就合并 → `10001` 且说清"还缺 [3]" → 补传 → 成功）；
+- 分片落在**磁盘**上，所以要能数那几个文件（`KB_UPLOAD_STAGING`）。
+
+```bash
+# kb-ai 必须在跑（complete 会真的投 /ai/ingest）；Java 要用同一个 staging-root 起
+KB_STORAGE_ROOT=F:/temp/kb-e2e/storage KB_UPLOAD_STAGING=F:/temp/kb-e2e/uploads \
+  python tools/verify/doc_multipart.py
+```
+
+八组：**A** 前置、**B** init（五条拒绝路径：片数算错 / `.doc` / MD5 形态 / 空文件 / 只读库）、
+**C** chunk（含序号越界、字节数不符）、**D** ★ 断点续传、**E** 真库那一行 + 磁盘字节、
+**F** ★ MD5 不符保留分片、**G** 越权 `10003`、**H** 收尾。
+
+> ★ **`KB_UPLOAD_STAGING` 猜不到就 SKIP，不猜**。`staging_of()` 返回 `None` 而不是一个
+> 不存在的路径 —— 后者会让 `os.path.isdir(...)` 为假，于是"分片真的落了盘"这条断言
+> 在**根本配错目录**的时候也是绿的（LESSONS 107 同一个坑）。
+>
+> ★ **E1 不能断言 `status == "PENDING"`**：complete 返回时解析任务已经投出去了，
+> 本机 kb-ai 快到在脚本查库之前就回调完（实测查到的是 READY）。这是"观察不到的中间态"，
+> 断言它只会随机器快慢时红时绿（LESSONS 109）。"合并返回时还没解析完"由 D3 钉住 ——
+> 那是响应体，没有竞态。
+>
+> ★ **F2 断言"分片还在"是这个功能的灵魂**：MD5 不符说明某一片传坏了，重传那一片再合并
+> 就行；把会话删掉等于让人重传整份 50MB，而"不用重传整份"正是分片上传存在的意义。
 
 ### `chat_api.py` —— 会话四件套 + 检索调试在真 MySQL 上（通过 39 / 1 跳过）
 

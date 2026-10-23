@@ -238,7 +238,8 @@ curl --noproxy '*' http://127.0.0.1/api/health
 | 删文档 / 删库时清**两个地方**的切片 | ✅ **2026-10-19 补齐另一半**。Java 这边删 `kb_doc_segment` + `kb_doc`，kb-ai 那边靠新接口 `POST /ai/purge`（§4.6）清 `chunk`。①②都在 `AfterCommit` 里（对象文件、外部服务调用都撤不回）；失败只记 ERROR 不抛（删除已提交，抛出去会让用户去重试，一重试就是 `10004`）。**在此之前被删文档仍可能被问答召回**，日志里只有一条 WARN |
 | 文档上传 / 下载（§3.5.1 / §3.5.10） | ✅ **2026-10-18 落地**。`infra/storage` 抽象 + `LocalDiskStorage`（`file://` 是"没有 MinIO 也能验通"的接缝，代价是 kb-ai 必须同机）。上传顺序：权限 → 部门 → 文件名 → 后缀 → 大小 → `extraMeta` **全在写盘前**，然后一遍读算 MD5 → 落库 `PENDING` → 投递 `/ai/ingest`；**投递失败回滚（删文件 + 逻辑删记录 + `50002`）而不是标 `FAILED`** —— reindex 不重新投递，标了就是永远卡住。下载直接流字节（不是预签名 URL），`Content-Length` 用真实长度，`Content-Disposition` 双份 + `+`→`%20`。**`fastUpload` 恒 `false`**（跨库复用 MD5 是权限事故），**`.doc` 明确拒绝**（kb-ai 只解析 docx）。真机链路 30 条断言全过（含"删库 force 级联把对象文件也删了"） |
 | 前端统计看板页 `/stats`（§3.3.6：四张指标卡 + 每日请求量 + 按天明细 + 高频问题） | ✅ **2026-10-19 落地**（后端接口早就通了，界面同样一直没入口）。不引图表库（磁盘紧、为一张柱状图加 ~1MB 不值），用 CSS 高度画柱、tooltip 给逐日明细。三处**写错也不报错**的语义在注释与页面底部都写明了：三个比率是 **0~1 小数**（显示才 ×100）；**`docCoverage` 与时间窗口无关**（换窗口它不动是对的）；**分母为 0 时后端返 0**，所以 `0.0%` 也可能是"压根没文档"，接口没下发分母、页面不去猜。真机 `ui_stats.cjs` 22 条全过（页面字 = 接口值 ×100 = 库里那三行的真实统计，三方对齐） |
-| — 未实现：分片上传 3 个（§3.5.2~4）、切片原文（§3.5.11） | 卡在"本地磁盘没有多段上传"与"kb-ai 没有 `/ai/segment`"，**不占位也不返回假数据** |
+| 文档分片上传（§3.5.2 ~ §3.5.4） | ✅ **2026-10-20 落地**。之前一直标着"卡在本地磁盘没有多段上传"—— 那个判断是错的：它要的不是对象存储的分片 API，而是"半成品放哪、怎么知道收过哪几片"，一个目录 + 一个会话文件就够（`infra/storage/UploadStaging`，**不加表**）。换来的是**断点续传**（`uploadedParts` 让客户端只补缺的那几片）与**失败不白干**。几条口径：`staging-root` 与 `storage.root` 相同则**启动失败**；`chunkTotal` 必须严格等于 `ceil(fileSize/chunkSize)`；最后一片长度是 `fileSize-(n-1)*chunkSize`；MD5 不符**保留分片**（重传那一片即可）；会话绑定发起人（别人的 `uploadId` → `10003`）；两次并发 `complete` 靠标记文件互斥。`fastUpload` 仍恒 `false`（秒传要复用向量，kb-ai 没有"复制切片"的动作） |
+| 文档切片原文（§3.5.11） | ✅ **2026-10-19 落地**。Java 直连 kb-ai 的 `GET /ai/segment`：先判权限（`10003`）再判 ID 形态（`10001`，比 `{docId}-` 前缀、不查表），切片失效给 `10004` 而不是 `40002`。`score` 恒 `null` |
 | 前端文档页 `/docs`（列表 / 按库与状态筛选 / 上传 / 下载 / 删除） | ✅ **2026-10-19 落地**。在此之前后端全通、界面上一个入口都没有。权限只能从**知识库列表**推（`DocVO` 不下发 `myPermLevel`）：`kbId → 那个库的 myPermLevel`，查不到当无权限。上传用 `DOM`-less 的 FormData 直传（**不手写 Content-Type**，否则丢 boundary）；下载**必须**走 `responseType: 'blob'` + `createObjectURL` —— `window.open` 带不上 `Authorization` 头，只会拿到 401 空白页；状态靠 2 秒轮询、**停止条件是后端给的 `finished`**，不是前端比 `status === 'READY'`；轮询定时器在 `onBeforeUnmount` 里清干净。**刻意不给「重建索引」入口**（§3.5.9 不投递，点了会从 FAILED 变 PENDING 然后永远停住，比失败更糟）。真机 `ui_doc.cjs` 31 条全过 |
 | 新增 `KbPermissionService` 的 **WRITE 档** | ✅ `canWrite` / `requireWrite`。与 `canRead`/`canManage` 共用同一份 `hasPermission`，不另写 SQL。**INTERNAL 库满足 READ 但不满足 WRITE**（公共库人人可读、不该人人可写） |
 | 会话接口 `/api/chat/sessions`（创建 / 列表 / 历史消息 / 删除） | ✅ 四个。列表 `ORDER BY COALESCE(last_message_at, created_at) DESC, id DESC`（裸用 `last_message_at` 会让没提问过的会话因 `NULL` 沉底）；`messageCount` 用标量子查询且排除软删消息；归属校验拆 `10004`（不存在）/ `10003`（别人的）两段；删除先软删消息、再软删会话 |
@@ -265,9 +266,10 @@ curl --noproxy '*' http://127.0.0.1/api/health
 
 ## 验证脚本
 
-自动化部分：`cd kb-java && mvn test`，**496 条**（含 actuator 暴露面、登录限流、客户端 IP 解析、
+自动化部分：`cd kb-java && mvn test`，**529 条**（含 actuator 暴露面、登录限流、客户端 IP 解析、
 改密流程、知识库 CRUD、知识库授权、内部回调闸门、内部回调 `#36`/`#37`（30 条）、
 文档接口 `/api/doc`（47 条真 HTTP + 7 条桩）、
+**文档分片上传（18 条真 HTTP + 15 条暂存区单测）**、
 **文档上传与下载（18 条真 HTTP + 2 条限额 + 10 条存储层单测）**、
 **删除时清对象文件（事务提交后，含 5 条 `AfterCommit` 单测）**、
 **删文档/删库清 kb-ai 切片（2 条 `AiClient` 契约 + 2 条 Service 接线断言）**、
@@ -282,12 +284,13 @@ curl --noproxy '*' http://127.0.0.1/api/health
 `AiClient` 契约），全部走 H2 内存库，不依赖本机 MySQL。**出站契约、会话、AI 配置探测与 SSE 问答那几组会真起 HTTP 桩**
 （`com.sun.net.httpserver`，只监听回环地址、端口由系统分配），跑完即关。
 
-真机部分在 `tools/verify/` 下，十九个零依赖脚本（HTTP 状态码矩阵、改密流程、知识库 CRUD、
+真机部分在 `tools/verify/` 下，二十个零依赖脚本（HTTP 状态码矩阵、改密流程、知识库 CRUD、
 知识库授权、内部回调闸门、文档元数据接口、**文档上传与下载（真 kb-ai 串起来跑）**、会话与检索调试、统计看板、每用户 AI 配置、
 **kb-ai 的解析/切片/检索/回调/SSE 问答**、**Java 那条 `/api/ai/chat` 的 SSE 透传与落库**、
 用户/部门管理页、知识库页、未实现接口的页面提示、
 401 即时跳转、反向回退用的静态站+反代），用法见 `tools/verify/README.md`。
-有三个脚本要外部服务在线：`kb_ai_live.py` 要 kb-ai 已起、`chat_stream.py` 与 `doc_upload.py` 要 **kb-ai 与后端都起**。
+有四个脚本要外部服务在线：`kb_ai_live.py` 要 kb-ai 已起、`chat_stream.py` / `doc_upload.py` /
+`doc_multipart.py` 要 **kb-ai 与后端都起**。
 它们缺依赖时**打印 SKIP 而不是 FAIL**，因为那不是被测对象的问题。
 
 ```bash
@@ -295,6 +298,7 @@ python tools/verify/http_matrix.py       # 9 条契约 × 直连后端/经 nginx
 python tools/verify/internal_gate.py     # /internal/** 闸门 + #36/#37 契约，31 条通过 / 1 组跳过，× 直连后端 / 经 nginx
 python tools/verify/doc_api.py           # /api/doc 五个接口 42 条（含真库的 ON UPDATE 与 JSON 列），自建自清
 python tools/verify/doc_upload.py        # 上传→解析→回调→READY→检索→**切片原文**→**重建索引**→下载→删文档/删库清切片 整条链路 51 条（要 kb-ai 与后端都起），自建自清
+python tools/verify/doc_multipart.py     # **分片上传**：init→chunk→断点续传→complete，29 条（要 kb-ai 与后端都起；KB_UPLOAD_STAGING 能数暂存区里那几个 .part），自建自清
 python tools/verify/chat_api.py          # /api/chat/sessions 四件套 + /api/ai/retrieve，39 条通过 / 1 条 SKIP（真库的 JSON 列与 ON UPDATE 在这验）
 python tools/verify/kb_stats.py           # §3.3.6 统计看板 + V4 迁移，48 条全通过，自建自清
 python tools/verify/user_ai_config.py    # 每用户 AI 配置 + V5 迁移，43 条全通过，自建自清（自己起本地上游桩，不打公网）
