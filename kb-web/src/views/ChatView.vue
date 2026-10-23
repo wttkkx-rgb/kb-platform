@@ -82,6 +82,10 @@ async function send() {
       onDone: (d) => {
         latencyMs.value = d?.latencyMs ?? null
         rejected.value = Boolean(d?.rejected)
+        // 只有**正常收尾**才清空输入框（含拒答 done：那也是完成了一轮）。
+        // 失败 / 手动停止走的是 onError / catch，不清空 —— 保留问题文字方便改完重发，
+        // 与"错误时保留已输出正文"（onError 里的注释）同一套取舍。
+        question.value = ''
       },
       onError: (d) => {
         // 错误结束：**已输出的内容要保留**，用户可能已经读到一半了
