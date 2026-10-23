@@ -5,8 +5,12 @@
 现在就必须有地方放** —— 不然 ingest 打通了也没东西可查。sqlite 是标准库自带、
 零部署、单文件，正好够用，而且它能把"权限过滤"这件事讲清楚（一条 WHERE，可读可验）。
 
-接向量检索时，向量**另外**存（numpy 文件或向量库），切片元数据继续留在这里：
-两者用 `segment_id` 关联。这样换向量库不用迁数据。
+【向量存哪（2026-10-23 定案）：`chunk.vector` 一列 BLOB，不单独建表】
+理由写在 `app/store/vector.py` 的模块注释里：本机数据量级下暴力余弦毫秒级完成，
+同库同事务能保证"切片 + 向量"一起进一起出；换真向量库时整列迁出即可。
+老库的 `chunk` 表没有这一列 —— `init_schema` 里的 `_ensure_vector_column`
+用一次 `ALTER TABLE` 补上（SQLite 的 `CREATE TABLE IF NOT EXISTS` 不会加列）。
+`vector` 为 NULL 的行 = embedding 未配置时期建的切片，向量通道自动跳过它们。
 
 【为什么正文存在这里，而不是像 §3.5.11 说的"正文在向量库"】
 §3.5.11 那句话的落点是**Java 侧**（`kb_doc_segment` 不存正文），说的是"Java 不持有正文"。
@@ -69,7 +73,8 @@ CREATE TABLE IF NOT EXISTS chunk (
     ocr           INTEGER NOT NULL DEFAULT 0,
     content       TEXT    NOT NULL,
     char_count    INTEGER NOT NULL,
-    created_at    TEXT    NOT NULL
+    created_at    TEXT    NOT NULL,
+    vector        BLOB
 );
 CREATE INDEX IF NOT EXISTS idx_chunk_scope ON chunk (kb_id, dept_id);
 CREATE INDEX IF NOT EXISTS idx_chunk_doc   ON chunk (doc_id, index_version);
@@ -96,6 +101,19 @@ def connect(db_path: Path) -> sqlite3.Connection:
 def init_schema(db_path: Path) -> None:
     with connect(db_path) as conn:
         conn.executescript(_SCHEMA)
+        _ensure_vector_column(conn)
+
+
+def _ensure_vector_column(conn: sqlite3.Connection) -> None:
+    """给老库补 `vector` 列。
+
+    `CREATE TABLE IF NOT EXISTS` 只建不存在的表，**不会**给已存在的表加列 ——
+    2026-10-16~23 之间建的库都没有这一列。`ALTER TABLE ... ADD COLUMN` 幂等
+    无法表达，所以先查 `PRAGMA table_info` 再决定加不加。
+    """
+    columns = {row["name"] for row in conn.execute("PRAGMA table_info(chunk)")}
+    if "vector" not in columns:
+        conn.execute("ALTER TABLE chunk ADD COLUMN vector BLOB")
 
 
 def replace_document(
@@ -119,10 +137,10 @@ def replace_document(
             """
             INSERT INTO chunk (segment_id, doc_id, kb_id, doc_title, heading_path, page_no,
                                dept_id, acl_dept_ids, chunk_index, index_version, ocr,
-                               content, char_count, created_at)
+                               content, char_count, created_at, vector)
             VALUES (:segment_id, :doc_id, :kb_id, :doc_title, :heading_path, :page_no,
                     :dept_id, :acl_dept_ids, :chunk_index, :index_version, :ocr,
-                    :content, :char_count, :created_at)
+                    :content, :char_count, :created_at, :vector)
             """,
             [
                 {
@@ -140,6 +158,7 @@ def replace_document(
                     "content": chunk["content"],
                     "char_count": len(chunk["content"]),
                     "created_at": now,
+                    "vector": chunk.get("vector"),
                 }
                 for chunk in chunks
             ],

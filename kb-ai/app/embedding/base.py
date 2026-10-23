@@ -1,4 +1,4 @@
-"""Embedding provider 的抽象 —— 本轮只有一个"未配置就明确报错"的实现。
+"""Embedding provider 的抽象。
 
 【为什么不做"先用随机向量顶着"的假实现】
 假向量的危害不是"效果差"，而是**污染**：
@@ -12,9 +12,13 @@
 "明确报错"没有任何这种后遗症：配好 provider 之后，库里从头就是对的。
 所以 `none` 这个实现的存在意义**就是**把 503 抛出来。
 
-【接真实现时要改哪些地方】
-  1. 写一个实现类（`embed_documents` / `embed_query`），典型是 `onnxruntime` +
-     `tokenizers` 跑 `bge-small-zh-v1.5`（约 95MB，**不需要 torch**）；
+【已实现的 provider（2026-10-23）】
+  - `openai`（`app/embedding/openai_compat.py`）：OpenAI 兼容 `/v1/embeddings`，
+    本机用 Ollama 的 `qwen3-embedding:4b`，零新依赖。
+
+【再接一个新的 provider 时要改哪些地方】
+  1. 写一个实现类（`embed_documents` / `embed_query`）；备选形态：`onnxruntime` +
+     `tokenizers` 跑 `bge-small-zh-v1.5`（约 95MB，**不需要 torch**，但要下载模型文件）；
   2. 把它的名字加进 `config.KNOWN_EMBEDDING_PROVIDERS`（`validate()` 会校验它的必要配置
      非空：model / base_url / api_key，本地方案可把后两项留空，届时按需调整校验）；
   3. 在 `build_provider` 里加一个分支。
@@ -66,7 +70,10 @@ def build_provider(settings: "Settings") -> EmbeddingProvider:
     # 局部 import：`null_provider` 依赖 `errors`，而 `errors` 间接依赖 `tracing`／`config`。
     # 放在函数里可以避免模块级循环 import（config 不该知道 errors 的存在）。
     from .null_provider import NullEmbeddingProvider
+    from .openai_compat import OpenAiCompatEmbeddingProvider
 
     if settings.embedding_provider == "none":
         return NullEmbeddingProvider()
+    if settings.embedding_provider == "openai":
+        return OpenAiCompatEmbeddingProvider(settings)
     raise RuntimeError(f"未实现的 embedding provider：{settings.embedding_provider}")

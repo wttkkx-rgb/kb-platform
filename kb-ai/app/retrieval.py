@@ -33,7 +33,7 @@ from .config import Settings
 from .embedding import EmbeddingProvider, build_provider
 from .errors import bad_request, not_configured
 from .schemas import Segment
-from .store import bm25, db
+from .store import bm25, db, vector as vector_store
 
 logger = logging.getLogger(__name__)
 
@@ -144,15 +144,15 @@ def search(
             bm25_rank = [segment_id for segment_id, _ in pairs]
             bm25_scores = {segment_id: score for segment_id, score in pairs}
 
-    if normalized_mode in ("vector", "hybrid"):
-        # 本轮不可达：provider 只有 `none` 一个实现，上面已经 503 拦掉了。
-        # 接上真 provider 时，这里把它换成"向量检索"：embed_query → 与向量存储做相似度，
-        # 得到的 (segment_id, similarity) 填进 vector_rank / vector_scores。
-        # 注意**候选集仍必须是 `rows`**（可见集合），不能另起一份全量向量 ——
-        # 那正是 §4.2 禁止的"先全量检索再过滤"。
-        raise not_configured(
-            "向量检索通道尚未实现（向量存储与 embedding provider 都还没接）", error="vector_not_implemented"
-        )
+    if normalized_mode in ("vector", "hybrid") and rows:
+        # 向量通道：把查询向量化，在**可见候选集 `rows`** 上做余弦相似度。
+        # 候选集仍是 `rows`（可见集合），不能另起一份全量向量 —— 那正是
+        # §4.2 禁止的"先全量检索再过滤"。`vector_store.rank` 只挑 `vector`
+        # 非空的切片（embedding 未配置时期建的就没有向量），自动跳过。
+        query_vector = provider.embed_query(question)
+        pairs = vector_store.rank(rows, query_vector, _wide(top_k))
+        vector_rank = [segment_id for segment_id, _ in pairs]
+        vector_scores = {segment_id: score for segment_id, score in pairs}
 
     ranked = _merge(normalized_mode, bm25_rank, vector_rank, bm25_scores, vector_scores, top_k)
     segments = [
@@ -200,12 +200,17 @@ def _merge(
     """按模式把各通道的排名合成一个有序结果 `[(segment_id, score)]`。
 
     - `bm25`：直接用 BM25 分（归一化到 0~1）
+    - `vector`：余弦相似度截断到 [0,1] 当 score（**不归一化**，见下）
     - `hybrid`：RRF 融合两条通道的**排名**，再归一化
 
     **为什么融合用排名而不是分数**：BM25 分与余弦相似度量纲完全不同
     （前者无上界、随语料变化，后者在 0~1），直接把分数相加等于让量纲大的那条
     通道说话 —— 而这会随语料规模漂移（今天 BM25 分是 3.7，明天同样的问句是 8.2）。
     RRF 只用"排第几"，天然免疫量纲问题，这也是它在混合检索里几乎成为默认做法的原因。
+
+    **为什么 vector 不归一化而 bm25 归一化**：余弦本身就是 0~1 的绝对相似度，
+    跨查询可比；再做 min-max 反而把"这一批都不太像"映射成 1.0，丢掉语义
+    （详见 app/store/vector.py 的模块注释）。
     """
     if mode == "bm25":
         pairs = [(segment_id, score) for segment_id, score in bm25_scores.items()]
@@ -213,6 +218,14 @@ def _merge(
         merged = [(segment_id, normalized.get(segment_id, 0.0)) for segment_id, _ in pairs]
         merged.sort(key=lambda item: (-item[1], item[0]))
         return merged[:top_k]
+
+    if mode == "vector":
+        pairs = [
+            (segment_id, max(0.0, min(1.0, score)))
+            for segment_id, score in vector_scores.items()
+        ]
+        pairs.sort(key=lambda item: (-item[1], item[0]))
+        return pairs[:top_k]
 
     # hybrid
     fused: dict[str, float] = {}

@@ -78,9 +78,10 @@ class Settings:
     internal_token: str = ""
     callback_timeout_seconds: float = 10.0
 
-    # ---- Embedding（本轮是插槽，见 app/embedding/）----
+    # ---- Embedding（见 app/embedding/）----
     # 取值 `none` 表示"系统未接向量检索"：vector / hybrid 模式会明确报 503，
-    # **不会退化成某种假实现**。要接的时候把 provider 换成实际的实现即可。
+    # **不会退化成某种假实现**。`openai` = OpenAI 兼容 `/v1/embeddings`
+    # （本机 Ollama 的 qwen3-embedding:4b），在 app/embedding/openai_compat.py。
     embedding_provider: str = "none"
     embedding_model: str = ""
     embedding_base_url: str = ""
@@ -185,12 +186,13 @@ class Settings:
                 f"可选：{', '.join(sorted(KNOWN_EMBEDDING_PROVIDERS))}"
             )
         if self.embedding_provider != "none":
+            # 与 LLM 侧同一口径：base_url + model 必填，api_key 可空 ——
+            # 本地推理服务（Ollama / vLLM 的 OpenAI 兼容口）通常不要 Key。
             missing = [
                 name
                 for name, value in (
                     ("KB_AI_EMBEDDING_MODEL", self.embedding_model),
                     ("KB_AI_EMBEDDING_BASE_URL", self.embedding_base_url),
-                    ("KB_AI_EMBEDDING_API_KEY", self.embedding_api_key),
                 )
                 if not value
             ]
@@ -198,6 +200,11 @@ class Settings:
                 raise RuntimeError(
                     f"KB_AI_EMBEDDING_PROVIDER={self.embedding_provider} 时，"
                     f"以下配置不能为空：{', '.join(missing)}"
+                    "（KB_AI_EMBEDDING_API_KEY 可空 —— 本地推理服务通常不要 Key）"
+                )
+            if not self.embedding_base_url.startswith(("http://", "https://")):
+                raise RuntimeError(
+                    f"KB_AI_EMBEDDING_BASE_URL 必须以 http:// 或 https:// 开头，当前 = {self.embedding_base_url!r}"
                 )
         if self.llm_provider not in KNOWN_LLM_PROVIDERS:
             raise RuntimeError(
@@ -249,9 +256,9 @@ class Settings:
         return self.java_base_url.rstrip("/") + "/" + raw.lstrip("/")
 
 
-# 已知的 embedding provider 取值。`none` = 明确报错的插槽；
-# 其余取值等真正接向量检索时再实现（加实现时同步加到这里，且 validate() 会校验必要配置）。
-KNOWN_EMBEDDING_PROVIDERS: frozenset[str] = frozenset({"none"})
+# 已知的 embedding provider 取值。`none` = 明确报错的插槽；`openai` = OpenAI 兼容实现
+# （见 app/embedding/openai_compat.py，一处覆盖 OpenAI / 通义 / vLLM / Ollama 等）。
+KNOWN_EMBEDDING_PROVIDERS: frozenset[str] = frozenset({"none", "openai"})
 
 # 已知的 LLM provider 取值。`none` = 明确报错的插槽；`openai` = OpenAI 兼容的流式实现
 # （一处实现覆盖 OpenAI / DeepSeek / 通义 / vLLM / Ollama 等，见 app/llm/openai_compat.py）。

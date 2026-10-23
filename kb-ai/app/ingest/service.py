@@ -95,7 +95,7 @@ def _process_inner(req: dict, settings: Settings, trace_id: str | None) -> None:
         if not chunks:
             raise ApiError(422, "document_unreadable", "切片结果为空（解析出的正文切不出任何片段）")
 
-        # 3) 组装并落库
+        # 3) 组装
         rows = [
             {
                 "segment_id": db.segment_id_for(doc_id, index_version, piece.index),
@@ -112,28 +112,36 @@ def _process_inner(req: dict, settings: Settings, trace_id: str | None) -> None:
             }
             for piece in chunks
         ]
+
+        # 4) 向量化 —— 必须在落库**之前**完成
+        #    顺序是硬规则：embedding 失败就整篇 FAILED（一行都不写），
+        #    不能出现"切片进库了、向量却没有"的半成品 —— 那种状态会让同一批数据里
+        #    bm25 可检索、向量通道永远召回不到它，而且不报任何错。
+        from ..embedding import build_provider  # 局部 import：避免 config → embedding → errors 的环
+
+        provider = build_provider(settings)
+        if provider.configured:
+            from ..store import vector as vector_store
+
+            embedded = provider.embed_documents([piece.text for piece in chunks])
+            if len(embedded) != len(rows):
+                # 防御：provider 的契约是"与入参一一对应"，返回少了说明上游坏了。
+                raise ApiError(
+                    502, "embedding_bad_response",
+                    f"embedding 返回 {len(embedded)} 条，期望 {len(rows)} 条",
+                )
+            for row, vec in zip(rows, embedded):
+                row["vector"] = vector_store.pack(vec)
+            logger.info(
+                "ingest 向量化 docId=%s provider=%s dim=%s chunks=%d",
+                doc_id, provider.name, provider.dimension, len(embedded),
+            )
+
         # 先丢掉旧切片的分词缓存，再覆盖写库 —— 顺序不能反：
         # 反了的话，新切片（相同 segment_id，内容已变）会用上旧的分词结果。
         bm25.invalidate(row["segment_id"] for row in rows)
         chunk_count = db.replace_document(settings.db_path, doc_id, index_version, rows)
         logger.info("ingest 落库完成 docId=%s indexVersion=%s chunks=%d", doc_id, index_version, chunk_count)
-
-        # 4) 向量化
-        #    **本轮是插槽**：provider=none 时不调用、不报错、也不写任何"假向量"，
-        #    切片与正文已经落库（bm25 可用），只是 vector / hybrid 检索暂时不可用。
-        #    这里刻意留一句显式日志，让"这篇文档到底有没有向量"可查 ——
-        #    否则将来接上 provider，回头完全分不清哪些文档是纯 bm25 建的。
-        from ..embedding import build_provider  # 局部 import：避免 config → embedding → errors 的环
-
-        provider = build_provider(settings)
-        if provider.configured:
-            # 接上真 provider 之后在这里向量化并写向量存储（本轮不走到这）
-            logger.info("ingest 向量化 docId=%s provider=%s（待实现）", doc_id, provider.name)
-        else:
-            logger.info(
-                "ingest 跳过向量化 docId=%s（provider=%s）—— 切片已落库、bm25 可用，vector/hybrid 暂不可用",
-                doc_id, provider.name,
-            )
 
     except ApiError as exc:
         status = "FAILED"

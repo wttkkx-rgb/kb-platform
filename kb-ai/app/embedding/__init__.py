@@ -1,6 +1,7 @@
-"""Embedding 层。见 `base.py` 的模块注释 —— 本轮只有一个"未配置就报错"的实现。"""
+"""Embedding 层。两个实现：明确报错的 `none`、OpenAI 兼容的 `openai`（见 `base.py`）。"""
 
 from .base import EmbeddingProvider, build_provider
 from .null_provider import NullEmbeddingProvider
+from .openai_compat import OpenAiCompatEmbeddingProvider
 
-__all__ = ["EmbeddingProvider", "NullEmbeddingProvider", "build_provider"]
+__all__ = ["EmbeddingProvider", "NullEmbeddingProvider", "OpenAiCompatEmbeddingProvider", "build_provider"]
