@@ -15,14 +15,29 @@
 | `done`（拒答） | **真的**（`rejected=true` + `code=40003 AI_NO_CONTEXT`） |
 | `delta`（答案） | 需要 LLM。未配置时**在开流之前就 503**，所以这个分支跑不到 |
 | `citation` | 需要从答案里解析 `[n]` 标记 —— 有答案才有，同上 |
+| `done`（模型自己说"未找到相关依据"） | **真的**（2026-10-23 补，见 `_is_semantic_rejection`） |
 | `error` | 真的（生成中途上游失败时发；单测用一个会抛的桩 provider 钉住） |
 
-【拒答为什么不需要模型 —— 以及为什么它的"阶段"还是诚实的】
-`grade`（依据够不够）在没有模型的当下被简化成一个确定性判断：**一个片段都没召回
+【"依据够不够"有两个判定臂，别把它们混为一谈】
+  - **臂一（确定性，不需要模型）**：一个片段都没召回 → 拒答。在开流之前就判完了。
+  - **臂二（2026-10-23 补）**：召回了、模型也答了，但它答的是「未找到相关依据」，
+    并且**没有引用任何片段** → 按拒答记。
+第二个臂原先没实现（旧注释里写着"已知缺口"）。真机上的代价是这个：
+问「公司的股票代码是多少」，召回 4 段（分数 1.0 那一段其实是无关内容），
+模型答「未找到相关依据」，而 `done.rejected=false` —— 用户看到的文案是对的，
+但统计看板上的**拒答率恒为 0**，而拒答率是 §6 写明的验收指标之一（≤15%）。
+指标恒 0 比指标偏高危险：它看起来像"一次都没拒答，答得真好"。
+
+两个臂都**不是**"模型看了上下文说依据不够"的语义级判定 —— 臂二看的是模型自己的
+输出文本，不是它的内部判断。这一点在 README 的已知缺口里如实写着。
+
+【拒答臂一为什么不需要模型 —— 以及为什么它的"阶段"还是诚实的】
+`grade`（依据够不够）在臂一里被简化成一个确定性判断：**一个片段都没召回
 → 依据不足**。这确实不是模型判的，所以它**不能**冒充"模型看了上下文说不够"。
 这里给出的 `stage: grading` 描述的是"正在做这个判断"这件事本身，不是"正在调模型"。
-真正的语义级 grade（召回了但答不上来）**本轮没实现**，是已知缺口，
-写在 README 与权威文档 §4.5 —— 不写清楚的话，拒答率这个指标会被误读成"模型判定依据不足"。
+臂二（`_is_semantic_rejection`）确实是模型先说了那句话，但它判的是**输出文本**，
+不是模型的内部置信度 —— 真正的语义级 grade 仍然没实现，写在 README 与权威文档 §4.5。
+不写清楚的话，拒答率这个指标会被误读成"模型判定依据不足"。
 
 【为什么先检索、再决定要不要开流（一个重要取舍）】
 `StreamingResponse` 一旦开始，HTTP 状态码就固定成 200 了，之后任何失败都只能
@@ -165,6 +180,25 @@ def stream_events(
     answer = "".join(buffered)
     citations = _citations(answer, search_result.segments)
     yield "citation", {"citations": citations}
+
+    if _is_semantic_rejection(answer, citations):
+        # 臂二：召回到了东西、模型也说话了，但说的是「未找到相关依据」且没引用任何片段。
+        # `citation` 事件照发（空列表）—— 与臂一不同是无意的：臂一发生在生成之前，
+        # 那时发 citation 只会让前端为"空 citations"写一个分支。
+        yield "done", {
+            "messageId": message_id,
+            "latencyMs": _elapsed_ms(started),
+            "rejected": True,
+            "reason": "no_context",
+            "code": NO_CONTEXT_CODE,
+        }
+        logger.info(
+            "chat 拒答（模型答不出依据）traceId=%s 候选=%d 命中=%d 答案=%d 字 costMs=%d",
+            trace_id, search_result.candidates, len(search_result.segments),
+            len(answer), _elapsed_ms(started),
+        )
+        return
+
     yield "done", {
         "messageId": message_id,
         "latencyMs": _elapsed_ms(started),
@@ -176,6 +210,29 @@ def stream_events(
         trace_id, search_result.candidates, len(search_result.segments),
         len(citations), len(answer), _elapsed_ms(started),
     )
+
+
+def _is_semantic_rejection(answer: str, citations: Sequence[dict[str, Any]]) -> bool:
+    """模型自己说"答不了"时，把它按拒答记（`rejected=true` + `code=40003`）。
+
+    【判定条件为什么是"两件事同时成立"】
+    ① 正文里出现 `NO_CONTEXT_TEXT`（`未找到相关依据`）；
+    ② `citations` 为空 —— 它没有引用任何片段。
+    只满足①就判拒答会误伤一种正常回答：「资料里没写股票代码，未找到相关依据，
+    但第 3 条提到了融资情况」—— 这种回答是有价值的，模型也确实引用了 [3]。
+    只满足②就判拒答更糟：「依据见下」这种不带编号的正常答案会被判成拒答。
+
+    【为什么用"包含"而不是"等于"】
+    模型会说「抱歉，未找到相关依据。」—— 前后缀都是它自己加的。等值比较一条都匹配不上，
+    症状是"偶尔拒答统计到了、偶尔没统计到"，比恒 0 更难查。
+
+    【为什么这里不算语义级 grade】
+    它读的是模型的输出文本，不是模型对"依据够不够"的内部判断。模型完全可能
+    编一个看起来像答案的回答然后附上 [1] —— 那种情况这里判不出来，也不会判。
+    真实的语义级 grade 需要一次独立的结构化调用（让模型只回答"依据是否充分"），
+    那是后续工作，写在 README 的已知缺口里。
+    """
+    return not citations and NO_CONTEXT_TEXT in answer
 
 
 # ------------------------------------------------------------------ 事件 payload 的投影

@@ -299,6 +299,48 @@ def test_citation_lists_only_the_segments_the_answer_references(client, db_path,
     assert segments[0]["segmentId"] not in [c["segmentId"] for c in citations]
 
 
+def test_model_saying_no_context_is_recorded_as_a_rejection(client, db_path, stub_llm):
+    """★ 召回到了东西、模型却说答不了 → 也要 `rejected=true` + `40003`。
+
+    这是真机上暴露出来的：问「公司的股票代码是多少」，召回 4 段（其中一段分数 1.0，
+    内容是别的主题），模型答「未找到相关依据」，而 `done.rejected` 是 false。
+    用户看到的文案是对的 —— 所以这个错**在界面上看不出来**，只有统计看板知道：
+    拒答率恒为 0，而拒答率是 §6 的验收指标之一。
+
+    改坏方式：把 `_is_semantic_rejection` 的调用去掉，本断言变红。
+    """
+    insert_chunk(db_path, "seg-1", kb_id="5001", dept_id="1001", content="年假按工龄计算。")
+    stub_llm(_StubProvider(chunks=["未找到", "相关依据"]))
+
+    resp = client.post(_ENDPOINT, json=_payload(deptIds=["1001"]))
+    done = _payload_of(resp, "done")
+    assert done["rejected"] is True
+    assert done["code"] == 40003
+    assert done["reason"] == "no_context"
+    # 正文照发：前端拿到的就是那句「未找到相关依据」，不需要为拒答做特判。
+    # 这里断言两段 delta 都到了，而不是断言整句 —— 模型是分两段吐的，
+    # 原始 SSE 字节里不存在拼好的整句（断言整句会红在这条"分段"细节上，与拒答无关）。
+    assert event_names(resp.text).count("delta") == 2
+    assert "未找到" in resp.text and "相关依据" in resp.text
+    assert _payload_of(resp, "citation")["citations"] == []
+
+
+def test_answer_that_mentions_no_context_but_cites_a_segment_is_not_a_rejection(client, db_path, stub_llm):
+    """「资料里没写股票代码，未找到相关依据，但第 1 条提到了融资」这种回答是有价值的。
+
+    它确实出现了那八个字，但它**引用了片段** —— 判成拒答就把一次可用回答记成了
+    「没答上来」，拒答率被虚报。所以条件是"没引用"与"那句话"同时成立。
+    """
+    insert_chunk(db_path, "seg-1", kb_id="5001", dept_id="1001", content="公司于 2020 年完成 A 轮融资。")
+    stub_llm(_StubProvider(chunks=["资料里没有股票代码，未找到相关依据；但公司已于 2020 年完成 A 轮融资[1]。"]))
+
+    resp = client.post(_ENDPOINT, json=_payload(deptIds=["1001"]))
+    done = _payload_of(resp, "done")
+    assert done["rejected"] is False
+    assert "code" not in done
+    assert [c["index"] for c in _payload_of(resp, "citation")["citations"]] == [1]
+
+
 def test_out_of_range_citation_marker_is_dropped(client, db_path, stub_llm):
     """模型会编编号。为它抛错会把一次可用的回答变成失败，而少一条引用只是少一个跳转。"""
     insert_chunk(db_path, "seg-1", kb_id="5001", dept_id="1001", content="年假按工龄计算。")
