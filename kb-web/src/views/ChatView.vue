@@ -21,6 +21,10 @@ const question = ref('')
 const kbIds = ref('')
 const sending = ref(false)
 
+//: 刚发送出去的问题原文。输入框是"发送即清空"，所以这一轮问的什么
+// 由它兜着显示在答案区顶部 —— 否则问题清空后用户看不到自己问了什么。
+const asked = ref('')
+
 const answer = ref('')
 const stages = ref([])
 const citations = ref([])
@@ -33,13 +37,17 @@ const rejected = ref(false)
 let controller = null
 
 const hasOutput = computed(
-  () => answer.value || stages.value.length || citations.value.length || retrieval.value.length,
+  () => asked.value || answer.value || stages.value.length || citations.value.length || retrieval.value.length,
 )
 
 async function send() {
   const q = question.value.trim()
   if (!q || sending.value) return
 
+  // 点发送立即清空输入框（用户明确要的行为）。问题文本已拿进 q，后面全部用 q；
+  // 同时把问题记进 `asked` 显示在答案区顶部，输入框空了问题也不"消失"。
+  question.value = ''
+  asked.value = q
   sending.value = true
   answer.value = ''
   stages.value = []
@@ -82,10 +90,6 @@ async function send() {
       onDone: (d) => {
         latencyMs.value = d?.latencyMs ?? null
         rejected.value = Boolean(d?.rejected)
-        // 只有**正常收尾**才清空输入框（含拒答 done：那也是完成了一轮）。
-        // 失败 / 手动停止走的是 onError / catch，不清空 —— 保留问题文字方便改完重发，
-        // 与"错误时保留已输出正文"（onError 里的注释）同一套取舍。
-        question.value = ''
       },
       onError: (d) => {
         // 错误结束：**已输出的内容要保留**，用户可能已经读到一半了
@@ -141,6 +145,11 @@ function scrollToEnd() {
     <div ref="outputRef" class="output">
       <div v-if="!hasOutput && !errorText" class="placeholder muted">
         这里会显示答案。没有召回到任何片段时，后端会直接回一句「未找到相关依据」。
+      </div>
+
+      <div v-if="asked" class="block">
+        <div class="block-title">我的问题</div>
+        <div class="question-text">{{ asked }}</div>
       </div>
 
       <div v-if="stages.length" class="stages">
@@ -273,7 +282,8 @@ function scrollToEnd() {
   font-family: Consolas, Monaco, monospace;
 }
 
-.answer {
+.answer,
+.question-text {
   margin-top: 12px;
   line-height: 1.9;
   white-space: pre-wrap;
