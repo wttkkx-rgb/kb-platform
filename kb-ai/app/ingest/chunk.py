@@ -12,11 +12,22 @@
 切片的 `heading_path` 就只能填一个空值或者错的值。先按 block 累积、
 只在超长时才对 block 内部切，能最大程度保住这个信息。
 
-【overlap 与 heading_path 的一个冲突（这里的选择要写清楚）】
-一片如果跨了两个 block，它的 `heading_path` 取**起始 block** 的。
-跨 block 的那部分内容确实可能属于下一个标题 —— 但重叠本身只带回上一片的尾部，
-真正的新内容仍从新 block 开始。所以"取起始 block"是稳定的选择；
-另一种做法是"一片只允许一个 block"，但那会让超长段落被切成很多小片。
+【overlap 与 heading_path 的冲突（2026-10-23 改过，判据写在这里）】
+第一版的取舍是"一片跨了两个 block 时，heading_path 取起始 block"，
+理由是"真正的新内容仍从新 block 开始"。这个理由只对**不换标题**的情况成立。
+
+真机上的表现（`demo/docs/01-员工手册.md`，chunk_size=500）：
+    [1] 492字  「员工手册（2026 版） > 第二章 考勤 > 2.3 加班与调休」
+        正文其实是 2.3 加班与调休 + 第三章 休假 + 3.1 年假（含年假天数表）+ 3.2 病假开头
+用户问「年假有几天」，召回并引用的就是这一片 —— 答案是对的，但引用写着"考勤 > 加班与调休"。
+点开引用跳过去，看到的是加班审批，不是年假表。**引用溯源在这一刻失效了**，
+而它恰恰是企业知识库相对通用大模型唯一值钱的东西。
+
+现在的规则：**标题变了就是硬边界**。
+  - 标题变化时立刻 flush，且**不保留 overlap 尾巴** —— 尾巴属于上一节，
+    带进新一片等于把上一节的正文塞进标注为"下一节"的片里，正是要消灭的那种错位；
+  - 同一个标题下的多个 block 仍然累积（表格一行一个 block，逐行切会把一张表拆散）。
+代价是片数变多（一节一片）。这个代价是愿意付的：裁剪精度换的是**引用的可信度**。
 """
 
 from __future__ import annotations
@@ -59,24 +70,38 @@ def split(blocks: list[Block], chunk_size: int, chunk_overlap: int) -> list[Chun
     # buffer 里是否只剩上片的 overlap 尾巴。是的话，下一次追加正文时
     # 要用新 block 的 page/heading 覆盖 —— 否则新一片会顶着上一片的定位信息。
     pending_origin = True
+    # buffer 里是否**只有**上片的 overlap 尾巴（不含任何本节正文）。
+    # 用它区分"这一节已经攒了正文、该 flush"与"只有尾巴、直接扔掉"。
+    tail_only = False
 
-    def flush() -> None:
-        nonlocal buffer, pending_origin
+    def flush(keep_overlap: bool = True) -> None:
+        nonlocal buffer, pending_origin, tail_only
         text = buffer.strip()
         if text:
             chunks.append(
                 Chunk(text=text, index=len(chunks), page_no=origin_page, heading_path=origin_heading)
             )
-        if chunk_overlap > 0 and len(buffer) > chunk_overlap:
+        if keep_overlap and chunk_overlap > 0 and len(buffer) > chunk_overlap:
             buffer = buffer[-chunk_overlap:]
-            pending_origin = True
+            tail_only = True
         else:
             buffer = ""
-            pending_origin = True
+            tail_only = False
+        pending_origin = True
 
     for block in blocks:
         for piece in _split_long_block(block.text, chunk_size):
-            if buffer and len(buffer) + len(piece) + 1 > chunk_size:
+            heading_changed = block.heading_path != origin_heading
+            if buffer.strip() and heading_changed:
+                if tail_only:
+                    # 手上只有上一节的尾巴：扔掉即可，不必为它单独出一片
+                    # （那样的片会和上一片几乎重复，只是多一条噪声）。
+                    buffer = ""
+                    tail_only = False
+                    pending_origin = True
+                else:
+                    flush(keep_overlap=False)
+            elif buffer and len(buffer) + len(piece) + 1 > chunk_size:
                 flush()
             if pending_origin:
                 origin_page = block.page_no
