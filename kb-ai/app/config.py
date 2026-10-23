@@ -108,6 +108,23 @@ class Settings:
     # （本地小模型可能 30s 才吐第一个字）。
     llm_timeout_seconds: float = 60.0
 
+    # ---- `reasoning_effort` 透传（2026-10-23 加）----
+    # 只对会先输出一段思考过程的模型有意义（qwen3 / o 系列 / deepseek-r1 等）。
+    #
+    # 【它**不是**"关思考"的开关 —— 别照着我第一版注释理解】
+    # 本机实测 qwen3:4b + Ollama `/v1`，六种写法里没有一种真的关掉思考：
+    #   | 写法 | 结果 |
+    #   |-|-|
+    #   | 裸请求 / `think:false` / 消息里 `/no_think` / `chat_template_kwargs` | 思考 277 字走 `reasoning` 字段，`content` 为空 |
+    #   | `reasoning_effort="none"` | `reasoning` 空了，但**思考文本被塞进 `content`** |
+    # 最后一种最坏：正文变成"首先，用户的问题是…我需要检查…"这种思考腔，还能被当成答案发给用户。
+    # 所以我最初"3.9s 关掉了思考"的判断是错的 —— 那 3.9s 只是 KV 缓存热了，六种写法实测都是 6.5s 左右。
+    #
+    # 真正的解是**换一个不思考的模型**（qwen2.5 / llama3.1 这类）。
+    # 这个字段仍然留着：它是 OpenAI 的标准参数，对支持的部署（比如 o 系列的 `low`）是有效的；
+    # 但**默认空 = 不发**，且注释里明确别指望它关 qwen3 的思考。
+    llm_reasoning_effort: str = ""
+
     # ---- 切片默认值（Java 侧每篇文档可以覆盖）----
     default_chunk_size: int = 500
     default_chunk_overlap: int = 80
@@ -210,6 +227,12 @@ class Settings:
                 raise RuntimeError(
                     f"KB_AI_LLM_BASE_URL 必须以 http:// 或 https:// 开头，当前 = {self.llm_base_url!r}"
                 )
+            if self.llm_reasoning_effort not in KNOWN_REASONING_EFFORTS:
+                raise RuntimeError(
+                    f"未知的 KB_AI_LLM_REASONING_EFFORT = {self.llm_reasoning_effort!r}，"
+                    f"可选：{', '.join(sorted(KNOWN_REASONING_EFFORTS - {''}))}"
+                    "（留空 = 不发这个字段，保持上游默认）"
+                )
 
     def callback_url(self, raw: str) -> str:
         """把 Java 传来的 `callbackUrl` 补成绝对地址。
@@ -234,6 +257,15 @@ KNOWN_EMBEDDING_PROVIDERS: frozenset[str] = frozenset({"none"})
 # （一处实现覆盖 OpenAI / DeepSeek / 通义 / vLLM / Ollama 等，见 app/llm/openai_compat.py）。
 KNOWN_LLM_PROVIDERS: frozenset[str] = frozenset({"none", "openai"})
 
+#: `KB_AI_LLM_REASONING_EFFORT` 允许的取值。空串 = 不发这个字段。
+#: 集合来自 OpenAI 的文档 + Ollama 的 OpenAI 兼容层。
+#: **注意 `none` 在 Ollama + qwen3 上不是"关思考"**（见 `Settings.llm_reasoning_effort` 的实测表）。
+#: 只做白名单校验而不是自由透传：写错一个值（比如 "off"）在上游会被 400 拒掉，
+#: 而那个报错要到第一次问答才出现，症状是"配了参数反而答不了"。
+KNOWN_REASONING_EFFORTS: frozenset[str] = frozenset(
+    {"", "none", "minimal", "low", "medium", "high"}
+)
+
 _settings: Settings | None = None
 
 
@@ -254,6 +286,7 @@ def _build_from_env() -> Settings:
         llm_base_url=_env_str("KB_AI_LLM_BASE_URL"),
         llm_api_key=_env_str("KB_AI_LLM_API_KEY"),
         llm_timeout_seconds=_env_float("KB_AI_LLM_TIMEOUT", 60.0),
+        llm_reasoning_effort=_env_str("KB_AI_LLM_REASONING_EFFORT").strip().lower(),
         default_chunk_size=_env_int("KB_AI_CHUNK_SIZE", 500),
         default_chunk_overlap=_env_int("KB_AI_CHUNK_OVERLAP", 80),
         max_document_chars=_env_int("KB_AI_MAX_DOCUMENT_CHARS", 5_000_000),

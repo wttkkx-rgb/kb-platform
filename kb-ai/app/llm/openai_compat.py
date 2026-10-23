@@ -73,9 +73,14 @@ class OpenAiCompatLlmProvider(LlmProvider):
         credential: LlmCredential,
         *,
         timeout_seconds: float = DEFAULT_TIMEOUT_SECONDS,
+        reasoning_effort: str | None = None,
     ) -> None:
         self._credential = credential
         self._timeout = httpx.Timeout(timeout_seconds, connect=CONNECT_TIMEOUT_SECONDS)
+        # 空串与 None 同义：**不发**这个字段（保持上游默认）。
+        # 见 `config.Settings.llm_reasoning_effort` 的注释 —— 各家接受的取值不一样，
+        # 写死一个"none"会让别的上游 400，而那个错要到第一次问答才出现。
+        self._reasoning_effort = (reasoning_effort or "").strip() or None
 
     @property
     def configured(self) -> bool:
@@ -146,12 +151,19 @@ class OpenAiCompatLlmProvider(LlmProvider):
         history: Sequence[ChatHistoryItem],
         temperature: float | None,
     ) -> dict[str, Any]:
-        return {
+        payload: dict[str, Any] = {
             "model": self._credential.model,
             "messages": build_messages(question=question, segments=segments, history=history),
             "stream": True,
             "temperature": DEFAULT_TEMPERATURE if temperature is None else temperature,
         }
+        if self._reasoning_effort:
+            # 只在这一项被显式配置时才出现。它是 OpenAI 的标准参数，**不是"关思考"的
+            # 通用开关** —— 本机实测（Ollama + qwen3:4b）`"none"` 会把思考文本从
+            # `reasoning` 字段搬进 `content`，正文变成思考腔。实测表见
+            # `config.Settings.llm_reasoning_effort`。
+            payload["reasoning_effort"] = self._reasoning_effort
+        return payload
 
     def _headers(self) -> dict[str, str]:
         headers = {"content-type": "application/json", "accept": "text/event-stream"}

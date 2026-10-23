@@ -43,6 +43,7 @@ curl -X POST http://127.0.0.1:8000/ai/retrieve -H 'Content-Type: application/jso
 | `KB_AI_EMBEDDING_PROVIDER` | `none` | 目前只认 `none`；非 `none` 时必须同时给 model / base_url / api_key |
 | `KB_AI_LLM_PROVIDER` | `none` | `none` = 只有请求头带齐 `X-Ai-*` 时才调模型；`openai` = 用系统级 `KB_AI_LLM_*`。两者都没有 → 生成路径 503 |
 | `KB_AI_LLM_MODEL` / `KB_AI_LLM_BASE_URL` / `KB_AI_LLM_API_KEY` | 无 | 系统级 LLM 凭据（全站一把）。`PROVIDER=openai` 时**模型与地址必填、Key 可空**（本地推理服务通常不要 Key）。它与"Java 在请求头里传的每用户凭据"是**两条路**，规则见下 |
+| `KB_AI_LLM_REASONING_EFFORT` | 空（不发这个字段） | 透传给上游的 OpenAI 标准参数，取值 `none` / `minimal` / `low` / `medium` / `high`。**它不是"关思考"的通用开关** —— 本机实测 Ollama + `qwen3:4b` 的六种写法（裸请求、`think:false`、消息里 `/no_think`、`chat_template_kwargs`、`reasoning_effort=none`）**没有一种真的关掉思考**，最后一种只是把思考文本从 `reasoning` 字段搬进 `content`，正文变成"首先，用户的问题是…"。要快就**换一个不思考的模型**（qwen2.5 / llama3.1 这类） |
 | `KB_AI_LLM_TIMEOUT` | 60 | 读超时（秒）。它是"两个增量之间的最长间隔"，不是整段回答的总时长 |
 | `KB_AI_CHUNK_SIZE` / `KB_AI_CHUNK_OVERLAP` | 500 / 80 | 切片默认值，Java 侧每篇文档可以覆盖 |
 | `KB_AI_MAX_DOCUMENT_CHARS` | 5000000 | 单文档正文上限，超了拒收（422） |

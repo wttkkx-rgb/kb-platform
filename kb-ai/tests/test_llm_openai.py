@@ -93,6 +93,46 @@ def test_temperature_from_caller_wins(llm_stub):
     assert llm_stub.last["body"]["temperature"] == 0.9
 
 
+def test_reasoning_effort_is_absent_unless_configured(llm_stub):
+    """**默认不发** `reasoning_effort`。
+
+    它是 OpenAI 的字段，但各家接受的取值不一样（"none" 尤其不是都认）。
+    默认就发，等于给所有部署强加一个可能被 400 拒掉的参数 —— 而那个错要到
+    第一次问答才出现，症状是"配好了反而答不了"。
+    """
+    list(_provider(llm_stub).stream_answer(question="年假几天", segments=SEGMENTS, history=[]))
+    assert "reasoning_effort" not in llm_stub.last["body"]
+
+
+def test_reasoning_effort_none_is_sent_when_configured(llm_stub):
+    """配了就发出去 —— 这是 OpenAI 的标准参数，对支持的部署（如 o 系列的 `low`）有效。
+
+    **但它不是"关思考"的通用开关**：本机实测 Ollama + qwen3:4b，`"none"` 只是把思考
+    文本从 `reasoning` 字段搬进 `content`，正文变成"首先，用户的问题是…"。
+    想真的不思考，唯一的办法是**换一个不思考的模型**。
+    """
+    list(_provider(llm_stub, reasoning_effort="none").stream_answer(
+        question="年假几天", segments=SEGMENTS, history=[]
+    ))
+    assert llm_stub.last["body"]["reasoning_effort"] == "none"
+
+
+def test_empty_reasoning_effort_is_treated_as_unset(llm_stub):
+    """空串（环境变量没配时的值）与 None 同义，不能变成一个空字符串字段。"""
+    list(_provider(llm_stub, reasoning_effort="  ").stream_answer(
+        question="年假几天", segments=SEGMENTS, history=[]
+    ))
+    assert "reasoning_effort" not in llm_stub.last["body"]
+
+
+def test_unknown_reasoning_effort_fails_validation():
+    """写错一个值（比如 "off"）在启动时就要拦住，而不是等第一次问答被上游 400。"""
+    with pytest.raises(RuntimeError, match="KB_AI_LLM_REASONING_EFFORT"):
+        _settings(llm_provider="openai", llm_model="m",
+                  llm_base_url="http://127.0.0.1:11434/v1",
+                  llm_reasoning_effort="off").validate()
+
+
 def test_history_is_turned_into_messages_and_unknown_roles_are_dropped(llm_stub):
     """历史进 messages 的顺序必须是 system → 历史 → 本轮 user。
 

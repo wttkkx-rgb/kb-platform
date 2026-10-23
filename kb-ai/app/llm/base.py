@@ -89,10 +89,18 @@ def build_provider(settings: "Settings", credential: "LlmCredential") -> LlmProv
     from .openai_compat import OpenAiCompatLlmProvider
 
     if settings.llm_provider == "openai":
-        return OpenAiCompatLlmProvider(credential, timeout_seconds=settings.llm_timeout_seconds)
+        return OpenAiCompatLlmProvider(
+            credential,
+            timeout_seconds=settings.llm_timeout_seconds,
+            reasoning_effort=settings.llm_reasoning_effort,
+        )
     if settings.llm_provider == "none":
         # 请求头带来了完整凭据 = 调用方明确要求用自己的那把（⑬ 方案 A）
         if credential.configured:
-            return OpenAiCompatLlmProvider(credential, timeout_seconds=settings.llm_timeout_seconds)
+            return OpenAiCompatLlmProvider(
+            credential,
+            timeout_seconds=settings.llm_timeout_seconds,
+            reasoning_effort=settings.llm_reasoning_effort,
+        )
         return NoneLlmProvider(credential=credential)
     raise RuntimeError(f"未实现的 llm provider：{settings.llm_provider}")
