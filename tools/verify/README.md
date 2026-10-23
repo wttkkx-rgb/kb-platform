@@ -15,7 +15,7 @@
 - **断言落在具体元素/具体字段上**，不拿整页文本蒙。
 - 关键修复要能**反向回退**证明断言会变红（`static_proxy.py` 就是给这件事用的）。
 
-## 二十个脚本 + 两个共用模块
+## 二十一个脚本 + 两个共用模块
 
 ### `http_matrix.py` —— HTTP 状态码 / 业务码矩阵
 
@@ -113,6 +113,33 @@ KB_SKIP_JAVA=1 python tools/verify/kb_ai_live.py    # 后端没起时跳过 D �
   这三条是**字节层面**的事实，任何宽容的解析器都会替它掩盖掉。
 - **E 组第 17 条会把"没有 LLM"这件事当成前提**：先读 `/health` 的 `llm.configured`，
   如果这台实例真的配了模型，这条会 **SKIP**（说明对该实例不适用）而不是假红。
+
+### `embedding_live.py` —— kb-ai 的 embedding / 向量检索（通过 16 / 0 失败 / 0 跳过）
+
+**2026-10-23 新增。** 验的是接上 Ollama 的 `qwen3-embedding:4b` 之后那几条真正跑起来的链路：
+ingest 真向量化（`vector` 列非 NULL）、`vector`/`hybrid`/`auto` 三种模式、以及"权限反向 + fail-closed
+在向量通道上同样成立。**要 Ollama 已起、kb-ai 带 `KB_AI_EMBEDDING_PROVIDER=openai` 起在临时数据目录。**
+
+| 组 | 验什么 |
+|-|-|
+| A | `/health` 的 `embedding.provider=openai` 且 `configured=true`；Ollama 的 `/api/tags` 里真有 `qwen3-embedding:4b` |
+| B | 真 md 进 → 回调 READY → **直接读 kb-ai 的 sqlite 断言 `chunk.vector` 非 NULL**（不是"bm25-only 半成品"），并报出真实维度（2560） |
+| C | 直连检索：`vector` 命中且 `vectorScore` 非空 / `bm25Score` 为 NULL；`hybrid` 两条通道都参与（两个分都非空）；`auto` 仍能召回；**★ 换 deptIds 查不到**；**★ 空 kbIds fail-closed** |
+| 清场 | `/ai/purge` 删掉测试切片，收尾 `/health` 的 `chunks` 归零 |
+
+```bash
+# 起 kb-ai（带 embedding 配置）+ 跑脚本要同一次工具调用（铁律 10）
+export KB_AI_EMBEDDING_PROVIDER=openai KB_AI_EMBEDDING_MODEL=qwen3-embedding:4b KB_AI_EMBEDDING_BASE_URL=http://127.0.0.1:11434/v1
+KB_AI_APP=http://127.0.0.1:8123 KB_AI_DATA_DIR=/tmp/kbai-emb KB_INTERNAL_TOKEN=<dev 默认值> \
+    EMBED_MODEL=qwen3-embedding:4b python tools/verify/embedding_live.py
+```
+
+两条要知道的：
+
+- **`KB_AI_DATA_DIR` 必须显式传给脚本**（同 `kb_ai_live.py` 的理由）—— B 组要直接打开 sqlite 读
+  `vector` 列，而且收尾要 `/ai/purge` 清掉，所以必须确认验的是临时库。
+- **embedding 请求要经过真 Ollama**：`ingest` 那一下是几十个切片一次批量向量化，
+  `retrieve` 每次查一句也要向量化查询，所以脚本的 HTTP 超时给到 120s（本地小模型首字节可慢）。
 
 ### `chat_stream.py` —— Java 的 `/api/ai/chat`（SSE 透传 + 落库 + 生成路径）（通过 44 / 0 失败 / 0 跳过）
 

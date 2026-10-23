@@ -7,8 +7,9 @@ Java 出站调 `/ai/ingest`、`/ai/retrieve`、`/ai/chat`；这里回调 Java �
   以及 `/ai/chat` 的**整条链路**（`start`/`stage`/`retrieval`/`delta`/`citation`/`done`，
   含拒答）—— 生成需要模型，接上 `KB_AI_LLM_PROVIDER=openai` 或由 Java 在请求头里
   代传每用户 Key 就能真答（2026-10-17 起）。
-- 一个**还没接的插槽**（不降级、在开流前报错）：
-  `embedding_provider=none` 时 `vector` / `hybrid` 返回 **503**；`bm25` 与 `auto` 照常可用。
+- **embedding 已接入（2026-10-23）**：`KB_AI_EMBEDDING_PROVIDER=openai` 走 OpenAI 兼容的
+  `/v1/embeddings`（本机 Ollama 的 `qwen3-embedding:4b`，零新依赖），`vector` / `hybrid`
+  真正可用、`auto` 自动升级到 `hybrid`；`embedding_provider=none` 时这些模式仍明确报 503（不降级）。
 - 凭据怎么来的**两条路**见 `docs/跨服务契约待定项.md` 的 ⑬（方案 A 已在 kb-ai 侧落地）。
 
 ## 快速开始
@@ -59,15 +60,15 @@ app/
   sse.py            SSE 帧化 —— 唯一一处把事件变成字节；那两条"错了不报错"的规则在这里 assert
   schemas.py        四个接口的报文（字段名与 Java 的 DTO 逐字一致）
   retrieval.py      检索核心（search / dedupe）—— /ai/retrieve 与 /ai/chat **共用这一份**
-  embedding/        provider 插槽：base.py 抽象 + null_provider.py（唯一实现，负责报 503）
+  embedding/        provider：base.py 抽象 + null_provider.py（报 503）+ openai_compat.py（真实现）
   llm/              provider 插槽 + 凭据：base.py 抽象 / credentials.py（X-Ai-* 头）/ null_provider.py
-  store/            db.py（SQLite：chunk 表 + visible_rows + purge_kb）+ bm25.py（打分本体）
+  store/            db.py（SQLite：chunk 表 + visible_rows + purge_kb）+ bm25.py（打分本体）+ vector.py（向量打包/余弦）
   ingest/           parse.py（pdf/docx/md/txt）→ chunk.py（切片）→ service.py（编排 + 回调）
   chat/             pipeline.py：产出 (事件名, payload) 二元组，**不碰字节**（帧化归 sse.py）
   api/              ingest.py / retrieve.py / chat.py / purge.py / segment.py 五个 router
   main.py           create_app()：日志、traceId 中间件、建表、挂路由、/health
-tests/              136 条单测（见「测试」）+ llm_stub.py（薄壳，真桩在 tools/verify/lib/）
-tools/              mutate_purge.py / mutate_segment.py：变异脚本（改一处 → 跑指定用例 → 还原并逐字节比对）
+tests/              179 条单测（见「测试」）+ llm_stub.py / embedding_stub.py（薄壳与桩）
+tools/              mutate_purge.py / mutate_segment.py / mutate_embedding.py：变异脚本
 ```
 
 > `retrieval.py` 是单独抽出来的一层，理由很具体：抄第二份的代价不是"多几个字"，
@@ -99,7 +100,7 @@ tools/              mutate_purge.py / mutate_segment.py：变异脚本（改一�
 | `retrievalMode` | 行为 |
 |-|-|
 | `bm25` | 可用（纯关键词通道，不需要 embedding） |
-| `vector` / `hybrid` | **503 + `embedding_not_configured`**（点名要了就必须给或者报错，不降级） |
+| `vector` / `hybrid` | **已接入**：embedding 配了就走余弦 / RRF 融合；`embedding_provider=none` 时仍 **503 + `embedding_not_configured`**（点名要了就必须给或者报错，不降级） |
 | `auto` 或不传 | **按本服务的能力挑**：有 embedding → `hybrid`，没有 → `bm25`，并记一条 INFO 说明挑了哪条、为什么（待定项 ⑮ 的方案 B，2026-10-17 定案） |
 
 **为什么 `auto` 不 503**：`auto` 的字面语义就是"我不管你怎么做"。在 `auto` 上抛
@@ -249,16 +250,34 @@ embedding 没接就报 503，不悄悄用 BM25 顶替：后者会让"我要的�
 
 ## 接入 embedding
 
-1. 装依赖：`onnxruntime` + `tokenizers`（bge-small-zh 的 ONNX 版约 95MB）。
-   **不需要 torch**（CPU 轮子 200MB+，默认 pypi 还给 CUDA 版 2GB+）。
-   本机实测：pip 可联网；HF 官网 502 但 `hf-mirror.com` 与 ModelScope 都通。
-2. 实现 `app/embedding/base.py` 的 `EmbeddingProvider`，把 `configured` 返回 `True`。
-   **两个 embed 方法要分开**：bge 系列要求查询侧加指令前缀，否则召回会悄悄变差。
-3. 在 `build_provider()` 里挂上，并改 `KNOWN_EMBEDDING_PROVIDERS`。
-4. 向量检索的候选集**同样必须是可见集合**：在 `api/retrieve.py` 标着"本轮不可达"的那个分支里
-   填 `vector_rank` / `vector_scores`，不要把全量向量拿进来。
-5. `hybrid` 的融合用 **RRF**（`1/(60+rank)`），不直接相加分数：BM25 分无上界、随语料漂移，
+**现状（2026-10-23）：`KB_AI_EMBEDDING_PROVIDER=openai` 是一个能真跑的实现**
+（`app/embedding/openai_compat.py`，OpenAI 兼容的 `POST {base_url}/v1/embeddings`）。
+一处实现覆盖 OpenAI / 通义 / 火山 / vLLM / Ollama。本机用 Ollama 的 `qwen3-embedding:4b`（2560 维），
+**零新依赖**（复用已有的 `httpx`）。
+
+```bash
+export KB_AI_EMBEDDING_PROVIDER=openai
+export KB_AI_EMBEDDING_MODEL=qwen3-embedding:4b
+export KB_AI_EMBEDDING_BASE_URL=http://127.0.0.1:11434/v1
+# KB_AI_EMBEDDING_API_KEY 可空 —— 本地推理服务（Ollama）通常不要 Key
+```
+
+要点（都写进了代码注释与变异脚本 `tools/mutate_embedding.py`）：
+
+1. **向量落在 `chunk.vector` 一列（BLOB）」**，不单独建表/不引向量库：本机量级下暴力余弦
+   毫秒级完成，同库同事务保证"切片 + 向量"一起进一起出。老库的 `chunk` 表没有这一列，
+   `init_schema` 用 `_ensure_vector_column` 补上（`vector` 为 NULL = 未配置时期建的切片）。
+2. **ingest 的向量化在落库之前**：embedding 失败 → 整篇 FAILED、一行切片都不写，
+   不留"切片进库了、向量却没有"的半成品。
+3. **两个 embed 方法分开**（`embed_documents` / `embed_query`）：bge 系列要求查询侧加指令前缀。
+4. 向量检索的候选集**同样必须是可见集合**（`db.visible_rows` 的结果），不把全量向量拿进来。
+5. **vector 的 score 是绝对余弦（截断到 [0,1]），不 min-max**：余弦本身跨查询可比，
+   bm25 才需要归一化（它的分无上界）。`sim <= 0` 不算命中，与 bm25 的"score > 0"同一口径。
+6. `hybrid` 的融合用 **RRF**（`1/(60+rank)`），不直接相加分数：BM25 分无上界、随语料漂移，
    余弦相似度在 0~1，相加等于让量纲大的通道说话。
+
+**接一个别的 provider**（比如 bge 的 onnxruntime 本地跑法）时要改的清单写在
+`app/embedding/base.py` 的模块注释里（ingest 与 retrieve 两侧一行都不用改）。
 
 ## 接入大模型（LLM）
 
@@ -364,7 +383,7 @@ embedding 没接就报 503，不悄悄用 BM25 顶替：后者会让"我要的�
 | 生成**没有重试**（刻意） | 上游偶发 429/5xx 时这一轮直接失败，用户要手动再问一次 | 要自动重试就得先解决"重发不幂等"——见下方"一律不重试" |
 | **开流前失败时检索日志 `hit` 记 0** | Java 一帧都没收到，不知道有没有召回；统计看板会把这种轮次算成"未命中"，**系统性低估命中率** | 有模型之后这种轮次会很少；真要修得让 kb-ai 在 503 的响应头/体里回传候选数 |
 | 没有 OCR | 扫描件解析出 0 正文 → 422 而不是"就绪却搜不到" | 需要扫描件时 |
-| 没有 embedding / 向量检索 | `vector` / `hybrid` 503 | 下一个迭代 |
+| ~~没有 embedding / 向量检索~~ | **已接入（2026-10-23）**：`openai` provider 走 Ollama `qwen3-embedding:4b`，`vector`/`hybrid`/`auto` 都可用 | 已闭环。换别的 provider 见「接入 embedding」 |
 | 没有精排 | `enableRerank=true` 时 `rerankScore` 恒为 `null` | 需要精排时 |
 | ~~语义级 `grade` 未实现~~ | 已补一半：模型自己说「未找到相关依据」且没有引用 → 记拒答（2026-10-23）。**仍然判不出**"模型编了个带 `[1]` 的假答案" | 真要做需要一次独立的结构化调用，只让它回答"依据是否充分" |
 | **`route` 节点未实现** | 永远走检索（与 §3.6.5 的默认一致，但"闲聊类问题也要检索一轮"） | 需要省这份开销时 |

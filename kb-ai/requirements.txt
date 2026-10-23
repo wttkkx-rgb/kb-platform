@@ -5,10 +5,10 @@
 #
 # 【本轮刻意不装的东西，别顺手加上】
 #   torch / onnxruntime / sentence-transformers / chromadb ——
-#   embedding provider 现在是一个明确报错的插槽（见 app/embedding/）。
-#   接向量检索时再加 onnxruntime + tokenizers（bge-small-zh 的 ONNX 版约 95MB），
-#   **不需要 torch**（torch 的 CPU 轮子 200MB+、默认 pypi 还给 CUDA 版 2GB+）。
-#   在装上真 provider 之前，/ai/retrieve 的 vector / hybrid 模式会返回 503，这是有意的。
+#   embedding 走的是 Ollama 的 OpenAI 兼容 `/v1/embeddings`（`app/embedding/openai_compat.py`，
+#   本机 `qwen3-embedding:4b`），复用已有的 httpx，**零新依赖**。
+#   若日后换成 bge 的本地 onnxruntime 跑法，再加 onnxruntime + tokenizers（约 95MB，不需要 torch）。
+#   `embedding_provider=none` 时 vector / hybrid 仍会返回 503，这是有意的（见 app/embedding/）。
 
 fastapi>=0.115
 uvicorn>=0.30
