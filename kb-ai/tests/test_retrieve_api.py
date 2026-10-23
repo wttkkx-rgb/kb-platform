@@ -8,6 +8,8 @@
 
 from __future__ import annotations
 
+import pytest
+
 from tests.conftest import insert_chunk
 
 
@@ -197,26 +199,122 @@ def test_auto_picks_hybrid_once_embedding_exists(client, db_path, monkeypatch, c
     """能力齐了之后，同一句 `auto` 会自动改走 hybrid —— **调用方一行都不用改**。
 
     【怎么断言"它真的去了 hybrid"】
-    响应的 segments 里看不出模式，所以用**分支特有的错误**来分辨：
-    `hybrid` 会走到向量分支（当前尚未实现 → `vector_not_implemented`），
-    而 `bm25` 那条路会正常返回 200。两者不会混淆，比看日志更硬。
-    等向量通道真的接上，这条应该改成"能召回"，届时它会红 —— 那正是它该给人的提示。
+    给 provider 配置成可用（configured=True），插入带向量的切片，那么 `auto`
+    会解析成 `hybrid`（向量通道参与融合）。断言两点：
+      1. 返回 200 且**真的召回**（不再停在"向量通道未实现"的 503）；
+      2. 命中切片的 `vectorScore` 非空 —— 只有向量通道参与，这个字段才有值。
+    配套地，**不**再是"vector_not_implemented"那条错误（那正是接上向量通道后该发生的变化）。
     """
-    insert_chunk(db_path, "seg-hr", content="员工每年享有五天年假。")
+    from app.store import vector as vector_store
+
+    insert_chunk(db_path, "seg-hr", content="员工每年享有五天年假。",
+                 vector=[1.0, 0.0, 0.0])
 
     class _Ready:
         name = "stub"
         configured = True
+
+        def embed_query(self, text):
+            return [1.0, 0.0, 0.0]
 
     monkeypatch.setattr("app.retrieval.build_provider", lambda _settings: _Ready())
 
     with caplog.at_level("INFO", logger="app.retrieval"):
         response = _retrieve(client, retrievalMode="auto")
 
-    assert response.status_code == 503
-    assert response.json()["error"] == "vector_not_implemented"
+    assert response.status_code == 200, response.text
+    body = response.json()
+    assert [s["segmentId"] for s in body["segments"]] == ["seg-hr"]
+    # 走 hybrid 时向量通道参与了 → vectorScore 有值（不是 None）
+    assert body["segments"][0]["vectorScore"] is not None
     # 走 hybrid 时不该打那条"解析为 bm25"的日志
     assert "解析为 bm25" not in caplog.text
+
+
+def _patch_vector_provider(monkeypatch, query_vector):
+    """注入一个配置好的 provider：`embed_query` 返回固定向量。"""
+
+    class _Ready:
+        name = "stub"
+        configured = True
+
+        def embed_query(self, text):
+            return query_vector
+
+    monkeypatch.setattr("app.retrieval.build_provider", lambda _settings: _Ready())
+    return _Ready
+
+
+def test_vector_mode_ranks_by_cosine(client, db_path, monkeypatch):
+    """向量模式：只有向量通道，按余弦相似度排序，且 vectorScore 有值、bm25Score 为 null。"""
+    insert_chunk(db_path, "seg-a", kb_id="5001", content="年假", vector=[1.0, 0.0, 0.0])   # cos 1.0
+    insert_chunk(db_path, "seg-b", kb_id="5001", content="年假", vector=[0.8, 0.6, 0.0])   # cos 0.8
+
+    _patch_vector_provider(monkeypatch, query_vector=[1.0, 0.0, 0.0])
+
+    response = _retrieve(client, retrievalMode="vector", topK=10)
+    assert response.status_code == 200, response.text
+    body = response.json()
+    assert [s["segmentId"] for s in body["segments"]] == ["seg-a", "seg-b"]
+    first = body["segments"][0]
+    assert first["vectorScore"] > 0
+    assert first["bm25Score"] is None, "纯向量模式不该有 bm25 分"
+    assert 0.0 <= first["score"] <= 1.0
+
+
+def test_vector_mode_drops_orthogonal_chunks(client, db_path, monkeypatch):
+    """sim <= 0 的切片不算命中（与 bm25 的"score > 0"同一条 hit 语义）。"""
+    insert_chunk(db_path, "seg-orth", kb_id="5001", content="正交", vector=[0.0, 1.0, 0.0])
+    _patch_vector_provider(monkeypatch, query_vector=[1.0, 0.0, 0.0])
+
+    response = _retrieve(client, retrievalMode="vector", topK=10)
+    assert response.status_code == 200
+    assert response.json()["segments"] == []
+
+
+def test_vector_score_is_absolute_cosine_not_minmax(client, db_path, monkeypatch):
+    """★ 向量模式的 score 是**绝对**余弦相似度，不是 min-max 归一化。
+
+    只有一个命中、余弦只有 0.3 时，score 应 ≈ 0.3；若有人把它改成 min-max，
+    这唯一的 0.3 会被映射成 1.0 —— 跨查询可比性随即丢失
+    （"这一批都不太像"被谎报成"很像"，§4.2 的 top_score 也就没意义了）。
+    """
+    insert_chunk(db_path, "seg-1", kb_id="5001", content="唯一的一条",
+                 vector=[0.3, 0.9539392, 0.0])  # 归一化向量，与 query 的余弦正好 0.3
+    _patch_vector_provider(monkeypatch, query_vector=[1.0, 0.0, 0.0])
+
+    response = _retrieve(client, retrievalMode="vector", topK=10)
+    body = response.json()
+    assert len(body["segments"]) == 1
+    assert body["segments"][0]["score"] == pytest.approx(0.3, abs=0.01)
+
+
+def test_vector_mode_skips_chunks_without_vector(client, db_path, monkeypatch):
+    """vector=NULL（embedding 未配置时期建的切片）不参与向量通道。"""
+    insert_chunk(db_path, "seg-old", kb_id="5001", content="无向量")  # 不传 vector
+    _patch_vector_provider(monkeypatch, query_vector=[1.0, 0.0, 0.0])
+
+    response = _retrieve(client, retrievalMode="vector", topK=10)
+    assert response.status_code == 200
+    assert response.json()["segments"] == []
+
+
+def test_hybrid_mode_merges_both_channels(client, db_path, monkeypatch):
+    """hybrid 走 RRF 融合：bm25 与向量两条通道都参与，命中切片同时带 bm25Score 与 vectorScore。"""
+    insert_chunk(db_path, "seg-1", kb_id="5001", content="员工每年享有五天年假。",
+                 vector=[1.0, 0.0, 0.0])
+    insert_chunk(db_path, "seg-2", kb_id="5001", content="报销发票流程说明。",
+                 vector=[0.5, 0.5, 0.0])
+
+    _patch_vector_provider(monkeypatch, query_vector=[1.0, 0.0, 0.0])
+
+    response = _retrieve(client, retrievalMode="hybrid", topK=10)
+    assert response.status_code == 200, response.text
+    segments = response.json()["segments"]
+    # 年假那条：bm25（"年假"命中）与向量（cos 1.0）都排前 → 融合后第一
+    assert segments[0]["segmentId"] == "seg-1"
+    assert segments[0]["vectorScore"] > 0
+    assert segments[0]["bm25Score"] > 0
 
 
 def test_unknown_mode_is_400(client):

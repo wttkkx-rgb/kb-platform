@@ -79,6 +79,7 @@ def insert_chunk(
     chunk_index: int = 0,
     heading_path: str | None = None,
     page_no: int | None = None,
+    vector: list[float] | None = None,
 ) -> None:
     """直接落一条切片。测试里构造前置状态用（不走 ingest 全流程，省时间且更可控）。
 
@@ -86,28 +87,32 @@ def insert_chunk(
     `replace_document` 会清掉同一个 doc 的其它切片，若默认固定，
     同一用例里插两条就会互相覆盖 —— 那种失败看起来像"过滤多删了一条"，
     实际是夹具自己把数据删了，查起来非常绕。
+
+    `vector` 给的是**向量**（list[float]），内部打包成 BLOB 再落库；
+    不传则 `vector` 列为 NULL（模拟 embedding 未配置时期建的切片）。
     """
-    from app.store import db
+    from app.store import db, vector as vector_store
 
     doc_id = doc_id or f"doc-{segment_id}"
+    row = {
+        "segment_id": segment_id,
+        "kb_id": kb_id,
+        "doc_title": f"文档 {doc_id}",
+        "heading_path": heading_path,
+        "page_no": page_no,
+        "dept_id": dept_id,
+        "acl_dept_ids": [],
+        "ocr": 0,
+        "chunk_index": chunk_index,
+        "content": content,
+    }
+    if vector is not None:
+        row["vector"] = vector_store.pack(vector)
     db.replace_document(
         db_path,
         doc_id,
         index_version,
-        [
-            {
-                "segment_id": segment_id,
-                "kb_id": kb_id,
-                "doc_title": f"文档 {doc_id}",
-                "heading_path": heading_path,
-                "page_no": page_no,
-                "dept_id": dept_id,
-                "acl_dept_ids": [],
-                "ocr": 0,
-                "chunk_index": chunk_index,
-                "content": content,
-            }
-        ],
+        [row],
     )
 
 

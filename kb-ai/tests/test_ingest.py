@@ -111,6 +111,21 @@ def settings() -> Settings:
     return get_settings()
 
 
+@pytest.fixture
+def embedding_stub():
+    """一个真 HTTP 的 OpenAI 兼容 `/v1/embeddings` 桩（见 tests/embedding_stub.py）。
+
+    每个用例一个新桩（端口随机、状态干净）：它的行为（状态码 / 向量函数）是可变的。
+    """
+    from tests.embedding_stub import EmbeddingsStub
+
+    _stub = EmbeddingsStub().start()
+    try:
+        yield _stub
+    finally:
+        _stub.stop()
+
+
 def _ingest_payload(stub: StubJava, file_url: str, *, doc_id="9001", index_version=1, chunk_size=200) -> dict:
     """§4.1 的报文。字段名与 Java 的 `AiIngestReq` 逐字一致。"""
     return {
@@ -272,3 +287,59 @@ def test_5xx_recovers_on_a_later_attempt(monkeypatch, stub, settings):
 
     assert _notify(stub, settings) is True
     assert len(stub.requests) == 2
+
+
+# ============================================================ 向量化（embedding）
+
+def _embedding_settings(embedding_stub) -> Settings:
+    """一个配了 embedding 的 Settings，data_dir 指向共享测试库。"""
+    from tests.embedding_stub import EmbeddingsStub
+
+    return Settings(
+        internal_token="test-internal-token-0123456789",
+        data_dir=get_settings().data_dir,
+        java_base_url="http://127.0.0.1:8081",
+        embedding_provider="openai",
+        embedding_model="stub-embed",
+        embedding_base_url=embedding_stub.base_url,
+    )
+
+
+def test_ingest_with_embedding_writes_vectors(tmp_path, stub, embedding_stub):
+    """embedding 配了 → 切片落库时**带上向量**，回调 READY。"""
+    doc = _write_doc(tmp_path)
+    settings = _embedding_settings(embedding_stub)
+    service.process(_ingest_payload(stub, doc.as_uri()), settings, "trace-ingest-vec")
+
+    rows = db.visible_rows(settings.db_path, dept_ids=["1001"], kb_ids=["5001"])
+    assert rows, "切片一条都没落库"
+    assert all(row["vector"] is not None for row in rows), "embedding 配了，每条切片都该有向量"
+    assert stub.payloads[0]["status"] == "READY"
+
+
+def test_ingest_embedding_failure_fails_doc_without_writing_chunks(tmp_path, stub, embedding_stub):
+    """★ embedding 失败 → 整篇 FAILED，且**一行切片都不写**。
+
+    这是"向量化在落库之前"那条顺序的正面证据：宁可整篇失败重投，
+    也不要"切片进库了、向量却没有"的半成品（那会让向量通道静默召回不到）。
+    """
+    doc = _write_doc(tmp_path)
+    settings = _embedding_settings(embedding_stub)
+    embedding_stub.status = 500  # 上游挂了
+
+    service.process(_ingest_payload(stub, doc.as_uri(), doc_id="9004"), settings, None)
+
+    assert stub.payloads[0]["status"] == "FAILED"
+    assert "embedding" in stub.payloads[0]["errorMessage"]
+    rows = db.visible_rows(settings.db_path, dept_ids=["1001"], kb_ids=["5001"])
+    assert rows == [], "embedding 失败时不该留下任何切片"
+
+
+def test_ingest_without_embedding_leaves_vector_null(tmp_path, stub, settings):
+    """provider=none（默认）→ 切片照常落库，但 `vector` 为 NULL（向量通道自动跳过它）。"""
+    doc = _write_doc(tmp_path)
+    service.process(_ingest_payload(stub, doc.as_uri(), doc_id="9005"), settings, None)
+
+    rows = db.visible_rows(settings.db_path, dept_ids=["1001"], kb_ids=["5001"])
+    assert all(row["vector"] is None for row in rows)
+    assert stub.payloads[0]["status"] == "READY"
