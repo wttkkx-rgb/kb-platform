@@ -440,6 +440,12 @@ async function main() {
       check('F5 文件名沿用原始文件名', files[0] === srcName, files[0])
     }
 
+    // 重建索引入口（2026-10-24 放出）：READY 行上可见；只读账号那边必须没有（G5 之后顺带）
+    const reindexVisible = await cdp.eval(
+      `(() => { const e = document.querySelector('.btn-doc-reindex'); return !!(e && e.offsetParent !== null) })()`,
+    )
+    check('F6 READY 行上有「重建索引」按钮（WRITE + 终态才给）', reindexVisible === true)
+
     /* ===== G 权限反向：授 READ 给 zhangsan 的部门 ===== */
 
     const granted = await api(cdp, 'POST', `/api/kb/${kbId}/authorize`, {
@@ -473,6 +479,14 @@ async function main() {
       return row ? !!row.querySelector('.btn-doc-delete') : null
     })()`)
     check('G5 ★ 只读账号看不到「删除」按钮（显示「只读」占位）', deleteBtnThere === false, `存在=${deleteBtnThere}`)
+
+    const reindexBtnThere = await cdp.eval(`(() => {
+      const rows = [...document.querySelectorAll('.doc-table .el-table__body .el-table__row')]
+      const row = rows.find((r) => ((r.innerText) || '').includes(${q(srcName)}))
+      return row ? !!row.querySelector('.btn-doc-reindex') : null
+    })()`)
+    check('G5+ ★ 只读账号也看不到「重建索引」（同样要 WRITE）', reindexBtnThere === false,
+      `存在=${reindexBtnThere}`)
 
     // ★ 这条永远不许删：按钮藏起来只是界面提示，闸门在后端。
     // 少了它，"G5 通过"就变成了"界面巧合"，而不是"越权被拒"。

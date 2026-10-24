@@ -250,7 +250,7 @@ KB_APP=http://127.0.0.1:8082 python tools/verify/doc_api.py     # 后端在别�
 > ★ **中文 keyword 走 `urllib.parse.urlencode`**：查询串里的中文必须 percent-encode，
 > 直接拼进 URL 会让 `urllib` 抛异常。顺带这条也验了 utf8mb4 下的 `LIKE` 能搜到中文。
 
-### `doc_upload.py` —— 上传 → 解析 → 回调 → READY → 检索 → 切片原文 → 重建索引 → 删文档/删库清切片（两个服务串起来，通过 51 / 0 跳过）
+### `doc_upload.py` —— 上传 → 解析 → 回调 → READY → 检索 → 切片原文 → 重建索引 → 删文档/删库清切片（两个服务串起来，通过 52 / 0 失败 / 3 跳过）
 
 **2026-10-18 新增。** `doc_api.py` 验的是"元数据侧"，它的靶子文档是**直接 INSERT 进库的**，
 从不经过 Python。这一篇要验的是**两个服务串起来的那条链路**：上传落盘 → 投递 `/ai/ingest` →
@@ -318,8 +318,8 @@ KB_STORAGE_ROOT=F:/temp/kb-e2e/storage KB_AI_DATA_DIR=F:/temp/kb-e2e/data \
 
 - **`fileUrl` 是 `file://` 且指向刚写的对象键。** 这是 Java 与 kb-ai 之间
   "本机没有对象存储也能验通"的接缝 —— 换成 MinIO 之后这一条会变，其余不变。
-- **`C1` 才是"投递链路接上了"的证据。** §3.5.9 的 `reindex` 至今不投递（待定项 ①），
-  所以"上传后能 READY"这件事在单元测试里没有替代品。
+- **`C1` 才是"投递链路接上了"的证据。** 上传这条链在单元测试里没有替代品。
+  §3.5.9 的 `reindex` 自 2026-10-20 起也已真投递（J 组钉住），前端「重建索引」按钮随之放出。
 - **`D4/D5` 钉的是 Java 侧的 fail-closed**（zhangsan 没有可见库 → 可见范围为空 →
   短路、根本不给 Python 发请求）。**别把它读成"kb-ai 的跨库过滤生效"** ——
   那一条由 kb-ai 自己的测试覆盖（它那边是 131 条单测 + 33 个变异）。

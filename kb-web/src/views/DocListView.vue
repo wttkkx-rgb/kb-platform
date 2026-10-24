@@ -239,6 +239,42 @@ async function onDownload(row) {
   }
 }
 
+/* ---------------- 重建索引 ---------------- */
+
+/**
+ * §3.5.9。后端已完整实现（2026-10-20 起）：校验 dept_id/oss_key 前置 →
+ * indexVersion +1 → **真的投递**给 kb-ai 重新解析 → 旧版切片随回调被清理
+ * （旧 segmentId 失效 10004）。所以入口只给终态行：READY 重建=更新解析结果
+ * （比如改了切片参数后）、FAILED 重建=重试。
+ */
+async function onReindex(row) {
+  const name = row.title || row.fileName || row.id
+  try {
+    await ElMessageBox.confirm(
+      `重建「${name}」的索引？会重新下载源文件、解析并重新向量化，` +
+        '期间显示为「排队中」，完成后旧版的引用会失效。',
+      '重建索引',
+      {
+        type: 'warning',
+        confirmButtonText: '重建',
+        cancelButtonText: '取消',
+        customClass: 'doc-reindex-confirm',
+      },
+    )
+  } catch {
+    return
+  }
+
+  try {
+    await docApi.reindex(row.id)
+    stopPolling(String(row.id))
+    ElMessage.success('已提交重建，稍后自动刷新状态')
+    await load()
+  } catch {
+    // 30003（非终态不允许重建）/ 10003（无权限）都由拦截器弹过了
+  }
+}
+
 /* ---------------- 删除 ---------------- */
 
 async function onDelete(row) {
@@ -444,7 +480,7 @@ onMounted(async () => {
         <el-table-column label="上传时间" min-width="170">
           <template #default="{ row }">{{ formatTime(row.createdAt) }}</template>
         </el-table-column>
-        <el-table-column label="操作" width="130" fixed="right">
+        <el-table-column label="操作" width="200" fixed="right">
           <template #default="{ row }">
             <el-button
               link
@@ -456,6 +492,15 @@ onMounted(async () => {
               下载
             </el-button>
             <el-button
+              v-if="canWrite(row.kbId) && (row.status === 'READY' || row.status === 'FAILED')"
+              link
+              type="warning"
+              class="btn-doc-reindex"
+              @click="onReindex(row)"
+            >
+              重建索引
+            </el-button>
+            <el-button
               v-if="canWrite(row.kbId)"
               link
               type="danger"
@@ -464,7 +509,7 @@ onMounted(async () => {
             >
               删除
             </el-button>
-            <span v-else class="perm-readonly muted" title="删除需要该库的 WRITE 权限">
+            <span v-else-if="!canWrite(row.kbId)" class="perm-readonly muted" title="删除需要该库的 WRITE 权限">
               只读
             </span>
           </template>
@@ -494,11 +539,9 @@ onMounted(async () => {
           从「知识库」页点某一行的「文档」进来，那个入口直接带着 kbId。
         </p>
         <p>
-          <b>没有「重建索引」按钮，是有意的。</b> §3.5.9 的接口目前只重置元数据、
-          <b>不重新投递</b>解析任务（<code>infra/mq</code> 未接入，待定项 ①），
-          所以对一个 FAILED 的文档点下去，它会从「失败」变成「排队中」然后
-          <b>永远停在排队中</b> —— 比失败还糟（失败至少带着原因）。
-          等投递接上再把这个入口放出来。
+          「重建索引」按钮只出现在 <b>READY / FAILED</b> 且你有该库 <b>WRITE</b> 的
+          文档上（排队中/解析中的先等它出结果）。它会把源文件重新解析、
+          生成<b>新版本索引</b>，完成后旧版引用失效（§3.5.9）。
         </p>
       </div>
     </div>

@@ -255,12 +255,12 @@ export const docApi = {
     http.post(`/api/doc/upload/${uploadId}/complete`, data),
 
   /**
-   * 重建索引 / 重试（§3.5.9）。需该库 WRITE；非终态时 `30003`。
+   * 重建索引（§3.5.9）。需该库 WRITE；非终态（PENDING/PARSING/EMBEDDING）时 `30003`。
    *
-   * ⚠️ **当前版本只重置元数据，不重新投递解析任务**（`infra/mq` 未接入，
-   * 待定项 ①）。也就是说 FAILED 的文档点它会变成 PENDING，然后**永远停在 PENDING** ——
-   * 比 FAILED 更糟（FAILED 至少还带着失败原因）。所以界面上暂时不给入口，
-   * 只在 DocListView 底部写明原因。等投递接上再把按钮放出来。
+   * 2026-10-20 起后端是**完整实现**：校验 dept_id / oss_key 两样前置（缺一拒并说清，
+   * V6 之前的历史文档会被要求重新上传）→ `indexVersion + 1` → **真的投递**给 kb-ai
+   * 重新解析 → 旧版切片随回调清理（旧 segmentId 引用失效 `10004`）。
+   * 前端按钮只对 READY/FAILED + WRITE 的行显示（DocListView#onReindex）。
    */
   reindex: (id) => http.post(`/api/doc/${id}/reindex`),
 
