@@ -433,8 +433,29 @@ function scrollToEnd() {
 
 .session-list {
   flex: 1;
-  overflow: auto;
+  min-height: 0;
+  /* 限高让列表**滚动**而不是一口气全甩出来：会话多了页面不该被拉到无限长 */
+  max-height: calc(100vh - 220px);
+  overflow-y: auto;
   margin-top: 8px;
+  padding-right: 2px;
+}
+
+.session-list::-webkit-scrollbar {
+  width: 6px;
+}
+
+.session-list::-webkit-scrollbar-thumb {
+  background: #dcdfe6;
+  border-radius: 3px;
+}
+
+.session-list::-webkit-scrollbar-thumb:hover {
+  background: #c0c4cc;
+}
+
+.session-list::-webkit-scrollbar-track {
+  background: transparent;
 }
 
 .session-item {
