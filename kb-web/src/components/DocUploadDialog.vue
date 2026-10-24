@@ -1,7 +1,7 @@
 <script setup>
 import { computed, ref, watch } from 'vue'
 import { ElMessage } from 'element-plus'
-import { Document, UploadFilled } from '@element-plus/icons-vue'
+import { Document, Plus, UploadFilled } from '@element-plus/icons-vue'
 import { docApi } from '@/api'
 
 /**
@@ -79,6 +79,17 @@ function validate(file) {
  * 后者是**文档解析状态**，要轮询 `/status` 才有。
  */
 function onChange(file, files) {
+  // ★ 重复文件拦截：同名 + 同大小视为同一个文件，直接挡掉。
+  //   el-upload 每次选择（哪怕选的是同一个文件）都会生成**新的 uid**，
+  //   所以不能靠 uid 判重，只能比 name + size。
+  const duplicated = fileList.value.some(
+    (f) => f.name === file.name && f.raw?.size === file.raw?.size,
+  )
+  if (duplicated) {
+    ElMessage.warning(`「${file.name}」已在列表中，无需重复添加`)
+    return
+  }
+
   file.status = 'ready'
   file.errMsg = validate(file.raw)
   if (file.errMsg) file.status = 'fail'
@@ -205,7 +216,7 @@ async function startUpload() {
       </template>
 
       <template v-else>
-        <div class="picked-inside" @click.stop>
+        <div class="picked picked-inside" @click.stop>
           <div v-for="f in fileList" :key="f.uid" class="picked-item">
             <div class="picked-head">
               <el-icon class="file-icon"><Document /></el-icon>
@@ -232,8 +243,9 @@ async function startUpload() {
             <p v-if="f.errMsg" class="picked-err">{{ f.errMsg }}</p>
           </div>
         </div>
-        <div v-if="!uploading" class="picked-hint muted">
-          拖拽 / 点击虚线区域继续添加文件
+        <div v-if="!uploading" class="picked-hint">
+          <el-icon class="hint-icon"><Plus /></el-icon>
+          <span>继续添加文件（点击选择 / 拖拽进来）</span>
         </div>
       </template>
 
@@ -301,9 +313,26 @@ async function startUpload() {
   text-align: left;
 }
 
+/* 「继续添加文件」入口要够显眼：浅蓝底 + 蓝色虚线框 + 加粗蓝字 */
 .picked-hint {
-  margin-top: 8px;
-  font-size: 12px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  margin-top: 10px;
+  padding: 10px 0;
+  font-size: 14px;
+  font-weight: 600;
+  color: #409eff;
+  background: #ecf5ff;
+  border: 1px dashed #a0cfff;
+  border-radius: 4px;
+  cursor: pointer;
+  user-select: none;
+}
+
+.hint-icon {
+  font-size: 16px;
 }
 
 .file-icon {
