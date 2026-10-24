@@ -330,6 +330,25 @@ async function main() {
     )
     check('D4 选中的文件出现在待传列表里', pickedText.includes(srcName), pickedText.slice(0, 80))
 
+    // ③ 同一个文件再选一次（2026-10-24 修的回归位）：
+    // 前端按「同名 + 同大小」判重拦截 —— 重复选择不得在待传列表里插出第二条。
+    // el-upload 每次选择都是新 uid，所以这条只能用"文件名出现次数"来断言。
+    await cdp.setFileInput('.el-dialog input[type=file]', srcPath)
+    await sleep(600)
+    const dupPickedText = await cdp.eval(
+      `(() => {
+         const ul = document.querySelector('.picked')
+         return ul ? ul.innerText.replace(/\\s+/g, ' ').trim() : ''
+       })()`,
+    )
+    const escapedName = srcName.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+    const appearances = (dupPickedText.match(new RegExp(escapedName, 'g')) || []).length
+    check(
+      'D4b 重复选择同一文件被拦截（待传列表里只出现一次）',
+      appearances === 1,
+      `出现 ${appearances} 次 / ${dupPickedText.slice(0, 80)}`,
+    )
+
     await cdp.eval(`(() => {
       const btn = document.querySelector('.btn-do-upload')
       if (btn) btn.click()
