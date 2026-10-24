@@ -18,8 +18,8 @@
  *   A. admin：菜单里有「用户管理」「部门管理」、列表能读（200）、
  *      新建用户（含部门选择）→ 编辑昵称 → 禁用 → 重置密码、
  *      以及"自己那一行的禁用按钮必须是灰的"。
- *   B. zhangsan：菜单里**没有**「用户管理」、直达 /users 只看到说明面板且**零请求**、
- *      /depts 能看到树但**没有任何写按钮**。
+ *   B. zhangsan：菜单里**没有**「用户管理」「部门管理」（2026-10-24 部门页一并收口）、
+ *      直达 /users 与 /depts 都只看到说明面板、树不再可见，且两页均**零请求、零 403**。
  *
  * ★ 这个脚本**会真的改库**（新建一个用户、改它、禁用它）。所以它做了两件自我保护：
  *   - 开跑前先查 `KB_NEW_USER` 是否已存在，存在就直接报错退出（不猜、不覆盖别人的数据）。
@@ -371,8 +371,8 @@ async function main() {
 
     check('non-admin 菜单里**没有**「用户管理」',
       (await cdp.eval(visibleExpr('.menu-users'))) === false)
-    check('non-admin 菜单里有「部门管理」',
-      (await cdp.eval(visibleExpr('.menu-depts'))) === true)
+    check('non-admin 菜单里也**没有**「部门管理」（2026-10-24 起收口为管理员专属）',
+      (await cdp.eval(visibleExpr('.menu-depts'))) === false)
 
     // 直达 /users：既要看到说明，又**不能有任何 /api/users 请求**
     cdp.apiResponses.length = 0
@@ -396,17 +396,26 @@ async function main() {
 
     await cdp.screenshot(path.join(SHOT_DIR, 'ui-users-noperm.png'))
 
-    // 部门页：树能看，写入口没有
+    // 部门页：2026-10-24 起收口为管理员专属 —— 直达只有说明面板，且零请求、零 403
+    cdp.apiResponses.length = 0
     await cdp.navigate(ORIGIN + '/depts', 3000)
-    check('non-admin 能进 /depts 且看到部门树', (await cdp.eval(visibleExpr('.dept-tree'))) === true)
-    const treeText = await cdp.eval(
-      `((document.querySelector('.dept-tree') || {}).innerText || '').replace(/\\s+/g,' ')`)
-    check('部门树里有「总公司」（真实读到了数据）', treeText.includes('总公司'), treeText.slice(0, 100))
-    check('non-admin **看不到**「新建部门」按钮',
+    const deptNoPerm = await cdp.eval(`(() => {
+      const e = document.querySelector('.no-perm')
+      return e ? (e.innerText || '').replace(/\\s+/g, ' ').trim() : null
+    })()`)
+    check('non-admin 直达 /depts 看到"没有权限"的说明面板', Boolean(deptNoPerm),
+      deptNoPerm ? deptNoPerm.slice(0, 60) : 'null')
+    check('说明里点破了原因（KB_ADMIN）', String(deptNoPerm).includes('KB_ADMIN'))
+    check('non-admin 看不到部门树',
+      (await cdp.eval(visibleExpr('.dept-tree'))) === false)
+    check('non-admin 也看不到「新建部门」按钮',
       (await cdp.eval(visibleExpr('.btn-create-dept'))) === false)
-    const childBtns = await cdp.eval(
-      `[...document.querySelectorAll('.dept-add-child')].filter((e) => e.offsetParent !== null).length`)
-    check('non-admin 树节点上也**没有**「新建子部门」', childBtns === 0, `可见按钮数=${childBtns}`)
+    const deptCalls = cdp.apiResponses.filter((r) => r.url.includes('/api/depts'))
+    check('★ non-admin 打开 /depts 时**一个 /api/depts 请求都没发**',
+      deptCalls.length === 0, JSON.stringify(deptCalls.map((r) => r.url)))
+    const dept403 = cdp.apiResponses.filter((r) => r.status === 403)
+    check('也没有任何 403（不是"发了请求被拒"）', dept403.length === 0,
+      JSON.stringify(dept403.map((r) => r.url)))
 
     await cdp.screenshot(path.join(SHOT_DIR, 'ui-users-normal.png'))
   } finally {

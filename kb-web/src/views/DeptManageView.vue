@@ -7,16 +7,17 @@ import { useUserStore } from '@/stores/user'
 /**
  * 部门管理（文档 §3.2.1、§3.2.2）。
  *
- * 这一页的权限口径与「用户管理」**不同**，是照后端来的，不是随手定的：
- *   - `GET /api/depts/tree` 只要求登录 —— 所以**普通用户也看得到这棵树**。
- *     部门树是很多地方的公共数据（授权时选部门、用户表单里选所属部门），
- *     把它锁成管理员专属会把普通用户的功能一起锁死。
- *   - `POST /api/depts` 要求 KB_ADMIN —— 所以**新建入口只对管理员显示**。
+ * <p><b>2026-10-24 起按「管理入口收口」处理，与用户管理同一口径</b>：
+ *   - 非管理员<b>看不到菜单</b>；直达 URL 只看到无权限说明面板，
+ *     并且**不发任何 {@code /api/depts} 请求**（load 里第一行就 return）；
+ *   - {@code GET /api/depts/tree} 后端仍只要求登录 —— 那是给<b>授权弹窗</b>
+ *     （选授权部门）用的公共数据源：弹窗只对有 MANAGE 权限的人可点，
+ *     普通员工走不到那个入口。所以"接口放开、页面收紧"，两件事不冲突；
+ *   - {@code POST /api/depts} 要求 KB_ADMIN（后端 {@code @PreAuthorize} 兜底）。
  *
- * 也就是说，非管理员进这一页看到的是"能看的树 + 没有写按钮"，
- * 而不是"整页不可用"。这跟 UserListView 的处理是刻意不一样的。
- *
- * `userCount` 是<b>直属人数</b>（不含子部门），与文档 §3.2.1 的示例一致
+ * <p>本页的管理区（树 / 新建按钮 / 新建弹窗）整体只对管理员渲染。
+
+ * <p>{@code userCount} 是<b>直属人数</b>（不含子部门），与文档 §3.2.1 的示例一致
  * （那个例子里总公司是 0、技术部是 12）。想看总数得递归加子节点。
  */
 
@@ -30,6 +31,8 @@ const errorMessage = ref('')
 const treeProps = { label: 'name', children: 'children' }
 
 async function load() {
+  // 非管理员不发请求：页面只显示无权限说明（与 UserListView 的 load 同一口径）
+  if (!isAdmin.value) return
   loading.value = true
   errorMessage.value = ''
   try {
@@ -101,101 +104,116 @@ onMounted(load)
 
 <template>
   <div>
-    <div class="toolbar">
-      <h2 class="title">部门管理</h2>
-      <div class="spacer" />
-      <el-button :loading="loading" @click="load">
-        <el-icon><Refresh /></el-icon>
-        <span>刷新</span>
-      </el-button>
-      <!-- 写入口只对 KB_ADMIN 显示；后端 POST /api/depts 也有 @PreAuthorize 兜底 -->
-      <el-button v-if="isAdmin" type="primary" class="btn-create-dept" @click="openCreate(null)">
-        <el-icon><Plus /></el-icon>
-        <span>新建部门</span>
-      </el-button>
+    <!-- 非管理员：和用户管理同款的说明面板，不发任何请求 -->
+    <div v-if="!isAdmin" class="no-perm">
+      <p class="no-perm-title">你没有查看部门管理的权限</p>
+      <p>
+        部门的查看与新建属于<b>知识库管理员（KB_ADMIN）</b>的职责，
+        普通员工不需要、也不应该看到组织架构管理入口。
+      </p>
+      <p>
+        当前账号的角色：<el-tag v-for="r in currentUser.roles" :key="r" size="small" effect="plain" style="margin-right: 6px">{{ r }}</el-tag>
+      </p>
+      <p class="muted">
+        你平时用不到这一页：问答、知识库、文档的使用都不需要知道部门怎么建的。
+        需要别人帮你开权限，找知识库管理员。
+      </p>
     </div>
 
-    <el-alert
-      v-if="errorMessage"
-      type="error"
-      show-icon
-      :closable="false"
-      :title="errorMessage"
-      style="margin-bottom: 12px"
-    />
-
-    <div class="muted tip">
-      部门树是公共数据，登录即可查看；新建部门需要知识库管理员（KB_ADMIN）角色。
-      <template v-if="!isAdmin">当前账号没有该角色。</template>
-    </div>
-
-    <div v-loading="loading" class="page-card tree-card">
-      <el-tree
-        class="dept-tree"
-        :data="tree"
-        node-key="id"
-        default-expand-all
-        :expand-on-click-node="false"
-        :props="treeProps"
-        empty-text="还没有任何部门"
-      >
-        <template #default="{ data }">
-          <span class="dept-node">
-            <span class="dept-name">{{ data.name }}</span>
-            <span class="muted dept-count">直属 {{ data.userCount }} 人</span>
-            <!-- 只对管理员显示：非管理员的树是只读的 -->
-            <el-button
-              v-if="isAdmin"
-              link
-              type="primary"
-              size="small"
-              class="dept-add-child"
-              @click.stop="openCreate(data)"
-            >
-              新建子部门
-            </el-button>
-          </span>
-        </template>
-      </el-tree>
-    </div>
-
-    <el-dialog
-      class="dept-dialog"
-      v-model="dialogVisible"
-      title="新建部门"
-      width="480px"
-      :close-on-click-modal="false"
-    >
-      <el-form ref="formRef" :model="form" :rules="rules" label-width="90px" @submit.prevent>
-        <el-form-item label="部门名称" prop="name">
-          <el-input v-model="form.name" data-test="dept-name" placeholder="不超过 32 个字符" />
-        </el-form-item>
-        <el-form-item label="上级部门" prop="parentId">
-          <el-tree-select
-            v-model="form.parentId"
-            data-test="dept-parent"
-            :data="parentOptions"
-            :props="treeProps"
-            node-key="id"
-            check-strictly
-            default-expand-all
-            :render-after-expand="false"
-            style="width: 100%"
-          />
-        </el-form-item>
-        <el-form-item label="排序" prop="sort">
-          <el-input-number v-model="form.sort" :min="0" :max="9999" />
-          <span class="muted" style="margin-left: 8px">同级按它升序排列，不填按 0</span>
-        </el-form-item>
-      </el-form>
-
-      <template #footer>
-        <el-button @click="dialogVisible = false">取消</el-button>
-        <el-button type="primary" class="dept-submit" :loading="submitting" @click="onSubmit">
-          确定
+    <template v-else>
+      <div class="toolbar">
+        <h2 class="title">部门管理</h2>
+        <div class="spacer" />
+        <el-button :loading="loading" @click="load">
+          <el-icon><Refresh /></el-icon>
+          <span>刷新</span>
         </el-button>
-      </template>
-    </el-dialog>
+        <!-- 写入口只对 KB_ADMIN 显示；后端 POST /api/depts 也有 @PreAuthorize 兜底 -->
+        <el-button type="primary" class="btn-create-dept" @click="openCreate(null)">
+          <el-icon><Plus /></el-icon>
+          <span>新建部门</span>
+        </el-button>
+      </div>
+
+      <el-alert
+        v-if="errorMessage"
+        type="error"
+        show-icon
+        :closable="false"
+        :title="errorMessage"
+        style="margin-bottom: 12px"
+      />
+
+      <div class="muted tip">
+        部门树是公共数据，登录即可查看；新建部门需要知识库管理员（KB_ADMIN）角色。
+      </div>
+
+      <div v-loading="loading" class="page-card tree-card">
+        <el-tree
+          class="dept-tree"
+          :data="tree"
+          node-key="id"
+          default-expand-all
+          :expand-on-click-node="false"
+          :props="treeProps"
+          empty-text="还没有任何部门"
+        >
+          <template #default="{ data }">
+            <span class="dept-node">
+              <span class="dept-name">{{ data.name }}</span>
+              <span class="muted dept-count">直属 {{ data.userCount }} 人</span>
+              <el-button
+                link
+                type="primary"
+                size="small"
+                class="dept-add-child"
+                @click.stop="openCreate(data)"
+              >
+                新建子部门
+              </el-button>
+            </span>
+          </template>
+        </el-tree>
+      </div>
+
+      <el-dialog
+        class="dept-dialog"
+        v-model="dialogVisible"
+        title="新建部门"
+        width="480px"
+        :close-on-click-modal="false"
+      >
+        <el-form ref="formRef" :model="form" :rules="rules" label-width="90px" @submit.prevent>
+          <el-form-item label="部门名称" prop="name">
+            <el-input v-model="form.name" data-test="dept-name" placeholder="不超过 32 个字符" />
+          </el-form-item>
+          <el-form-item label="上级部门" prop="parentId">
+            <el-tree-select
+              v-model="form.parentId"
+              data-test="dept-parent"
+              :data="parentOptions"
+              :props="treeProps"
+              node-key="id"
+              check-strictly
+              default-expand-all
+              :render-after-expand="false"
+              style="width: 100%"
+            />
+          </el-form-item>
+          <el-form-item label="排序" prop="sort">
+            <el-input-number v-model="form.sort" :min="0" :max="9999" />
+            <span class="muted" style="margin-left: 8px">同级按它升序排列，不填按 0</span>
+          </el-form-item>
+        </el-form>
+
+        <template #footer>
+          <el-button @click="dialogVisible = false">取消</el-button>
+          <el-button type="primary" class="dept-submit" :loading="submitting" @click="onSubmit">
+            确定
+          </el-button>
+        </template>
+      </el-dialog>
+    </template>
   </div>
 </template>
 
@@ -211,6 +229,20 @@ onMounted(load)
 
 .tree-card {
   min-height: 200px;
+}
+
+.no-perm {
+  background: #fff;
+  border-radius: 4px;
+  padding: 24px;
+  border-left: 3px solid #e6a23c;
+  line-height: 1.9;
+}
+
+.no-perm-title {
+  margin: 0 0 8px;
+  font-size: 16px;
+  font-weight: 600;
 }
 
 .dept-node {

@@ -16,7 +16,8 @@ const requireAuth = import.meta.env.VITE_REQUIRE_AUTH !== 'false'
 // el-menu 的 index 就是路由 path，:default-active 会跟着路由变
 const activeMenu = computed(() => route.path)
 
-// 「用户管理」是管理员专属菜单项（后端 /api/users/** 整块要 KB_ADMIN）。
+// 「用户管理」「部门管理」是管理员专属菜单（后端 /api/users/** 整块要 KB_ADMIN；
+// 部门页 2026-10-24 起也按管理员入口收口 —— 普通员工只看问答/知识库，不管平台）。
 // 这里只负责"藏起来"；真拦截在后端。直达 URL 时由页面自己给说明，
 // 不做静默重定向 —— 见 router/index.js 里 users 路由上的注释。
 const isAdmin = computed(() => user.isAdmin)
@@ -96,7 +97,7 @@ async function onCommand(command) {
             <el-icon><ChatDotRound /></el-icon>
             <span>智能问答</span>
           </el-menu-item>
-          <el-menu-item index="/depts" class="menu-depts">
+          <el-menu-item v-if="isAdmin" index="/depts" class="menu-depts">
             <el-icon><OfficeBuilding /></el-icon>
             <span>部门管理</span>
           </el-menu-item>
