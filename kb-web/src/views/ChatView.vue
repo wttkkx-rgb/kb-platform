@@ -1,6 +1,6 @@
 <script setup>
 import { nextTick, onMounted, ref } from 'vue'
-import { Delete, Plus } from '@element-plus/icons-vue'
+import { ArrowDown, ChatDotRound, Delete, Plus } from '@element-plus/icons-vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { chatStream } from '@/api/sse'
 import { chatApi } from '@/api'
@@ -33,6 +33,8 @@ const currentSessionId = ref(null)
 const sessions = ref([])
 //: 界面标题栏显示的会话名（列表里点选 / 新建后更新）。
 const activeTitle = ref('')
+//: 「会话历史」弹出面板的开关（点一下弹出来，点选/新建后收起 —— 2026-10-24 用户定的交互）
+const sessionPopVisible = ref(false)
 
 //: 右侧消息列表 —— 每一条必是下面两种之一：
 //   { kind: 'q', text }                                       用户问题
@@ -87,6 +89,7 @@ async function openSession(session) {
   if (sending.value) return
   currentSessionId.value = session.sessionId
   activeTitle.value = titleOf(session)
+  sessionPopVisible.value = false
   messages.value = []
   try {
     const list = (await chatApi.messages(session.sessionId)) || []
@@ -199,6 +202,7 @@ function newSession() {
   controller?.abort()
   currentSessionId.value = null
   activeTitle.value = ''
+  sessionPopVisible.value = false
   messages.value = []
   question.value = ''
 }
@@ -244,66 +248,71 @@ function scrollToEnd() {
 
 <template>
   <div class="chat">
-    <!-- 左栏：会话列表（QQ 式） -->
-    <div class="sidebar">
-      <div class="sidebar-head">
-        <span class="sidebar-title">会话</span>
-        <el-button
-          circle
-          size="small"
-          class="btn-new-session"
-          :disabled="sending"
-          title="新会话"
-          @click="newSession"
-        >
-          <el-icon><Plus /></el-icon>
-        </el-button>
-      </div>
-      <div class="session-list">
-        <div
-          v-for="s in sessions"
-          :key="s.sessionId"
-          class="session-item"
-          :class="{ active: s.sessionId === currentSessionId }"
-          :title="titleOf(s)"
-          @click="openSession(s)"
-        >
-          <div class="session-item-body">
-            <div class="session-title">{{ titleOf(s) }}</div>
-            <div class="session-meta muted">
-              {{ s.messageCount }} 条 · {{ fmtTime(s.lastMessageAt || s.createdAt) }}
-            </div>
-          </div>
-          <el-icon
-            class="session-del"
-            :class="{ disabled: sending }"
-            title="删除会话"
-            @click.stop="sending || removeSession(s)"
-          >
-            <Delete />
-          </el-icon>
-        </div>
-        <div v-if="!sessions.length" class="session-empty muted">
-          还没有会话，点右上角 + 开始
-        </div>
-      </div>
-    </div>
+    <div class="toolbar">
+      <!-- 「会话历史」点开的下拉面板（不再常驻左栏，2026-10-24 用户定的交互） -->
+      <el-popover
+        v-model:visible="sessionPopVisible"
+        placement="bottom-start"
+        :width="330"
+        trigger="click"
+        :teleported="false"
+      >
+        <template #reference>
+          <el-button plain class="btn-sessions" title="会话历史">
+            <el-icon><ChatDotRound /></el-icon>
+            <span class="btn-sessions-text">会话历史</span>
+            <el-icon class="arrow"><ArrowDown /></el-icon>
+          </el-button>
+        </template>
 
-    <!-- 右栏：聊天区 -->
-    <div class="main">
-      <div class="toolbar">
-        <h2 class="title">{{ activeTitle || '智能问答' }}</h2>
-        <span v-if="currentSessionId" class="muted mono session-badge">
-          会话 {{ currentSessionId }}
-        </span>
-        <div class="spacer" />
-        <el-input
-          v-model="kbIds"
-          placeholder="限定知识库 ID，逗号分隔，留空=全部可见"
-          style="width: 280px"
-        />
-        <el-button plain :disabled="sending" @click="newSession">新会话</el-button>
-      </div>
+        <div class="session-list">
+          <div
+            v-for="s in sessions"
+            :key="s.sessionId"
+            class="session-item"
+            :class="{ active: s.sessionId === currentSessionId }"
+            :title="titleOf(s)"
+            @click="openSession(s)"
+          >
+            <div class="session-item-body">
+              <div class="session-title">{{ titleOf(s) }}</div>
+              <div class="session-meta muted">
+                {{ s.messageCount }} 条 · {{ fmtTime(s.lastMessageAt || s.createdAt) }}
+              </div>
+            </div>
+            <el-icon
+              class="session-del"
+              :class="{ disabled: sending }"
+              title="删除会话"
+              @click.stop="sending || removeSession(s)"
+            >
+              <Delete />
+            </el-icon>
+          </div>
+          <div v-if="!sessions.length" class="session-empty muted">
+            还没有会话，点右上角「新会话」开始
+          </div>
+        </div>
+        <div class="session-pop-foot">
+          <el-button text size="small" type="primary" :disabled="sending" @click="newSession">
+            <el-icon><Plus /></el-icon>
+            新建会话
+          </el-button>
+        </div>
+      </el-popover>
+
+      <h2 class="title">{{ activeTitle || '智能问答' }}</h2>
+      <span v-if="currentSessionId" class="muted mono session-badge">
+        会话 {{ currentSessionId }}
+      </span>
+      <div class="spacer" />
+      <el-input
+        v-model="kbIds"
+        placeholder="限定知识库 ID，逗号分隔，留空=全部可见"
+        style="width: 260px"
+      />
+      <el-button type="primary" plain :disabled="sending" @click="newSession">新会话</el-button>
+    </div>
 
       <div ref="outputRef" class="output">
         <div v-if="!messages.length" class="placeholder muted">
@@ -394,50 +403,44 @@ function scrollToEnd() {
           </el-button>
         </div>
       </div>
-    </div>
   </div>
 </template>
 
 <style scoped>
 .chat {
-  display: flex;
-  gap: 14px;
-  align-items: stretch;
+  display: block;
 }
 
-/* ---- 左栏：会话列表 ---- */
-.sidebar {
-  flex: none;
-  width: 232px;
-  background: #fff;
-  border: 1px solid #e4e7ed;
-  border-radius: 4px;
-  padding: 10px;
-  display: flex;
-  flex-direction: column;
-}
-
-.sidebar-head {
-  display: flex;
+/* ---- 「会话历史」弹出面板 ---- */
+.btn-sessions {
+  display: inline-flex;
   align-items: center;
-  justify-content: space-between;
-  padding: 2px 2px 10px;
-  border-bottom: 1px solid #ebeef5;
+  gap: 5px;
 }
 
-.sidebar-title {
-  font-size: 15px;
-  font-weight: 600;
-  color: #303133;
+.btn-sessions-text {
+  max-width: 160px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.btn-sessions .arrow {
+  font-size: 12px;
+  color: #909399;
+}
+
+.session-pop-foot {
+  margin-top: 6px;
+  padding-top: 8px;
+  border-top: 1px solid #ebeef5;
+  text-align: center;
 }
 
 .session-list {
-  flex: 1;
-  min-height: 0;
-  /* 限高让列表**滚动**而不是一口气全甩出来：会话多了页面不该被拉到无限长 */
-  max-height: calc(100vh - 220px);
+  /* 弹出面板里限高滚动：会话多了在面板内滚，不顶破屏 */
+  max-height: 320px;
   overflow-y: auto;
-  margin-top: 8px;
   padding-right: 2px;
 }
 
@@ -516,14 +519,7 @@ function scrollToEnd() {
   text-align: center;
 }
 
-/* ---- 右栏：聊天区 ---- */
-.main {
-  flex: 1;
-  min-width: 0;
-  display: flex;
-  flex-direction: column;
-}
-
+/* ---- 顶部工具栏 ---- */
 .toolbar {
   display: flex;
   align-items: center;
