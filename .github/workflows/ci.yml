@@ -12,6 +12,11 @@ on:
     branches: [main]
   pull_request:
 
+# 统一时区：`TimeFormat` 固定按 Asia/Shanghai 标注偏移，而 Java 进程的
+# LocalDateTime 取值跟随 JVM 时区 —— 两者不一致会差 8 小时（见 TimeFormat javadoc）。
+env:
+  TZ: Asia/Shanghai
+
 jobs:
   java:
     name: kb-java（H2 全量测试）
@@ -27,7 +32,17 @@ jobs:
           # 本地用 JDK 25 编译（pom release=21）；CI 与之一致，避免"本地绿 CI 红"的版本漂移
           java-version: '25'
           cache: maven
-      - run: mvn -B -ntp test
+      - run: mvn -B -ntp test -Dsurefire.runOrder=alphabetical
+        # 顺序固定：默认 filesystem 顺序在 Linux/ext4 上是哈希序，与本地 Windows
+        # 不一致，会让"跨类数据残留"这类问题只在 CI 出现。字母序两边可复现。
+        # 失败时把 surefire 报告带出来，排障不用去翻几百行日志
+      - name: 上传测试报告（失败时）
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: surefire-reports
+          path: kb-java/target/surefire-reports/
+          retention-days: 7
 
   kb-ai:
     name: kb-ai（pytest 全量）
