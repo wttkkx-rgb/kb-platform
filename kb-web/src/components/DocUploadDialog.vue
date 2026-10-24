@@ -1,7 +1,7 @@
 <script setup>
 import { computed, ref, watch } from 'vue'
 import { ElMessage } from 'element-plus'
-import { UploadFilled } from '@element-plus/icons-vue'
+import { Document, UploadFilled } from '@element-plus/icons-vue'
 import { docApi } from '@/api'
 
 /**
@@ -44,6 +44,13 @@ const single = computed(() => fileList.value.length === 1)
 function extOf(name) {
   const i = name.lastIndexOf('.')
   return i < 0 ? '' : name.slice(i + 1).toLowerCase()
+}
+
+/** 文件体积的友好显示：不足 1MB 时用 KB，否则用 MB（避免 1KB 文件显示成 "0.00 MB"）。 */
+function sizeText(bytes) {
+  const size = bytes || 0
+  if (size < 1024 * 1024) return `${(size / 1024).toFixed(1)} KB`
+  return `${(size / 1024 / 1024).toFixed(2)} MB`
 }
 
 function validate(file) {
@@ -191,8 +198,45 @@ async function startUpload() {
       :disabled="uploading"
       :on-change="onChange"
     >
-      <el-icon class="el-icon--upload"><UploadFilled /></el-icon>
-      <div class="el-upload__text">把文件拖到这里，或<em>点击选择</em></div>
+      <!-- 选中文件后就地回显在虚线框里；空状态才显示"拖到这里"的提示 -->
+      <template v-if="!fileList.length">
+        <el-icon class="el-icon--upload"><UploadFilled /></el-icon>
+        <div class="el-upload__text">把文件拖到这里，或<em>点击选择</em></div>
+      </template>
+
+      <template v-else>
+        <div class="picked-inside" @click.stop>
+          <div v-for="f in fileList" :key="f.uid" class="picked-item">
+            <div class="picked-head">
+              <el-icon class="file-icon"><Document /></el-icon>
+              <span class="picked-name" :title="f.name">{{ f.name }}</span>
+              <span class="picked-size muted">{{ sizeText(f.raw?.size) }}</span>
+              <el-tag v-if="f.status === 'success'" type="success" size="small">已上传</el-tag>
+              <el-tag v-else-if="f.status === 'fail'" type="danger" size="small">失败</el-tag>
+              <el-button
+                v-if="!uploading"
+                link
+                type="danger"
+                class="btn-drop-file"
+                @click="onRemove(f)"
+              >
+                移除
+              </el-button>
+            </div>
+            <el-progress
+              v-if="f.status === 'uploading' || progress[f.uid]"
+              :percentage="progress[f.uid] || 0"
+              :status="f.status === 'fail' ? 'exception' : undefined"
+              :stroke-width="6"
+            />
+            <p v-if="f.errMsg" class="picked-err">{{ f.errMsg }}</p>
+          </div>
+        </div>
+        <div v-if="!uploading" class="picked-hint muted">
+          拖拽 / 点击虚线区域继续添加文件
+        </div>
+      </template>
+
       <template #tip>
         <div class="el-upload__tip">
           支持 PDF / Word(<code>.docx</code>) / Markdown / 纯文本，单个文件不超过
@@ -202,35 +246,7 @@ async function startUpload() {
       </template>
     </el-upload>
 
-    <!-- 自己渲染列表而不是用 el-upload 内置的：要显示每行的百分比与失败原因，
-         内置列表没有这两个位置。 -->
-    <ul v-if="fileList.length" class="picked">
-      <li v-for="f in fileList" :key="f.uid" class="picked-item">
-        <div class="picked-head">
-          <span class="picked-name" :title="f.name">{{ f.name }}</span>
-          <span class="picked-size muted">{{ ((f.raw?.size || 0) / 1024 / 1024).toFixed(2) }} MB</span>
-          <el-button
-            v-if="!uploading"
-            link
-            type="danger"
-            class="btn-drop-file"
-            @click="onRemove(f)"
-          >
-            移除
-          </el-button>
-          <el-tag v-if="f.status === 'success'" type="success" size="small">已上传</el-tag>
-          <el-tag v-else-if="f.status === 'fail'" type="danger" size="small">失败</el-tag>
-        </div>
-        <el-progress
-          v-if="f.status === 'uploading' || progress[f.uid]"
-          :percentage="progress[f.uid] || 0"
-          :status="f.status === 'fail' ? 'exception' : undefined"
-          :stroke-width="6"
-        />
-        <p v-if="f.errMsg" class="picked-err">{{ f.errMsg }}</p>
-      </li>
-    </ul>
-
+    <!-- 文件列表已经渲染在虚线框内（见上方 el-upload 插槽），这里不再重复一份 -->
     <el-form label-width="72px" class="meta" :disabled="uploading">
       <el-form-item label="标题">
         <el-input
@@ -280,17 +296,27 @@ async function startUpload() {
   font-size: 13px;
 }
 
-.picked {
-  list-style: none;
-  margin: 12px 0 0;
-  padding: 0;
+.picked-inside {
+  padding: 4px 2px;
+  text-align: left;
+}
+
+.picked-hint {
+  margin-top: 8px;
+  font-size: 12px;
+}
+
+.file-icon {
+  flex: none;
+  color: #909399;
 }
 
 .picked-item {
-  padding: 8px 10px;
+  padding: 6px 8px;
   border: 1px solid #ebeef5;
   border-radius: 4px;
-  margin-bottom: 8px;
+  margin-bottom: 6px;
+  background: #fff;
 }
 
 .picked-head {
