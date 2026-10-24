@@ -585,9 +585,26 @@ public class DocServiceImpl implements DocService {
         }
         String extraMeta = normalizeExtraMeta(form.extraMeta());
 
-        // ---- 4. 落盘 + 算 MD5（一遍读完，不把文件读进内存）----
+        // ---- 4. 查重（提醒级，30006）：先算 MD5、**不写盘** ----
+        // 顺序与"所有校验都在写盘之前"那条方法注释同一理由：查重拒绝时不该留下
+        // 孤儿对象文件。代价是放行时文件流被读两遍（一遍算 MD5、一遍边写边算）——
+        // MultipartFile 的流可以重复读，50MB 上限内换"写盘前就能拒绝"是划算的。
+        String fileMd5 = digestOnly(file);
+        if (!form.allowDuplicate()) {
+            KbDoc duplicate = kbDocMapper.selectDuplicate(kbId, fileName, fileMd5);
+            if (duplicate != null) {
+                // 不是闸门：文案只做提醒，确认后由前端带 allowDuplicate=true 重新提交。
+                String existing = StringUtils.hasText(duplicate.getTitle())
+                        ? duplicate.getTitle() : duplicate.getFileName();
+                throw new BizException(ResultCode.DOC_DUPLICATE,
+                        "该知识库已存在相同的文件「" + (existing == null ? fileName : existing)
+                                + "」（文件名或内容一致）。如确认仍要上传，请重新提交并允许覆盖提醒");
+            }
+        }
+
+        // ---- 5. 落盘（边写边算 MD5，一遍读完，不把文件读进内存）----
         String ossKey = newOssKey(fileType);
-        String fileMd5 = saveAndDigest(file, ossKey, size);
+        fileMd5 = saveAndDigest(file, ossKey, size);
 
         // ---- 5. 落库 + 投递 ----
         // 这两步（以及它们各自的补偿）抽到 persistAndDispatch 里，因为分片上传的
@@ -840,7 +857,7 @@ public class DocServiceImpl implements DocService {
      * {@code chunk_count} 对不上）。互斥靠一个标记文件，不引分布式锁。
      */
     @Override
-    public DocUploadCompleteVO completeUpload(String uploadId, String fileMd5) {
+    public DocUploadCompleteVO completeUpload(String uploadId, String fileMd5, boolean allowDuplicate) {
         LoginUser current = UserContext.require();
         UploadStaging.Session session = uploadStaging.read(uploadId);
         requireSessionOwner(session, current);
@@ -860,6 +877,18 @@ public class DocServiceImpl implements DocService {
             // 提前拦住，别浪费一次完整的合并 + 一次存储写入。
             throw new BizException(ResultCode.PARAM_INVALID,
                     "请求里的 fileMd5 与初始化时登记的不一致，请重新发起上传");
+        }
+
+        // 与直传对称的重复提醒（30006）：MD5 与文件名在 init 时已登记，**不读任何字节**。
+        if (!allowDuplicate) {
+            KbDoc duplicate = kbDocMapper.selectDuplicate(session.kbId(), session.fileName(), session.fileMd5());
+            if (duplicate != null) {
+                String existing = StringUtils.hasText(duplicate.getTitle())
+                        ? duplicate.getTitle() : duplicate.getFileName();
+                throw new BizException(ResultCode.DOC_DUPLICATE,
+                        "该知识库已存在相同的文件「" + (existing == null ? session.fileName() : existing)
+                                + "」（文件名或内容一致）。如确认仍要上传，请重新提交并允许覆盖提醒");
+            }
         }
 
         String fileType = resolveFileType(session.fileName());
@@ -1239,6 +1268,28 @@ public class DocServiceImpl implements DocService {
             // 从 multipart 的临时文件读失败：通常是容器的临时目录满了或被清理了。
             // 用 50001 而不是 10001 —— 这不是用户填错了什么。
             log.error("读取上传文件失败 ossKey={} size={}", ossKey, size, e);
+            throw new BizException(ResultCode.STORAGE_ERROR, "读取上传文件失败，请稍后重试");
+        }
+    }
+
+    /**
+     * 只算 MD5、**不写盘**。上传的查重步骤（{@code 30006}）用它 ——
+     * 重复要被拒绝时，任何字节都不该落到对象存储上。
+     *
+     * <p>与 {@link #saveAndDigest} 的区别只有写盘那一步；失败报同一个 {@code 50001}，
+     * 因为对用户来说"读不出来"就是读不出来，与这次读的目的无关。
+     */
+    private String digestOnly(MultipartFile file) {
+        MessageDigest md5 = newMd5();
+        try (InputStream raw = file.getInputStream();
+             DigestInputStream digest = new DigestInputStream(raw, md5)) {
+            byte[] buffer = new byte[8192];
+            while (digest.read(buffer) != -1) {
+                // 只求摘要，字节全部丢弃
+            }
+            return HexFormat.of().formatHex(md5.digest());
+        } catch (IOException e) {
+            log.error("计算上传文件 MD5 失败 fileName={}", file.getOriginalFilename(), e);
             throw new BizException(ResultCode.STORAGE_ERROR, "读取上传文件失败，请稍后重试");
         }
     }

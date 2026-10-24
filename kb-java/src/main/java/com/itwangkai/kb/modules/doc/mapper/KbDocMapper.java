@@ -87,6 +87,18 @@ public interface KbDocMapper extends BaseMapper<KbDoc> {
      */
     DocStatusRow selectStatusById(@Param("id") Long id);
 
+    /**
+     * 同库重复文档检测（上传提醒用，{@code 30006}）：取一条「文件名相同 <b>或</b>
+     * 整文件 MD5 相同」的未删除文档，用于提示它的标题。取不到返回 {@code null}。
+     *
+     * <p><b>这是提醒级判定，不是闸门</b>：命中时 Service 抛 {@code DOC_DUPLICATE}，
+     * 前端确认后带 {@code allowDuplicate=true} 重新提交即可放行。所以这里
+     * {@code LIMIT 1}、按创建时间取最早的一条 —— 提醒只需要"有这么一份"。
+     */
+    KbDoc selectDuplicate(@Param("kbId") Long kbId,
+                          @Param("fileName") String fileName,
+                          @Param("fileMd5") String fileMd5);
+
     // ------------------------------------------------------------------
     // 写
     // ------------------------------------------------------------------

@@ -96,8 +96,10 @@ public class DocController {
                                       @RequestParam("file") MultipartFile file,
                                       @RequestParam(value = "title", required = false) String title,
                                       @RequestParam(value = "tags", required = false) String tags,
-                                      @RequestParam(value = "extraMeta", required = false) String extraMeta) {
-        return Result.ok(docService.upload(new DocUploadForm(kbId, file, title, tags, extraMeta)));
+                                      @RequestParam(value = "extraMeta", required = false) String extraMeta,
+                                      @RequestParam(value = "allowDuplicate", required = false) boolean allowDuplicate) {
+        return Result.ok(docService.upload(
+                new DocUploadForm(kbId, file, title, tags, extraMeta, allowDuplicate)));
     }
 
     /**
@@ -150,7 +152,10 @@ public class DocController {
     public Result<DocUploadCompleteVO> completeUpload(
             @PathVariable String uploadId,
             @RequestBody(required = false) DocUploadCompleteForm form) {
-        return Result.ok(docService.completeUpload(uploadId, form == null ? null : form.fileMd5()));
+        return Result.ok(docService.completeUpload(
+                uploadId,
+                form == null ? null : form.getFileMd5(),
+                form != null && form.isAllowDuplicate()));
     }
 
     /**

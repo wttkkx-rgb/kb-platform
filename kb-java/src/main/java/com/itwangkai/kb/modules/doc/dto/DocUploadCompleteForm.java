@@ -1,5 +1,7 @@
 package com.itwangkai.kb.modules.doc.dto;
 
+import lombok.Data;
+
 /**
  * 合并分片的请求（文档 §3.5.4）。
  *
@@ -14,7 +16,22 @@ package com.itwangkai.kb.modules.doc.dto;
  * 不强制必填的理由是"服务端已经有这个值"，而强制必填会让一次手写的调试请求因为
  * "少传一个字段"被拒 —— 那属于接口在为难调用方，不是在做校验。
  *
- * @param fileMd5 整文件 MD5（可选；为空则用 init 时记下的值）
+ * <p><b>这里用 POJO 而不是 record</b>：两个字段都可缺省（{@code fileMd5} 缺失走 init 登记值、
+ * {@code allowDuplicate} 缺失就是 false）。record 的 canonical 构造器每个参数都是
+ * Jackson 的 creator 属性 —— 旧客户端只传 {@code fileMd5} 时，新加的字段会让反序列化
+ * 直接失败（实测 HttpMessageNotReadableException → 400），契约向后兼容就破了。
+ * POJO 缺字段留默认值，新老客户端都能用。
  */
-public record DocUploadCompleteForm(String fileMd5) {
+@Data
+public class DocUploadCompleteForm {
+
+    /** 整文件 MD5（可选；为空则用 init 时记下的值） */
+    private String fileMd5;
+
+    /**
+     * 确认重复上传（与直传的同名参数同语义，2026-10-24 加）：默认 {@code false}，
+     * 同库已有「文件名或 MD5 相同」的文档时先按 {@code 30006} 提醒；
+     * 用户确认后带 {@code true} 重新合并即放行。
+     */
+    private boolean allowDuplicate;
 }

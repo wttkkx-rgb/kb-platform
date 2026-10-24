@@ -23,10 +23,16 @@ import org.springframework.web.multipart.MultipartFile;
  * @param extraMeta 业务自定义元数据，JSON 文本；<b>必须校验是合法 JSON</b>，
  *                  因为 {@code kb_doc.extra_meta} 是 MySQL 的 JSON 列，非法 JSON 会让
  *                  INSERT 直接失败（4161 之类的错误），最终表现成"系统繁忙"
+ * @param allowDuplicate 确认重复上传（§3.5.1 的补充参数，2026-10-24 加）：
+ *                  默认 {@code false} 时，同库存在「文件名或 MD5 相同」的文档会先被
+ *                  {@code 30006} 提醒拦下；前端弹"仍要上传？"，用户确认后带
+ *                  {@code true} 重新提交即放行。它是**提醒级**，不是把"传两份"变成错误 ——
+ *                  同一份文件贴两个标题是合理需求。
  */
 public record DocUploadForm(String kbId,
                             MultipartFile file,
                             String title,
                             String tags,
-                            String extraMeta) {
+                            String extraMeta,
+                            boolean allowDuplicate) {
 }

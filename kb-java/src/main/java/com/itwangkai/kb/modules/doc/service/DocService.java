@@ -130,8 +130,10 @@ public interface DocService {
      * MD5 不符时**保留分片**（重传坏的那一片再合并即可，不用重传整份）。
      *
      * @param fileMd5 可选；为空则用 init 时登记的值。<b>给了就必须与登记值一致</b>
+     * @param allowDuplicate 确认重复上传（与直传 {@code upload} 同语义的 {@code 30006} 提醒），
+     *                       默认 {@code false}
      */
-    DocUploadCompleteVO completeUpload(String uploadId, String fileMd5);
+    DocUploadCompleteVO completeUpload(String uploadId, String fileMd5, boolean allowDuplicate);
 
     /**
      * 取原始文件（§3.5.10）。需所属库 {@code READ} 及以上。
