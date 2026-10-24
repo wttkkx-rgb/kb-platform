@@ -271,7 +271,8 @@ export const docApi = {
 /* ---------- 会话与问答 /api/chat /api/ai（文档 3.6） ---------- */
 export const chatApi = {
   createSession: (data) => http.post('/api/chat/sessions', data),
-  sessions: () => http.get('/api/chat/sessions'),
+  /** 会话列表（§3.6.2）。默认每页 10 条，拉全部最近会话时传 { pageNum:1, pageSize:100 } */
+  sessions: (params) => http.get('/api/chat/sessions', { params }),
   messages: (sessionId) => http.get(`/api/chat/sessions/${sessionId}/messages`),
   removeSession: (sessionId) => http.delete(`/api/chat/sessions/${sessionId}`),
   /** 非流式的检索调试：直接看召回片段与相似度分数 */
