@@ -1,6 +1,6 @@
 <script setup>
 import { computed, ref, watch } from 'vue'
-import { ElMessage } from 'element-plus'
+import { ElMessage, ElMessageBox } from 'element-plus'
 import { Document, Plus, UploadFilled } from '@element-plus/icons-vue'
 import { docApi } from '@/api'
 
@@ -154,19 +154,67 @@ async function startUpload() {
 
     it.status = 'uploading'
     it.errMsg = ''
+    // 请求带 silent：错误提示由本函数自己弹 —— 因为 30006 要弹的是**确认框**
+    // （"仍要上传？"）而不是拦截器默认的红 toast，两条一起弹会叠成连环打扰。
     try {
-      const res = await docApi.upload(fd, (p) => {
-        progress.value[it.uid] = p
-      })
+      const res = await docApi.upload(
+        fd,
+        (p) => {
+          progress.value[it.uid] = p
+        },
+        { silent: true },
+      )
       it.status = 'success'
       okIds.push(String(res.docId))
     } catch (e) {
-      // 真正的错误文案 `http.js` 已经弹过 toast 了（30001/30002/10003/50002）。
-      // 这里只把它记在**这一行**上，让用户知道是哪个文件失败、为什么失败 ——
-      // 批量传 5 个只弹一条 toast 的话，用户得自己猜是哪一个。
+      // ★ 30006 = 后端提醒级重复检测（同库已有文件名/MD5 相同的文档）。
+      //   不是闸门：用户确认后带 allowDuplicate=true 重传即可放行。
+      if (e?.code === 30006) {
+        let proceed = false
+        try {
+          await ElMessageBox.confirm(
+            `${e?.displayMessage || '该知识库已存在相同的文件'}。仍要上传吗？`,
+            '检测到重复文件',
+            {
+              type: 'warning',
+              confirmButtonText: '仍要上传',
+              cancelButtonText: '取消',
+            },
+          )
+          proceed = true
+        } catch {
+          proceed = false // 用户点取消
+        }
+
+        if (proceed) {
+          fd.append('allowDuplicate', 'true')
+          try {
+            const res = await docApi.upload(
+              fd,
+              (p) => {
+                progress.value[it.uid] = p
+              },
+              { silent: true },
+            )
+            it.status = 'success'
+            okIds.push(String(res.docId))
+            continue
+          } catch (e2) {
+            it.status = 'fail'
+            it.errMsg = e2?.displayMessage || e2?.message || '上传失败'
+            failed += 1
+            ElMessage.error(it.errMsg)
+            continue
+          }
+        }
+      }
+
+      // 其它失败：拦截器被静音了，这里补弹一条 toast，并把原因记在**这一行**上 ——
+      // 批量传 5 个只弹一条的话，用户得自己猜是哪一个。
       it.status = 'fail'
       it.errMsg = e?.displayMessage || e?.message || '上传失败'
       failed += 1
+      ElMessage.error(it.errMsg)
     }
   }
 

@@ -109,7 +109,7 @@ class DocUploadLimitTest {
         // 声明 8 字节，但上限只有 1 字节 —— 走"写盘之前"的那道闸门
         DocUploadForm form = new DocUploadForm(
                 String.valueOf(KB_ID), multipartOf("big.txt", 8, "x".repeat(8).getBytes()),
-                "超大", null, null);
+                "超大", null, null, false);
 
         assertThatThrownBy(() -> service.upload(form))
                 .isInstanceOf(BizException.class)
@@ -127,7 +127,7 @@ class DocUploadLimitTest {
         // 声明 0（multipart 的 getSize 理论上不会这样，但桩可以，用来验存储层的兜底）
         DocUploadForm form = new DocUploadForm(
                 String.valueOf(KB_ID), multipartOf("liar.txt", 0, "abcdef".getBytes()),
-                "谎报", null, null);
+                "谎报", null, null, false);
 
         // 业务层闸门放行（0 没超 1 字节上限），但存储层会拒绝"声明 0 却读到了 6 字节"
         assertThatThrownBy(() -> service.upload(form))

@@ -164,9 +164,12 @@ export const docApi = {
    * 失败（`50002`）时那条记录已被撤回，正确动作是提示重传，
    * 不是去列表里找它。
    */
-  upload: (formData, onProgress) =>
+  upload: (formData, onProgress, options = {}) =>
     http.post('/api/doc/upload', formData, {
       timeout: 120000,
+      // 上传弹窗自己处理「重复文件提醒」（30006 要弹确认框，而不是默认的红 toast），
+      // 所以那个场景传 silent: true；也有对数场景用默认弹。
+      silent: options.silent === true,
       onUploadProgress: (e) => {
         if (!onProgress) return
         onProgress(e.total ? Math.round((e.loaded / e.total) * 100) : 0)

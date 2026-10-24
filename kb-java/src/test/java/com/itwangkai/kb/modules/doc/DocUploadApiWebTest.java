@@ -1,6 +1,8 @@
 package com.itwangkai.kb.modules.doc;
 
 import com.itwangkai.kb.config.properties.StorageProperties;
+import com.itwangkai.kb.modules.doc.entity.KbDoc;
+import com.itwangkai.kb.modules.doc.mapper.KbDocMapper;
 import com.itwangkai.kb.security.TestHttp;
 import com.itwangkai.kb.support.StubHttpServer;
 import org.junit.jupiter.api.AfterAll;
@@ -162,6 +164,9 @@ class DocUploadApiWebTest {
     @Autowired
     private StorageProperties storageProperties;
 
+    @Autowired
+    private KbDocMapper kbDocMapper;
+
     private TestHttp http;
     private String zhangsan;
 
@@ -304,6 +309,74 @@ class DocUploadApiWebTest {
         assertThat(r.status()).as(r.body()).isEqualTo(200);
         assertThat(jdbc.queryForObject("SELECT title FROM kb_doc WHERE file_name = ?",
                 String.class, fileName)).isEqualTo(fileName);
+    }
+
+    // ==================================================================
+    // 二、重复上传提醒（30006）：提醒级，不是闸门
+    // ==================================================================
+
+    @Test
+    @DisplayName("同库同文件（同名 + 同内容）→ 30006，提示带已有标题，且什么都没留下")
+    void duplicateSameContentIsFlagged() throws Exception {
+        byte[] content = CONTENT.getBytes(StandardCharsets.UTF_8);
+        String name = TITLE_PREFIX + "handbook.md";
+        upload(KB_RD, name, content, TITLE_PREFIX + "第一份", Map.of());
+
+        long requestsBefore = STUB.requestCount();
+        long docsBefore = countDocsWithTitlePrefix();
+        long filesBefore = storageFileCount();
+
+        TestHttp.Resp r = upload(KB_RD, name, content, TITLE_PREFIX + "第二份", Map.of());
+
+        assertThat(r.status()).as("业务码走 HTTP 200 + code").isEqualTo(200);
+        assertThat(r.body()).contains("\"code\":30006");
+        assertThat(r.body()).as("提示里带已有文档的标题，用户才知道撞的是哪一份").contains("第一份");
+        assertThat(countDocsWithTitlePrefix()).as("提醒拒绝后不该落第二行").isEqualTo(docsBefore);
+        assertThat(storageFileCount()).as("拒绝发生在写盘之前，磁盘上不该多文件").isEqualTo(filesBefore);
+        assertThat(STUB.requestCount()).as("被提醒拦下的第二次上传不该再投递").isEqualTo(requestsBefore);
+    }
+
+    @Test
+    @DisplayName("只有文件名相同（内容不同）也提醒 —— 同名是「同一份」的常见形态")
+    void sameNameDifferentContentIsFlagged() throws Exception {
+        String name = TITLE_PREFIX + "report.txt";
+        upload(KB_RD, name, "第一版内容".getBytes(StandardCharsets.UTF_8),
+                TITLE_PREFIX + "第一份", Map.of());
+
+        TestHttp.Resp r = upload(KB_RD, name, "完全不同的第二版内容".getBytes(StandardCharsets.UTF_8),
+                TITLE_PREFIX + "第二份", Map.of());
+
+        assertThat(r.status()).isEqualTo(200);
+        assertThat(r.body()).contains("\"code\":30006");
+    }
+
+    @Test
+    @DisplayName("确认重复：allowDuplicate=true 放行，落两份、各投一次解析")
+    void allowDuplicateForcesUpload() throws Exception {
+        String name = TITLE_PREFIX + "policy.md";
+        byte[] content = CONTENT.getBytes(StandardCharsets.UTF_8);
+
+        upload(KB_RD, name, content, TITLE_PREFIX + "第一份", Map.of());
+        assertThat(STUB.requestCount()).isEqualTo(1);
+
+        TestHttp.Resp r = upload(KB_RD, name, content, TITLE_PREFIX + "第二份",
+                Map.of("allowDuplicate", "true"));
+
+        assertThat(r.status()).as(r.body()).isEqualTo(200);
+        assertThat(r.body()).contains("\"code\":0");
+        assertThat(countDocsWithTitlePrefix()).as("确认后两份都在").isEqualTo(2);
+        assertThat(STUB.requestCount()).as("第二份也要真的投递解析").isEqualTo(2);
+    }
+
+    @Test
+    @DisplayName("查重按库隔离：同一文件在另一个库里不算重复")
+    void duplicateIsScopedToKb() throws Exception {
+        byte[] content = CONTENT.getBytes(StandardCharsets.UTF_8);
+        upload(KB_RD, TITLE_PREFIX + "one.md", content, TITLE_PREFIX + "库内一份", Map.of());
+
+        // 9001 是另一个知识库（INTERNAL）。同一文件名、同一 MD5，但库不同 → 不该命中。
+        KbDoc duplicate = kbDocMapper.selectDuplicate(9001L, TITLE_PREFIX + "one.md", md5Hex(content));
+        assertThat(duplicate).as("查重条件的 kb_id 必须是 AND，不能漏成全库查").isNull();
     }
 
     // ==================================================================

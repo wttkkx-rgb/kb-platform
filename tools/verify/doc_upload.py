@@ -426,6 +426,40 @@ def main():
         else:
             skip("B9 落盘文件", "不传 KB_STORAGE_ROOT 或拿不到 oss_key")
 
+        # ---------------- Bdup. 重复上传提醒（30006，提醒级不是闸门）--------------
+        payload, ctype = multipart(
+            {"kbId": str(kb_id), "title": TITLE + "（重复尝试）"},
+            "file", "e2e-handbook.md", content)
+        status, raw, _ = call_raw("/api/doc/upload", method="POST", data=payload,
+                                  token=token, headers={"Content-Type": ctype})
+        body = body_json(raw)
+        check("Bdup1 重复上传被提醒（HTTP 200 + code 30006）",
+              status == 200 and body.get("code") == 30006,
+              "status=%s code=%s" % (status, body.get("code")))
+        check("Bdup2 提醒文案带已有文档的标题（用户才知道撞的是哪一份）",
+              isinstance(body.get("message"), str) and TITLE in body.get("message", ""),
+              str(body.get("message"))[:120])
+
+        # 确认后强传：allowDuplicate=true → 放行，库里两份、第二份也能拿到 docId
+        payload, ctype = multipart(
+            {"kbId": str(kb_id), "title": TITLE + "（第二份）", "allowDuplicate": "true"},
+            "file", "e2e-handbook.md", content)
+        status, raw, _ = call_raw("/api/doc/upload", method="POST", data=payload,
+                                  token=token, headers={"Content-Type": ctype})
+        body = body_json(raw)
+        second_id = (body.get("data") or {}).get("docId")
+        check("Bdup3 allowDuplicate=true 放行（code 0，拿到第二个 docId）",
+              status == 200 and body.get("code") == 0 and bool(second_id),
+              "status=%s docId=%s" % (status, second_id))
+        if sql_ready() and second_id:
+            dup_rows = cells("SELECT COUNT(*) FROM kb_doc WHERE kb_id = %s AND deleted = 0;"
+                             % int(kb_id))
+            check("Bdup4 库里两份文档都在（重复上传是合法需求）",
+                  bool(dup_rows) and nv(dup_rows[0]) == "2",
+                  "count=" + (nv(dup_rows[0]) if dup_rows else "?"))
+        else:
+            skip("Bdup4 库里两份文档", "拿不到 mysql 客户端或第二个 docId")
+
         # ---------------- C. 解析与回调 ----------------
         deadline = time.time() + 90
         final = None
