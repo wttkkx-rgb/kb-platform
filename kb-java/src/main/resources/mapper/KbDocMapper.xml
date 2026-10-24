@@ -237,7 +237,8 @@
     </select>
 
     <!--
-      同库重复文档检测（30006 提醒）。文件名或 MD5 任一相同就算"同一文件"。
+      同库重复文档检测（30006 提醒）。**只按整文件 MD5（内容）**判"同一份"
+      —— 同名但内容不同不算重复（用户可以上传多版同名文档），内容相同改名也照样命中。
       deleted = 0 显式写（见文件头第 1 条）；只取最早一条 —— 提醒只要"有那么一份"。
       只投影 5 列：查重不需要把整行读回来。
     -->
@@ -250,7 +251,7 @@
         FROM kb_doc
         WHERE kb_id = #{kbId}
           AND deleted = 0
-          AND (file_name = #{fileName} OR file_md5 = #{fileMd5})
+          AND file_md5 = #{fileMd5}
         ORDER BY created_at ASC
         LIMIT 1
     </select>

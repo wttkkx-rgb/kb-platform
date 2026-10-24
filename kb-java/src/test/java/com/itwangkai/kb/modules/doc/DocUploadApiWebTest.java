@@ -316,7 +316,7 @@ class DocUploadApiWebTest {
     // ==================================================================
 
     @Test
-    @DisplayName("同库同文件（同名 + 同内容）→ 30006，提示带已有标题，且什么都没留下")
+    @DisplayName("同库同内容（改个标题也算同一份）→ 30006，提示带已有标题，且什么都没留下")
     void duplicateSameContentIsFlagged() throws Exception {
         byte[] content = CONTENT.getBytes(StandardCharsets.UTF_8);
         String name = TITLE_PREFIX + "handbook.md";
@@ -326,7 +326,8 @@ class DocUploadApiWebTest {
         long docsBefore = countDocsWithTitlePrefix();
         long filesBefore = storageFileCount();
 
-        TestHttp.Resp r = upload(KB_RD, name, content, TITLE_PREFIX + "第二份", Map.of());
+        // 故意换个文件名：判重只看内容 MD5，改了名照样命中
+        TestHttp.Resp r = upload(KB_RD, TITLE_PREFIX + "renamed.md", content, TITLE_PREFIX + "第二份", Map.of());
 
         assertThat(r.status()).as("业务码走 HTTP 200 + code").isEqualTo(200);
         assertThat(r.body()).contains("\"code\":30006");
@@ -337,17 +338,20 @@ class DocUploadApiWebTest {
     }
 
     @Test
-    @DisplayName("只有文件名相同（内容不同）也提醒 —— 同名是「同一份」的常见形态")
-    void sameNameDifferentContentIsFlagged() throws Exception {
+    @DisplayName("同名但内容不同（新版文档）不算重复 —— 直接放行，不弹提醒")
+    void sameNameDifferentContentIsAllowed() throws Exception {
         String name = TITLE_PREFIX + "report.txt";
         upload(KB_RD, name, "第一版内容".getBytes(StandardCharsets.UTF_8),
                 TITLE_PREFIX + "第一份", Map.of());
+        int requestsBefore = STUB.requestCount();
 
         TestHttp.Resp r = upload(KB_RD, name, "完全不同的第二版内容".getBytes(StandardCharsets.UTF_8),
                 TITLE_PREFIX + "第二份", Map.of());
 
-        assertThat(r.status()).isEqualTo(200);
-        assertThat(r.body()).contains("\"code\":30006");
+        assertThat(r.status()).as(r.body()).isEqualTo(200);
+        assertThat(r.body()).contains("\"code\":0");
+        assertThat(countDocsWithTitlePrefix()).as("两份都在（同名不同内容 = 两个文档）").isEqualTo(2);
+        assertThat(STUB.requestCount()).as("第二份照样投递解析").isEqualTo(requestsBefore + 1);
     }
 
     @Test
@@ -369,13 +373,13 @@ class DocUploadApiWebTest {
     }
 
     @Test
-    @DisplayName("查重按库隔离：同一文件在另一个库里不算重复")
+    @DisplayName("查重按库隔离：同一内容在另一个库里不算重复")
     void duplicateIsScopedToKb() throws Exception {
         byte[] content = CONTENT.getBytes(StandardCharsets.UTF_8);
         upload(KB_RD, TITLE_PREFIX + "one.md", content, TITLE_PREFIX + "库内一份", Map.of());
 
-        // 9001 是另一个知识库（INTERNAL）。同一文件名、同一 MD5，但库不同 → 不该命中。
-        KbDoc duplicate = kbDocMapper.selectDuplicate(9001L, TITLE_PREFIX + "one.md", md5Hex(content));
+        // 9001 是另一个知识库（INTERNAL）。同一 MD5，但库不同 → 不该命中。
+        KbDoc duplicate = kbDocMapper.selectDuplicate(9001L, md5Hex(content));
         assertThat(duplicate).as("查重条件的 kb_id 必须是 AND，不能漏成全库查").isNull();
     }
 

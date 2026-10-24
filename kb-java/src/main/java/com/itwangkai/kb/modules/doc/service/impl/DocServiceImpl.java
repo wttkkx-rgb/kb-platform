@@ -591,14 +591,14 @@ public class DocServiceImpl implements DocService {
         // MultipartFile 的流可以重复读，50MB 上限内换"写盘前就能拒绝"是划算的。
         String fileMd5 = digestOnly(file);
         if (!form.allowDuplicate()) {
-            KbDoc duplicate = kbDocMapper.selectDuplicate(kbId, fileName, fileMd5);
+            KbDoc duplicate = kbDocMapper.selectDuplicate(kbId, fileMd5);
             if (duplicate != null) {
                 // 不是闸门：文案只做提醒，确认后由前端带 allowDuplicate=true 重新提交。
                 String existing = StringUtils.hasText(duplicate.getTitle())
                         ? duplicate.getTitle() : duplicate.getFileName();
                 throw new BizException(ResultCode.DOC_DUPLICATE,
-                        "该知识库已存在相同的文件「" + (existing == null ? fileName : existing)
-                                + "」（文件名或内容一致）。如确认仍要上传，请重新提交并允许覆盖提醒");
+                        "该知识库已存在内容相同的文件「" + (existing == null ? fileName : existing)
+                                + "」。如确认仍要上传，请重新提交并允许覆盖提醒");
             }
         }
 
@@ -879,15 +879,15 @@ public class DocServiceImpl implements DocService {
                     "请求里的 fileMd5 与初始化时登记的不一致，请重新发起上传");
         }
 
-        // 与直传对称的重复提醒（30006）：MD5 与文件名在 init 时已登记，**不读任何字节**。
+        // 与直传对称的重复提醒（30006）：MD5 在 init 时已登记，**不读任何字节**。
         if (!allowDuplicate) {
-            KbDoc duplicate = kbDocMapper.selectDuplicate(session.kbId(), session.fileName(), session.fileMd5());
+            KbDoc duplicate = kbDocMapper.selectDuplicate(session.kbId(), session.fileMd5());
             if (duplicate != null) {
                 String existing = StringUtils.hasText(duplicate.getTitle())
                         ? duplicate.getTitle() : duplicate.getFileName();
                 throw new BizException(ResultCode.DOC_DUPLICATE,
-                        "该知识库已存在相同的文件「" + (existing == null ? session.fileName() : existing)
-                                + "」（文件名或内容一致）。如确认仍要上传，请重新提交并允许覆盖提醒");
+                        "该知识库已存在内容相同的文件「" + (existing == null ? session.fileName() : existing)
+                                + "」。如确认仍要上传，请重新提交并允许覆盖提醒");
             }
         }
 

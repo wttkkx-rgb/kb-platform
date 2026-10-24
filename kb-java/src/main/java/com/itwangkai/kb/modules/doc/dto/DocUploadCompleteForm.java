@@ -30,8 +30,8 @@ public class DocUploadCompleteForm {
 
     /**
      * 确认重复上传（与直传的同名参数同语义，2026-10-24 加）：默认 {@code false}，
-     * 同库已有「文件名或 MD5 相同」的文档时先按 {@code 30006} 提醒；
-     * 用户确认后带 {@code true} 重新合并即放行。
+     * 同库已有「**整文件 MD5 相同**（内容一致，不看文件名）」的文档时先按
+     * {@code 30006} 提醒；用户确认后带 {@code true} 重新合并即放行。
      */
     private boolean allowDuplicate;
 }
