@@ -226,6 +226,8 @@ async function main() {
     check('顶栏显示 KB_ADMIN 身份标签', headerTags.includes('KB_ADMIN'), JSON.stringify(headerTags))
     check('admin 菜单里有「用户管理」', (await cdp.eval(visibleExpr('.menu-users'))) === true)
     check('菜单里有「部门管理」', (await cdp.eval(visibleExpr('.menu-depts'))) === true)
+    check('菜单里有「系统自检」（管理员专属）',
+      (await cdp.eval(visibleExpr('.menu-system-status'))) === true)
 
     /* ---- 开跑前的自我保护：测试账号不能已经存在 ---- */
     const preexisting = await cdp.eval(
@@ -373,6 +375,14 @@ async function main() {
       (await cdp.eval(visibleExpr('.menu-users'))) === false)
     check('non-admin 菜单里也**没有**「部门管理」（2026-10-24 起收口为管理员专属）',
       (await cdp.eval(visibleExpr('.menu-depts'))) === false)
+    check('non-admin 菜单里也**没有**「系统自检」',
+      (await cdp.eval(visibleExpr('.menu-system-status'))) === false)
+
+    // 业务首页（2026-10-24 起 / 不再是自检页）：有欢迎区与入口，没有探针卡
+    await cdp.navigate(ORIGIN + '/', 3000)
+    check('non-admin 首页是业务门户（欢迎区在，探针卡不在）',
+      (await cdp.eval(visibleExpr('.home-hero'))) === true
+      && (await cdp.eval(visibleExpr('.probe-card'))) === false)
 
     // 直达 /users：既要看到说明，又**不能有任何 /api/users 请求**
     cdp.apiResponses.length = 0
@@ -416,6 +426,22 @@ async function main() {
     const dept403 = cdp.apiResponses.filter((r) => r.status === 403)
     check('也没有任何 403（不是"发了请求被拒"）', dept403.length === 0,
       JSON.stringify(dept403.map((r) => r.url)))
+
+    // 系统自检页：管理员专属，直达也只有说明面板，且一个探针请求都不打
+    cdp.apiResponses.length = 0
+    await cdp.navigate(ORIGIN + '/system-status', 3000)
+    const statusNoPerm = await cdp.eval(`(() => {
+      const e = document.querySelector('.no-perm')
+      return e ? (e.innerText || '').replace(/\\s+/g, ' ').trim() : null
+    })()`)
+    check('non-admin 直达 /system-status 看到"没有权限"的说明面板', Boolean(statusNoPerm),
+      statusNoPerm ? statusNoPerm.slice(0, 50) : 'null')
+    const probeCalls = cdp.apiResponses.filter((r) =>
+      r.url.includes('/api/health') || r.url.includes('/actuator'))
+    check('★ non-admin 打开 /system-status 时自检探针一个都没发',
+      probeCalls.length === 0, JSON.stringify(probeCalls.map((r) => r.url)))
+    const status403 = cdp.apiResponses.filter((r) => r.status === 403)
+    check('也没有任何 403', status403.length === 0, JSON.stringify(status403.map((r) => r.url)))
 
     await cdp.screenshot(path.join(SHOT_DIR, 'ui-users-normal.png'))
   } finally {

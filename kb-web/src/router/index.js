@@ -79,12 +79,22 @@ const routes = [
         meta: { title: '我的 AI 设置' },
       },
       {
-        // 部门树是公共数据（授权选择器、用户表单都要用），登录即可看，
-        // 所以这个路由不加角色限制，由页面自己决定显不显示"新建部门"。
+        // 部门管理已收口为管理员专属（2026-10-24）：菜单按 KB_ADMIN 隐藏、
+        // 非管理员直达只看到无权限说明且零请求。路由本身不加角色守卫，
+        // 由页面决定渲染什么 —— 与 users 路由同一个口径。
+        // `GET /api/depts/tree` 后端仍只要求登录（授权弹窗的部门选择数据源）。
         path: 'depts',
         name: 'depts',
         component: () => import('@/views/DeptManageView.vue'),
         meta: { title: '部门管理' },
+      },
+      {
+        // 系统自检（2026-10-24 起）：原「概览」里的探针 + 能力清单搬到这里，
+        // 只对 KB_ADMIN 显示菜单；非管理员直达显示无权限说明且零请求。
+        path: 'system-status',
+        name: 'system-status',
+        component: () => import('@/views/StatusView.vue'),
+        meta: { title: '系统自检' },
       },
       {
         // 反过来，/api/users/** 整块都要 KB_ADMIN，**连列表都读不到**，

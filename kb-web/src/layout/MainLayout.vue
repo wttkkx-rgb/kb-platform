@@ -109,6 +109,10 @@ async function onCommand(command) {
             <el-icon><User /></el-icon>
             <span>用户管理</span>
           </el-menu-item>
+          <el-menu-item v-if="isAdmin" index="/system-status" class="menu-system-status">
+            <el-icon><Monitor /></el-icon>
+            <span>系统自检</span>
+          </el-menu-item>
         </el-menu>
       </el-aside>
 

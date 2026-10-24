@@ -1,248 +1,239 @@
 <script setup>
 import { computed, onMounted, ref } from 'vue'
-import { newTraceId } from '@/utils/trace'
-import { getToken } from '@/api/http'
+import { useRouter } from 'vue-router'
+import { kbApi, chatApi, aiConfigApi } from '@/api'
+import { useUserStore } from '@/stores/user'
 
 /**
- * 骨架自检页。
+ * 业务首页（2026-10-24 由「概览自检页」改造而来）。
  *
- * 这里故意**不用** axios 封装，直接 fetch 拿整包响应 —— 因为这一页要看的就是
- * 「响应头 / 响应体里的 traceId 是否一致」这种东西，封装之后反而看不到。
- * 请求头里带的 traceId 由前端生成，后端 TraceIdFilter 会把它写进 MDC 并原样回写到响应头。
+ * 原来这页是开发期的骨架自检（连通性探针 + 能力清单），对普通员工毫无意义。
+ * 自检内容已迁到**管理员专属**的「系统自检」页（/system-status，见 StatusView）。
+ * 这一页现在做员工真正用得上的三件事：
+ *   1. 一行欢迎语（名字 + 角色 + 今天日期）；
+ *   2. 三张数据卡：「我能看到的知识库」「我的历史会话」「AI 是否已配置」（引导模型配置）；
+ *   3. 快捷入口卡片（问答 / 文档 / 知识库），管理员多一张「系统自检」。
  *
- * 第三个探针（当前登录人）要**手动带上 Authorization**：这一页不用 axios，
- * 没有拦截器帮忙加，得自己从 sessionStorage 里取。它存在的意义是：
- * 「浏览器里存着的 token 能不能被后端认下来」这件事，在页面上直接看得见 ——
- * 拿不到就说明登录态没打通，而不是靠人去翻 Network 面板。
+ * 数据全部来自对当前登录人**已经做过权限过滤**的只读接口，不暴露任何管理数据。
  */
+const router = useRouter()
+const user = useUserStore()
 
-const probes = ref([])
-const loading = ref(false)
-const checkedAt = ref('')
+const today = (() => {
+  const d = new Date()
+  const week = ['日', '一', '二', '三', '四', '五', '六'][d.getDay()]
+  return `${d.getMonth() + 1} 月 ${d.getDate()} 日 星期${week}`
+})()
 
-async function probe(name, path, note, withAuth = false) {
-  const traceId = newTraceId()
-  const started = performance.now()
-  const headers = { 'X-Trace-Id': traceId }
-  if (withAuth) {
-    const token = getToken()
-    if (token) headers.Authorization = `Bearer ${token}`
+const kbTotal = ref(null)
+const sessionTotal = ref(null)
+const aiConfigured = ref(false)
+const loaded = ref(false)
+
+const isAdmin = computed(() => user.isAdmin)
+const displayRoles = computed(() =>
+  (user.roles || []).map((r) => (r === 'KB_ADMIN' ? '知识库管理员' : r)).join('、') || '普通用户')
+
+onMounted(async () => {
+  // 首页的数据卡是"锦上添花"，任何一张拿不到都不该把首页打成错误页
+  try {
+    const kbs = await kbApi.page({ pageNum: 1, pageSize: 5 })
+    kbTotal.value = typeof kbs?.total === 'number' ? kbs.total : 0
+  } catch {
+    kbTotal.value = null
   }
   try {
-    const res = await fetch(path, { headers })
-    const text = await res.text()
-    let body
-    try {
-      body = JSON.parse(text)
-    } catch {
-      body = text
-    }
-    const responseTraceId = res.headers.get('X-Trace-Id')
-    return {
-      name,
-      path,
-      note,
-      ok: res.ok,
-      status: res.status,
-      sentTraceId: traceId,
-      responseTraceId,
-      // 响应头 == 前端发的那个 -> 链路没断
-      traceIdMatched: responseTraceId === traceId,
-      elapsedMs: Math.round(performance.now() - started),
-      body,
-    }
-  } catch (e) {
-    return {
-      name,
-      path,
-      note,
-      ok: false,
-      status: null,
-      sentTraceId: traceId,
-      responseTraceId: null,
-      traceIdMatched: false,
-      elapsedMs: Math.round(performance.now() - started),
-      error: e?.message || String(e),
-    }
+    const sessions = await chatApi.sessions({ pageNum: 1, pageSize: 5 })
+    sessionTotal.value = typeof sessions?.total === 'number' ? sessions.total : 0
+  } catch {
+    sessionTotal.value = null
   }
+  try {
+    const cfg = await aiConfigApi.get()
+    // 后端返回「已配置过」= 有 chatModel 且有 Key（hasApiKey 为 true）
+    aiConfigured.value = Boolean(cfg?.chatModel && cfg?.hasApiKey)
+  } catch {
+    aiConfigured.value = false
+  }
+  loaded.value = true
+})
+
+function go(name) {
+  router.push({ name })
 }
-
-async function check() {
-  loading.value = true
-  probes.value = await Promise.all([
-    probe('后端自检', '/api/health', '免鉴权的存活探针'),
-    probe('健康检查', '/actuator/health', 'Spring Boot Actuator，db 挂了这里会变 DOWN'),
-    probe('当前登录人', '/api/auth/me', '带上 token 调一次；200 说明登录态真的打通了', true),
-  ])
-  checkedAt.value = new Date().toLocaleTimeString('zh-CN')
-  loading.value = false
-}
-
-onMounted(check)
-
-const pretty = (v) => JSON.stringify(v, null, 2)
-
-const capabilityRows = computed(() => [
-  { item: 'traceId 全链路（响应头 + 响应体 + 日志 MDC）', state: '已实现', detail: 'TraceIdFilter' },
-  { item: 'MyBatis-Plus 分页拦截器', state: '已实现', detail: 'MybatisPlusConfig，上限 500 条且超限静默截断' },
-  { item: '全局异常处理 + 统一返回体', state: '已实现', detail: 'Result / GlobalExceptionHandler' },
-  { item: '业务表与数据库迁移', state: '已实现', detail: 'Flyway V1~V5：10 张业务表 + 部门/用户种子；V5 建 user_ai_config（唯一没有 deleted 列的表）' },
-  { item: '鉴权（JWT / Spring Security）', state: '已实现', detail: 'security/ 包，登录/退出/当前用户/自助改密；退出、改角色、改部门、禁用都会作废旧 token' },
-  { item: '用户与部门管理', state: '已实现', detail: 'modules/user，写接口需 KB_ADMIN；前端有管理页（用户列表 / 新建 / 编辑 / 禁用 / 重置密码 + 部门树）' },
-  { item: '知识库与授权', state: '已实现', detail: 'modules/kb：列表/详情/新建/编辑/删除（含 force 级联）+ 批量授权/名单/取消；前端 /kb 页已接（详情抽屉、授权弹窗、两段式删除、按 myPermLevel 显示按钮）。注意**没有移动接口**，知识库没有父子层级' },
-  { item: '文档元数据接口 /api/doc', state: '已实现', detail: '五个：列表 / 详情 / 状态（ETag+304）/ 删除 / 重建索引。**上传与下载地址没做**（对象存储还没定），不占位' },
-  { item: '会话与检索调试', state: '已实现', detail: 'modules/chat：会话四件套 + POST /api/ai/retrieve；前端 /chat 页已接' },
-  { item: '统计看板 GET /api/kb/stats', state: '已实现', detail: 'modules/kb §3.3.6，七个字段；**前端页面还没做**（接口是通的，页面还没接）' },
-  { item: '每用户 AI 配置', state: '已实现', detail: 'modules/aiconfig：读/保存/清空 Key/测试连接四个接口，Key 加密入库、响应只回打码值；前端「我的 AI 设置」页已接（左侧菜单）' },
-  { item: 'AI 问答 POST /api/ai/chat（SSE）', state: '未实现', detail: 'Java → Python 的 SSE 透传还没写，调它是 404 + code=10004' },
-  { item: 'kb-ai（Python AI 服务）', state: '未实现', detail: '目录还没建 —— 所以检索与问答现在都落不到向量层，配好 Key 也只是「能连上供应商」' },
-])
 </script>
 
 <template>
-  <div>
-    <div class="toolbar">
-      <h2 class="title">概览</h2>
-      <div class="spacer" />
-      <span v-if="checkedAt" class="muted">检测于 {{ checkedAt }}</span>
-      <el-button :loading="loading" @click="check">
-        <el-icon><Refresh /></el-icon>
-        <span>重新检测</span>
-      </el-button>
+  <div class="home">
+    <div class="hero home-hero">
+      <h2 class="greeting">你好，{{ user.displayName || user.username }}</h2>
+      <p class="muted">
+        今天是 {{ today }} · 你的角色：{{ displayRoles }}
+        <el-tag v-if="isAdmin" size="small" type="warning" effect="plain" style="margin-left: 6px">KB_ADMIN</el-tag>
+      </p>
+      <p class="hint">
+        在这里，你可以直接向公司的知识库提问（含你在的部门能看的内容），
+        也可以自己维护有权限的知识库与文档。不会用的地方点着看就行，改不坏数据。
+      </p>
     </div>
 
     <el-alert
-      v-if="probes.length && probes.every((p) => !p.ok)"
-      type="error"
+      v-if="loaded && !aiConfigured"
+      type="info"
       show-icon
       :closable="false"
-      title="后端没连上"
-      description="先确认 kb-java 起来了：cmd 里跑 kb-java/run-dev.cmd，或 IDEA 里跑 KbApplication，端口 8081。"
-      style="margin-bottom: 16px"
-    />
+      class="config-hint"
+      title="问答前先配一次模型，各账号独立，配完永久有效"
+    >
+      <template #default>
+        <el-button link type="primary" @click="go('ai-settings')">去「我的 AI 设置」配置</el-button>
+      </template>
+    </el-alert>
 
-    <el-row :gutter="16">
-      <el-col v-for="p in probes" :key="p.path" :xs="24" :md="12">
-        <el-card shadow="never" class="probe-card">
-          <template #header>
-            <div class="probe-header">
-              <div>
-                <strong>{{ p.name }}</strong>
-                <span class="muted mono">{{ p.path }}</span>
-              </div>
-              <el-tag :type="p.ok ? 'success' : 'danger'" size="small" effect="dark">
-                {{ p.status ?? '连接失败' }}
-              </el-tag>
-            </div>
-          </template>
-
-          <dl class="kv">
-            <dt>耗时</dt>
-            <dd>{{ p.elapsedMs }} ms</dd>
-            <dt>前端发送</dt>
-            <dd class="mono">{{ p.sentTraceId }}</dd>
-            <dt>响应头返回</dt>
-            <dd class="mono">{{ p.responseTraceId ?? '（无）' }}</dd>
-            <dt>链路一致</dt>
-            <dd>
-              <el-tag :type="p.traceIdMatched ? 'success' : 'warning'" size="small">
-                {{ p.traceIdMatched ? '一致' : '不一致 / 拿不到' }}
-              </el-tag>
-            </dd>
-          </dl>
-
-          <p class="muted note">{{ p.note }}</p>
-          <pre class="json">{{ p.error ? p.error : pretty(p.body) }}</pre>
+    <el-row :gutter="16" class="stat-row">
+      <el-col :xs="24" :sm="8">
+        <el-card shadow="never" class="stat-card stat-kb" @click="go('kb')">
+          <div class="stat-num">{{ kbTotal === null ? '—' : kbTotal }}</div>
+          <div class="stat-label">我能看到的知识库</div>
+        </el-card>
+      </el-col>
+      <el-col :xs="24" :sm="8">
+        <el-card shadow="never" class="stat-card stat-session" @click="go('chat')">
+          <div class="stat-num">{{ sessionTotal === null ? '—' : sessionTotal }}</div>
+          <div class="stat-label">我的历史会话</div>
+        </el-card>
+      </el-col>
+      <el-col :xs="24" :sm="8">
+        <el-card shadow="never" class="stat-card" @click="go('ai-settings')">
+          <div class="stat-num">
+            <el-tag :type="aiConfigured ? 'success' : 'warning'" size="small" effect="light">
+              {{ aiConfigured ? '已配置' : '未配置' }}
+            </el-tag>
+          </div>
+          <div class="stat-label">我的 AI 模型</div>
         </el-card>
       </el-col>
     </el-row>
 
-    <el-card shadow="never" class="cap-card">
-      <template #header><strong>骨架能力清单</strong></template>
-      <el-table :data="capabilityRows" size="small" :show-header="true">
-        <el-table-column prop="item" label="能力" min-width="240" />
-        <el-table-column prop="state" label="状态" width="100">
-          <template #default="{ row }">
-            <el-tag :type="row.state === '已实现' ? 'success' : 'info'" size="small">
-              {{ row.state }}
-            </el-tag>
-          </template>
-        </el-table-column>
-        <el-table-column prop="detail" label="说明" min-width="280" />
-      </el-table>
-      <p class="muted foot">
-        这张表就是当前后端的真实进度。写业务页面之前先看它一眼，别把「后端没实现」当成前端 bug 调。
-      </p>
+    <el-card shadow="never" class="entry-card">
+      <template #header><strong>快捷入口</strong></template>
+      <div class="entries">
+        <div class="entry entry-chat" @click="go('chat')">
+          <el-icon><ChatDotRound /></el-icon>
+          <div class="entry-body">
+            <div class="entry-title">智能问答</div>
+            <div class="entry-sub muted">向公司知识库提问，答案带引用</div>
+          </div>
+        </div>
+        <div class="entry entry-docs" @click="go('docs')">
+          <el-icon><Document /></el-icon>
+          <div class="entry-body">
+            <div class="entry-title">文档</div>
+            <div class="entry-sub muted">浏览与下载你有权限看到的文档</div>
+          </div>
+        </div>
+        <div class="entry entry-kb" @click="go('kb')">
+          <el-icon><Collection /></el-icon>
+          <div class="entry-body">
+            <div class="entry-title">知识库</div>
+            <div class="entry-sub muted">建库、传文档、授权给部门</div>
+          </div>
+        </div>
+        <div v-if="isAdmin" class="entry entry-status" @click="go('system-status')">
+          <el-icon><Monitor /></el-icon>
+          <div class="entry-body">
+            <div class="entry-title">系统自检</div>
+            <div class="entry-sub muted">连通性探针与平台进度清单（管理员）</div>
+          </div>
+        </div>
+      </div>
     </el-card>
   </div>
 </template>
 
 <style scoped>
-.title {
-  margin: 0;
-  font-size: 18px;
-}
-
-.probe-card {
+.hero {
   margin-bottom: 16px;
 }
 
-.probe-header {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
+.greeting {
+  margin: 0 0 6px;
+  font-size: 22px;
 }
 
-.probe-header .mono {
-  margin-left: 8px;
-  font-size: 12px;
+.hint {
+  margin: 10px 0 0;
+  color: #606266;
+  line-height: 1.8;
 }
 
-.kv {
-  display: grid;
-  grid-template-columns: 88px 1fr;
-  gap: 6px 12px;
-  margin: 0 0 10px;
+.config-hint {
+  margin-bottom: 16px;
+}
+
+.stat-row {
+  margin-bottom: 16px;
+}
+
+.stat-card {
+  cursor: pointer;
+  text-align: center;
+  transition: box-shadow 0.15s ease;
+}
+
+.stat-card:hover {
+  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.08);
+}
+
+.stat-num {
+  font-size: 30px;
+  font-weight: 600;
+  line-height: 1.4;
+}
+
+.stat-label {
+  color: #909399;
   font-size: 13px;
 }
 
-.kv dt {
-  color: #909399;
+.entries {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(230px, 1fr));
+  gap: 12px;
 }
 
-.kv dd {
-  margin: 0;
-  word-break: break-all;
+.entry {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 14px;
+  border: 1px solid #ebeef5;
+  border-radius: 6px;
+  cursor: pointer;
+  transition: background 0.15s ease, border-color 0.15s ease;
 }
 
-.mono {
-  font-family: Consolas, Monaco, monospace;
-}
-
-.note {
-  margin: 0 0 8px;
-}
-
-.json {
-  max-height: 200px;
-  overflow: auto;
-  margin: 0;
-  padding: 10px;
+.entry:hover {
   background: #f5f7fa;
-  border-radius: 4px;
-  font-family: Consolas, Monaco, monospace;
+  border-color: #409eff;
+}
+
+.entry .el-icon {
+  font-size: 26px;
+  color: #409eff;
+}
+
+.entry-body {
+  min-width: 0;
+}
+
+.entry-title {
+  font-size: 15px;
+  font-weight: 600;
+}
+
+.entry-sub {
   font-size: 12px;
-  line-height: 1.6;
-  white-space: pre-wrap;
-  word-break: break-all;
-}
-
-.cap-card {
-  margin-top: 4px;
-}
-
-.foot {
-  margin: 12px 0 0;
+  margin-top: 2px;
 }
 </style>

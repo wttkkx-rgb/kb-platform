@@ -582,18 +582,20 @@ node tools/verify/ui_401.cjs
 > 第 4 条是它存在的理由：它是唯一能抓住「用户停在页面上不动、期间 token 过期」
 > 这个场景的用例。这个场景以前要等到下一次点菜单才被发现。
 
-### `ui_users.cjs` —— 用户管理页 + 部门管理页（41 条）
+### `ui_users.cjs` —— 用户/部门管理收口 + 首页门户 + 系统自检（46 条）
 
-这一轮改动的重点不是"接口通不通"，而是三件**只有真浏览器才验得了**的事，
+这一轮改动的重点不是"接口通不通"，而是几件**只有真浏览器才验得了**的事，
 所以断言全落在 DOM 和网络事件上：
 
-1. **写入口按角色出现/消失** —— 后端把 `@PreAuthorize` 打在 `UserController` 的**类**上，
-   非管理员连用户列表都读不到。`zhangsan` 必须看不到「用户管理」「部门管理」两个菜单、
-   直达 `/users`、`/depts` 都只看到"无权限"说明面板（2026-10-24 起部门页收口为管理员专属，
-   组织架构对普通员工不再可见）。
-2. **非管理员进 `/users`、`/depts` 时一个请求都不许发** —— 漏了 `if (!isAdmin) return` 的话，
+1. **管理入口按角色出现/消失** —— 后端把 `@PreAuthorize` 打在 `UserController` 的**类**上，
+   非管理员连用户列表都读不到。`zhangsan` 必须看不到「用户管理」「部门管理」「系统自检」
+   三个菜单、直达 `/users`、`/depts`、`/system-status` 都只看到"无权限"说明面板
+   （2026-10-24 起部门页与自检页收口为管理员专属，组织架构与自检信息对普通员工不再可见）。
+   同时 `zhangsan` 的 `/` 首页**是业务门户**（欢迎卡在、探针卡不在）。
+2. **非管理员进这三页时一个请求都不许发** —— 漏了 `if (!isAdmin) return` 的话，
    页面照样渲染"无权限"说明（DOM 断言还是绿的），但背后会打一条 403，
-   用户先看到红色报错 toast。所以必须同时卡**网络层**：零 `/api/users`、零 `/api/depts` 请求、零 403。
+   用户先看到红色报错 toast。所以必须同时卡**网络层**：零 `/api/users`、零 `/api/depts`、
+   零 `/api/health`、`/actuator` 请求、零 403。
 3. **新建用户的部门选择器真能选中** —— `el-tree-select` 的弹层 teleport 到 body，
    必须真鼠标事件，而且有个动画时序坑（见下面「维护提醒」）。
 
@@ -995,9 +997,9 @@ git checkout HEAD -- kb-web/src/api/http.js kb-web/src/router/index.js
   ①V3 种子里的 `admin`（`KB_ADMIN`）、`zhangsan` 还在且密码是 `admin123456`；
   ②V2 种子的部门树里有 `1001 技术部`（脚本内写死了要点这个节点）；
   ③`KB_NEW_USER` 账号**不在库里**（在就会直接退出，不写任何数据）；
-  ④路由与菜单类是 `.menu-users` / `.menu-depts`，页面钩子是 `.no-perm` /
-  `.btn-create-user` / `.btn-row-edit` / `.btn-row-disable` / `.btn-row-pwd` /
-  `.btn-create-dept` / `.dept-add-child` —— 改名了记得同步。
+  ④路由与菜单类是 `.menu-users` / `.menu-depts` / `.menu-system-status`，页面钩子是
+  `.no-perm` / `.btn-create-user` / `.btn-row-edit` / `.btn-row-disable` / `.btn-row-pwd` /
+  `.btn-create-dept` / `.dept-add-child` / `.home-hero` / `.probe-card` —— 改名了记得同步。
 - `ui_kb.cjs` 依赖六件事：
   ①`admin` / `zhangsan` 还在且密码是 `admin123456`；
   ②V2 部门树里有 `1001 技术部`（授权那一步要点这个节点）；
