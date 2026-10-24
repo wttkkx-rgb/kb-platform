@@ -1120,3 +1120,14 @@ netstat -ano | findstr :8092        # 不该有输出
 另外 `user_ai_config` 的靶子是**真账号的行**（`admin`/`zhangsan`/`lisi`），
 所以万一脚本中途被强杀，下次跑之前先手工清一次：
 `DELETE FROM kb_platform.user_ai_config;`（这张表没有种子数据，清空是安全的）。
+
+## CI（2026-10-24 起）
+
+`.github/workflows/ci.yml`：push 到 `main` / 开 PR 自动跑三个 job（并行）——
+**kb-java** `mvn test`（H2 全量约 550 条，不依赖 MySQL）、**kb-ai** `pytest`、
+**kb-web** `npm ci + build`。三件套都刻意离线可跑（H2 / sqlite / StubHttpServer /
+mock 上游），所以 CI 里**不**起 MySQL/Ollama/nginx。
+
+真正的"双服务接缝"（上传→解析→回调→检索）在 CI 里跑不了 —— 那部分靠本地
+`doc_upload.py` 52 条真机验收。**分工：CI 管"改过就不该绿的东西"，真机脚本管
+"只有两台服务都在时才有的行为"。**
