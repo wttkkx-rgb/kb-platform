@@ -160,12 +160,13 @@ function scrollToEnd() {
       </div>
 
       <template v-for="(m, i) in messages" :key="i">
-        <div v-if="m.kind === 'q'" class="turn turn-q">
-          <div class="block-title">我的问题</div>
-          <div class="question-text">{{ m.text }}</div>
+        <!-- QQ 风格：我的问题靠右、蓝底白字气泡；回答靠左、浅灰底气泡 -->
+        <div v-if="m.kind === 'q'" class="row right">
+          <div class="bubble bubble-q">{{ m.text }}</div>
         </div>
 
-        <div v-else class="turn turn-a">
+        <div v-else class="row left">
+          <div class="bubble bubble-a">
           <div v-if="m.stages.length" class="stages">
             <el-tag v-for="(s, j) in m.stages" :key="j" size="small" type="info" effect="plain">
               {{ s }}
@@ -221,6 +222,7 @@ function scrollToEnd() {
             <span v-if="m.latencyMs != null">耗时 {{ m.latencyMs }} ms</span>
             <span class="mono">traceId {{ m.traceId }}</span>
           </div>
+          </div>
         </div>
       </template>
     </div>
@@ -269,20 +271,38 @@ function scrollToEnd() {
   text-align: center;
 }
 
-.turn {
-  padding-bottom: 14px;
-}
-
-.turn-q {
+/* ---- QQ 风格消息行：问题右蓝气泡、回答左灰气泡 ---- */
+.row {
+  display: flex;
   margin-top: 12px;
-  border-top: 1px dashed #ebeef5;
-  padding-top: 12px;
 }
 
-.turn-q:first-child {
-  margin-top: 0;
-  border-top: none;
-  padding-top: 0;
+.row.right {
+  justify-content: flex-end;
+}
+
+.row.left {
+  justify-content: flex-start;
+}
+
+.bubble {
+  max-width: 76%;
+  border-radius: 10px;
+  padding: 10px 14px;
+  line-height: 1.7;
+}
+
+.bubble-q {
+  background: #409eff;
+  color: #fff;
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
+.bubble-a {
+  background: #f7f8fa;
+  border: 1px solid #e4e7ed;
+  color: #303133;
 }
 
 .stages {
@@ -318,8 +338,7 @@ function scrollToEnd() {
   font-family: Consolas, Monaco, monospace;
 }
 
-.answer,
-.question-text {
+.answer {
   margin-top: 12px;
   line-height: 1.9;
   white-space: pre-wrap;
