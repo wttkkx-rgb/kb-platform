@@ -59,6 +59,12 @@ AUTO_FALLBACK_MODE = "bm25"
 #: 它决定了"第 1 名比第 2 名多值多少分"，值越小越看重头部。
 RRF_K = 60
 
+#: `enableRerank=true` 时粗排进精排池的大小。契约 §3.5.1 写的是"粗排 50 → 精排 5"；
+#: 这里按 top_k 放大、下限 50 —— 精排池太小会重蹈"只取 top_k 时另一条通道的好片段
+#: 直接出局"的覆辙（见 `_wide` 的同款理由）。
+RERANK_POOL_FACTOR = 6
+RERANK_POOL_MIN = 50
+
 
 @dataclass(frozen=True)
 class SearchResult:
@@ -137,10 +143,15 @@ def search(
     bm25_rank: list[str] = []
     vector_rank: list[str] = []
 
+    # 精排池：enable_rerank 时粗排要吐出一批候选供精排重排（契约"粗排 50 → 精排 5"），
+    # 不用精排时粗排直接吐 top_k。
+    coarse_limit = _rerank_pool_size(top_k) if enable_rerank else top_k
+    channel_limit = max(_wide(top_k), coarse_limit)
+
     if normalized_mode in ("bm25", "hybrid") and rows:
         index = bm25.load_index(rows, settings)
         if index is not None:
-            pairs = index.top(question, _wide(top_k))
+            pairs = index.top(question, channel_limit)
             bm25_rank = [segment_id for segment_id, _ in pairs]
             bm25_scores = {segment_id: score for segment_id, score in pairs}
 
@@ -150,24 +161,25 @@ def search(
         # §4.2 禁止的"先全量检索再过滤"。`vector_store.rank` 只挑 `vector`
         # 非空的切片（embedding 未配置时期建的就没有向量），自动跳过。
         query_vector = provider.embed_query(question)
-        pairs = vector_store.rank(rows, query_vector, _wide(top_k))
+        pairs = vector_store.rank(rows, query_vector, channel_limit)
         vector_rank = [segment_id for segment_id, _ in pairs]
         vector_scores = {segment_id: score for segment_id, score in pairs}
 
-    ranked = _merge(normalized_mode, bm25_rank, vector_rank, bm25_scores, vector_scores, top_k)
+    ranked = _merge(normalized_mode, bm25_rank, vector_rank, bm25_scores, vector_scores, coarse_limit)
+
+    rerank_scores: dict[str, float] = {}
+    if enable_rerank:
+        ranked, rerank_scores = _rerank(normalized_mode, provider, rows, question, ranked)
+        ranked = ranked[:top_k]
+
     segments = [
-        _to_segment(by_id[segment_id], score, bm25_scores.get(segment_id), vector_scores.get(segment_id), None)
+        _to_segment(
+            by_id[segment_id], score, bm25_scores.get(segment_id),
+            vector_scores.get(segment_id), rerank_scores.get(segment_id),
+        )
         for segment_id, score in ranked
         if segment_id in by_id
     ]
-
-    if enable_rerank:
-        # 精排需要 rerank 模型（本轮没有）。**不假装做过** —— rerankScore 保持 null，
-        # 只记一条 WARN。选 WARN 而不是 400 是因为精排属于可选增强：
-        # 报错会让 Java 的检索调试页一勾选就失败，而排序其实仍然是可用的（只是没精排）。
-        logger.warning(
-            "enableRerank=true 但本服务未接精排模型，rerankScore 将为 null traceId=%s", tracing.current()
-        )
 
     return SearchResult(
         segments=segments,
@@ -175,6 +187,76 @@ def search(
         mode=normalized_mode,
         cost_ms=_elapsed_ms(started),
     )
+
+
+# ------------------------------------------------------------------ 精排（rerank）
+
+def _rerank_pool_size(top_k: int) -> int:
+    """精排池大小：{@value #RERANK_POOL_MIN} 与 top_k 的 {@value #RERANK_POOL_FACTOR} 倍取大。
+
+    契约 §3.6.5 的"粗排 50 → 精排 5"是固定的 50；这里把池子放开到至少 50，
+    是给"topK 被调用方调大"留的余量 —— 池子比粗排结果还小的时候精排无从谈起。
+    """
+    return max(top_k * RERANK_POOL_FACTOR, RERANK_POOL_MIN)
+
+
+def _rerank(
+    mode: str,
+    provider: EmbeddingProvider,
+    rows: Sequence[Any],
+    question: str,
+    coarse: list[tuple[str, float]],
+) -> tuple[list[tuple[str, float]], dict[str, float]]:
+    """对粗排进池的候选做**余弦重排**，返回 `(新排序, {segment_id: rerank 分})`。
+
+    【这是"精排"吗 —— 诚实边界】
+    真·交叉编码器（cross-encoder）把「问题 + 段落」拼成一条输入、由专门训练的
+    rerank 模型打相关分；它需要 torch / onnx 那样的重依赖，本服务刻意不引
+    （见 requirements.txt 头注）。这里用的是已有 embedding 模型对 query 与候选块
+    **独立编码再算余弦**：独立的语义打分能把"BM25 词面命中、语义无关"的候选
+    踢下去 —— 比 RRF 更贴近语义相关性，但**弱于交叉编码器**。
+    这个边界写在这里并在 README 标注，不假装自己做了 cross-encoder。
+
+    【为什么 hybrid 也要重算一遍而不是复用 vector_scores】
+    精排池是两条通道融合后的集合，其成员不一定都在 vector_rank 里出现过
+    （BM25 独有命中的候选没有向量分）。对池内候选统一算一次余弦，才能保证
+    每个候选都有可比的分。候选块没有向量（embedding 未配置时期建的）时拿不到
+    余弦，垫到末尾 —— 有分可比的优先，无分的不是"不该进结果"。
+    """
+    if mode == "bm25" and not provider.configured:
+        # bm25 是纯关键词通道，独立的精排依赖 embedding 能力。
+        # 与"点名的能力没有就 503"不同：enableRerank 是可选增强（§3.6.5），
+        # 精排不了时排序仍可用 —— 记 WARN、rerankScore 保持 null，不报错。
+        logger.warning(
+            "enableRerank=true 但当前 embedding 未配置（mode=bm25），"
+            "rerankScore 将为 null traceId=%s", tracing.current(),
+        )
+        return coarse, {}
+
+    if not coarse:
+        return coarse, {}
+
+    pool_ids = {segment_id for segment_id, _ in coarse}
+    pool_rows = [row for row in rows if row["segment_id"] in pool_ids]
+    if not pool_rows:
+        return coarse, {}
+
+    # 精排对候选块做一次独立余弦（openai 兼容 provider 也会把 [query, chunk]
+    # 同时编码 —— provider 实现里 embed_query 与 embed_documents 通常同一个模型）。
+    query_vector = provider.embed_query(question)
+    scored = dict(vector_store.rank(pool_rows, query_vector, len(pool_rows)))
+
+    reranked: list[tuple[str, float]] = []
+    for segment_id, _ in coarse:
+        if segment_id in scored:
+            reranked.append((segment_id, scored.get(segment_id, 0.0)))
+    reranked.sort(key=lambda item: (-item[1], item[0]))
+    # 无向量的候选垫底，保持粗排相对次序
+    for segment_id, _ in coarse:
+        if segment_id not in scored:
+            reranked.append((segment_id, 0.0))
+
+    return reranked, scored
 
 
 # ------------------------------------------------------------------ 检索通道合并

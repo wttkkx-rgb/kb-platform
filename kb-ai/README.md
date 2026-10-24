@@ -108,8 +108,14 @@ tools/              mutate_purge.py / mutate_segment.py / mutate_embedding.py：
 "没有的能力就报错、不降级"约束的是**显式点名**的情形，两者不冲突。
 判据见 `tools/verify/chat_stream.py` 的 B-0 与 E-19。
 
-`enableRerank=true` 只记一条 WARN、`rerankScore` 保持 `null`：精排是可选增强，
-报错会让检索调试页一勾选就失败。
+`enableRerank=true` 时（2026-10-24 起已实现）：粗排先进一个 ≥50 的精排池
+（`RERANK_POOL_FACTOR`/`RERANK_POOL_MIN`），再对池内候选做 **query×候选块的独立余弦重排**，
+`rerankScore` 如实填、最终排序按它走；候选块没有向量（embedding 未配置时期建的）垫底、
+分保持 `null`。没有 embedding 能力时仍是可选增强：不报错、`rerankScore` 保持 `null` 并记 WARN。
+**诚实边界：这不是交叉编码器（cross-encoder）精排** —— 交叉编码器要专门的重排模型
+（torch/onnx 级依赖，requirements 刻意不引）；余弦重排能把"词面命中、语义无关"的候选
+踢下去，但区分度弱于真正的 cross-encoder。要上 cross-encoder 时再引入模型，
+`_rerank` 就是这个扩展点。行为约定见 `tests/test_rerank.py`（4 条，含"RRF 冠军被翻案"）。
 
 ### `POST /ai/chat`（§4.3 → §3.6.5 的 SSE 事件流）
 
@@ -384,7 +390,7 @@ export KB_AI_EMBEDDING_BASE_URL=http://127.0.0.1:11434/v1
 | **开流前失败时检索日志 `hit` 记 0** | Java 一帧都没收到，不知道有没有召回；统计看板会把这种轮次算成"未命中"，**系统性低估命中率** | 有模型之后这种轮次会很少；真要修得让 kb-ai 在 503 的响应头/体里回传候选数 |
 | 没有 OCR | 扫描件解析出 0 正文 → 422 而不是"就绪却搜不到" | 需要扫描件时 |
 | ~~没有 embedding / 向量检索~~ | **已接入（2026-10-23）**：`openai` provider 走 Ollama `qwen3-embedding:4b`，`vector`/`hybrid`/`auto` 都可用 | 已闭环。换别的 provider 见「接入 embedding」 |
-| 没有精排 | `enableRerank=true` 时 `rerankScore` 恒为 `null` | 需要精排时 |
+| ~~没有精排~~ | **已补（2026-10-24）**：`enableRerank=true` 时粗排池（≥50）→ 候选**余弦重排**，`rerankScore` 有值、排序按它走。**非交叉编码器**（无 torch/onnx），区分度弱于真 cross-encoder | 想要 cross-encoder 级区分度时，在 `_rerank` 处接入重排模型 |
 | ~~语义级 `grade` 未实现~~ | 已补一半：模型自己说「未找到相关依据」且没有引用 → 记拒答（2026-10-23）。**仍然判不出**"模型编了个带 `[1]` 的假答案" | 真要做需要一次独立的结构化调用，只让它回答"依据是否充分" |
 | **`route` 节点未实现** | 永远走检索（与 §3.6.5 的默认一致，但"闲聊类问题也要检索一轮"） | 需要省这份开销时 |
 | **`ApiError`（400 / 503 等）不打日志** | 拿 traceId 去 grep kb-ai 日志**一无所获**，只能看 Java 侧 `AiFallbackHandler` 记的片断 | 待定 —— 它会同时影响已提交的 `retrieve` 路径，所以不在这轮顺手改 |
