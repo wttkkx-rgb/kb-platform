@@ -62,11 +62,13 @@ public interface ChatSessionService {
     /**
      * 问答时"不传 {@code sessionId} 就新建会话"（§3.6.5 的请求体说明）。
      *
-     * <p>标题先落默认值「新会话」——§3.6.1 说的"首轮问答后自动改写为问题摘要"是**另一件事**，
-     * 改写规则还没定（见 {@code ChatProxyService} 的类注释），不在这里顺手实现。
+     * <p><b>标题取首问前 20 个字</b>（2026-10-24 定，替代原「新会话」默认值）：
+     * 会话列表里每个会话该一眼认出"聊的是什么"，而不是一排同名「新会话」。
+     * 换行/连续空白折叠成单空格、超 20 字截断（与前端 ChatView 的 {@code q.slice(0, 20)} 同口径）。
      *
-     * @param kbIds 会话限定的知识库，可为 null（= 不限）。这里只做格式归一化，
-     *              权限交集留到提问时做（§3.6.1 明确如此）
+     * @param kbIds    会话限定的知识库，可为 null（= 不限）。这里只做格式归一化，
+     *                 权限交集留到提问时做（§3.6.1 明确如此）
+     * @param question 首问原文；为空白时落默认标题「新会话」
      */
-    ChatSession createForChat(List<String> kbIds);
+    ChatSession createForChat(List<String> kbIds, String question);
 }

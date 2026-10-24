@@ -465,7 +465,7 @@ class ChatStreamApiWebTest {
     }
 
     @Test
-    @DisplayName("不传 sessionId → 新建会话，且下发给 Python 的 sessionId 就是新建的那个")
+    @DisplayName("不传 sessionId → 新建会话，且标题 = 首问前 20 字；下发给 Python 的 sessionId 就是新建的那个")
     void sessionIsCreatedWhenAbsent() throws Exception {
         long before = sessionCount();
 
@@ -479,7 +479,21 @@ class ChatStreamApiWebTest {
         Map<String, Object> session = jdbc.queryForMap(
                 "SELECT * FROM chat_session WHERE id = ?", Long.valueOf(newSessionId));
         assertThat(((Number) session.get("user_id")).longValue()).isEqualTo(USER_ZHANGSAN);
-        assertThat(session.get("title")).isEqualTo("新会话");
+        // 2026-10-24 起标题不再是「新会话」，而是首问原文的前 20 字
+        assertThat(session.get("title")).isEqualTo("年假有多少天？");
+    }
+
+    @Test
+    @DisplayName("问答自建会话的标题：长问题截到 20 字、换行折叠成空格")
+    void autoSessionTitleIsTruncatedPreview() throws Exception {
+        String longQuestion = "一二三四五六七八九十一二三四五六七八九十一二三四五六七八九十尾巴被截掉";
+        TestHttp.Resp r = chat(questionBody(longQuestion), zhangsan);
+        assertThat(r.status()).as(r.body()).isEqualTo(200);
+        String newSessionId = firstMatch(r.body(), SESSION_ID);
+        Map<String, Object> session = jdbc.queryForMap(
+                "SELECT title FROM chat_session WHERE id = ?", Long.valueOf(newSessionId));
+        assertThat(session.get("title")).isEqualTo("一二三四五六七八九十一二三四五六七八九十");
+        assertThat(session.get("title").toString()).hasSize(20);
     }
 
     @Test

@@ -210,7 +210,8 @@ public class ChatStreamServiceImpl implements ChatStreamService {
     /** 不传 {@code sessionId} 就新建（§3.6.5），传了则必须是我的会话 */
     private ChatSession resolveSession(ChatReq req) {
         if (!StringUtils.hasText(req.getSessionId())) {
-            return chatSessionService.createForChat(req.getKbIds());
+            // 标题取首问前 20 字 —— 会话列表别一排「新会话」（2026-10-24 定）
+            return chatSessionService.createForChat(req.getKbIds(), req.getQuestion());
         }
         return chatSessionService.requireOwned(IdUtils.parseLong(req.getSessionId(), "会话 ID"));
     }

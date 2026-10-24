@@ -61,6 +61,12 @@ import java.util.Objects;
 @RequiredArgsConstructor
 public class ChatSessionServiceImpl implements ChatSessionService {
 
+    /**
+     * 问答自建会话的标题预览长度：首问前 20 个字。
+     * 与前端 ChatView 的 {@code q.slice(0, 20)} 同口径（两个值改了其中一个必须改另一个）。
+     */
+    static final int TITLE_PREVIEW_LENGTH = 20;
+
     private final ChatSessionMapper chatSessionMapper;
     private final ChatMessageMapper chatMessageMapper;
     private final ChatJsonCodec jsonCodec;
@@ -142,22 +148,38 @@ public class ChatSessionServiceImpl implements ChatSessionService {
     }
 
     @Override
-    public ChatSession createForChat(List<String> kbIds) {
+    public ChatSession createForChat(List<String> kbIds, String question) {
         LoginUser current = UserContext.require();
 
         ChatSession session = new ChatSession();
         session.setUserId(current.id());
-        // 标题先落默认值。§3.6.1 的"首轮问答后自动改写为问题摘要"是独立的一件事，
-        // 改写规则还没定，不在这里顺手实现（见 ChatProxyService 的类注释）。
-        session.setTitle(ChatSession.DEFAULT_TITLE);
+        // 标题 = 首问前 20 字（2026-10-24 定）：会话列表要能一眼认出每个会话，
+        // 而不是一排「新会话」。详见 titleFromQuestion。
+        session.setTitle(titleFromQuestion(question));
         session.setKbIds(jsonCodec.writeStringArray(normalizeKbIds(kbIds)));
         chatSessionMapper.insert(session);
 
         // 不回读 createdAt：问答这条路径拿不到它也没关系（响应是 SSE，不是会话 DTO），
         // 少一次主键查询。id 由 MyBatis-Plus 的雪花生成器在 insert 时回填。
-        log.info("问答新建会话 sessionId={} userId={} 限定库={}",
-                session.getId(), current.id(), session.getKbIds());
+        log.info("问答新建会话 sessionId={} userId={} title={} 限定库={}",
+                session.getId(), current.id(), session.getTitle(), session.getKbIds());
         return session;
+    }
+
+    /**
+     * 问答自建会话的标题：首问前 {@value #TITLE_PREVIEW_LENGTH} 个字。
+     *
+     * <p><b>与前端 ChatView 的 {@code q.slice(0, 20)} 同口径</b>——前端在拿到 start 事件前
+     * 先用问题文字顶着标题显示，两边截断长度不一致会出现"列表里和标题栏显示的字数不一样"。
+     * 换行/连续空白折叠成单空格（问句跨行时标题不该在中间断行）；空白问题落默认标题。
+     */
+    private String titleFromQuestion(String question) {
+        String compact = question == null ? "" : question.replaceAll("\\s+", " ").trim();
+        if (compact.isEmpty()) {
+            return ChatSession.DEFAULT_TITLE;
+        }
+        return compact.length() > TITLE_PREVIEW_LENGTH
+                ? compact.substring(0, TITLE_PREVIEW_LENGTH) : compact;
     }
 
     /**
