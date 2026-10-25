@@ -14,23 +14,76 @@ import { aiConfigApi } from '@/api'
  *  1. **Key 输入框永远是空的。** 后端只回打码值（`sk-****3f2a`），明文谁都拿不到。
  *     所以保存时"这个框是空的"= 不改（不是清空）；要清空得点旁边的按钮。
  *     千万不要把 apiKeyHint 回填进这个框 —— 那会把星号串当成新 Key 存起来。
- *  2. **模型清单来自「测试连接」。** 后端拿这份配置去真打一次上游 `GET /models`，
- *     把 id 列表带回来。这也是为什么顺序上应该"先测再存"：还没保存也能测
- *     （请求体里的值优先于库里的），不会把一个可能是错的 Key 落库。
+ *  2. **模型清单有两层来源。** 选供应商时先带出内置的「该供应商对话模型」清单
+ *     （2026-10-25 加，免去手打）；点「测试连接」则拿这份配置去真打一次上游
+ *     `GET /models`，用**账号实际可用**的清单覆盖它（embedding / 语音等非对话模型会被过滤）。
+ *     顺序上仍建议"先测再存"：还没保存也能测（请求体里的值优先于库里的），
+ *     不会把一个可能是错的 Key 落库。
  *  3. **"测试连接"打的是 /models，不代表你选的模型一定可用。** 上游没有 /models 端点
  *     会返回 40005，那说的是"地址不对"，不是"Key 无效" —— 别照着提示去换 Key。
  */
 
-/** 供应商预设。**只影响"把哪段地址填进 baseUrl"**，后端不按它分支（只校验 slug 形状）。 */
+/**
+ * 供应商预设。**只影响"把哪段地址填进 baseUrl"和"默认给哪些模型"**，
+ * 后端不按它分支（只校验 slug 形状）。
+ *
+ * `models` 是**该供应商当前在用的对话模型**（2026-10-25 整理，只收文本对话；
+ * embedding / rerank / 语音 / 画图这类会在聊天里 400 的模型一律不放）。
+ * 它只是"省得手打"的清单，不保证账号下都有权限 ——
+ * 点「测试连接」会用你的 Key 真打一次 `/models`，用账号实际可用的清单覆盖它。
+ */
 const PROVIDERS = [
-  { value: 'deepseek', label: 'DeepSeek', baseUrl: 'https://api.deepseek.com/v1' },
-  { value: 'openai', label: 'OpenAI', baseUrl: 'https://api.openai.com/v1' },
-  { value: 'dashscope', label: '通义千问（DashScope 兼容模式）', baseUrl: 'https://dashscope.aliyuncs.com/compatible-mode/v1' },
-  { value: 'moonshot', label: 'Moonshot（Kimi）', baseUrl: 'https://api.moonshot.cn/v1' },
-  { value: 'zhipu', label: '智谱 GLM', baseUrl: 'https://open.bigmodel.cn/api/paas/v4' },
-  { value: 'siliconflow', label: 'SiliconFlow', baseUrl: 'https://api.siliconflow.cn/v1' },
-  { value: 'custom', label: '自定义 / 自建网关', baseUrl: '' },
+  {
+    value: 'deepseek',
+    label: 'DeepSeek',
+    baseUrl: 'https://api.deepseek.com/v1',
+    models: ['deepseek-chat', 'deepseek-reasoner'],
+  },
+  {
+    value: 'openai',
+    label: 'OpenAI',
+    baseUrl: 'https://api.openai.com/v1',
+    models: ['gpt-5', 'gpt-5-mini', 'gpt-4.1', 'gpt-4.1-mini', 'gpt-4o', 'gpt-4o-mini', 'o3'],
+  },
+  {
+    value: 'dashscope',
+    label: '通义千问（DashScope 兼容模式）',
+    baseUrl: 'https://dashscope.aliyuncs.com/compatible-mode/v1',
+    models: ['qwen-max', 'qwen-plus', 'qwen-turbo', 'qwen-long', 'qwen3-max'],
+  },
+  {
+    value: 'moonshot',
+    label: 'Moonshot（Kimi）',
+    baseUrl: 'https://api.moonshot.cn/v1',
+    models: ['kimi-latest', 'kimi-k2-0905-preview', 'moonshot-v1-128k', 'moonshot-v1-32k', 'moonshot-v1-8k'],
+  },
+  {
+    value: 'zhipu',
+    label: '智谱 GLM',
+    baseUrl: 'https://open.bigmodel.cn/api/paas/v4',
+    models: ['glm-4.6', 'glm-4.5', 'glm-4.5-air', 'glm-4-plus', 'glm-4-flash'],
+  },
+  {
+    value: 'siliconflow',
+    label: 'SiliconFlow',
+    baseUrl: 'https://api.siliconflow.cn/v1',
+    models: [
+      'deepseek-ai/DeepSeek-V3.2-Exp',
+      'deepseek-ai/DeepSeek-V3',
+      'Qwen/Qwen3-235B-A22B-Instruct-2507',
+      'Qwen/Qwen3-32B',
+      'moonshotai/Kimi-K2-Instruct-0905',
+      'zai-org/GLM-4.5',
+    ],
+  },
+  // 自定义 / 自建网关：地址与模型都不预设，用户自己填
+  { value: 'custom', label: '自定义 / 自建网关', baseUrl: '', models: [] },
 ]
+
+/** 明显不是对话模型的 id：上游 `/models` 会把这些也列出来，塞进聊天下拉只会误导人 */
+const NON_CHAT_MODEL = /(embedding|embed|rerank|whisper|tts|speech|transcri|moderation|dall-e|image|audio|video|ocr)/i
+
+const isChatModel = (id) => Boolean(id) && !NON_CHAT_MODEL.test(id)
 
 const formRef = ref()
 const loading = ref(false)
@@ -85,6 +138,12 @@ async function load() {
       form.baseUrl = data.baseUrl
     }
     form.chatModel = data?.chatModel || ''
+    // 模型下拉先按供应商预设铺一遍；库里存的那个模型（可能是手填的、或已从预设里下线）
+    // 再单独补进去，否则一刷新用户会看到自己的模型"不见了"。
+    models.value = [...(PROVIDERS.find((p) => p.value === form.provider)?.models || [])]
+    if (form.chatModel && !models.value.includes(form.chatModel)) {
+      models.value = [form.chatModel, ...models.value]
+    }
     // 明文拿不到，所以这个框每次载入都清空
     form.apiKey = ''
     formRef.value?.clearValidate()
@@ -100,11 +159,18 @@ onMounted(load)
 
 function onProviderChange(value) {
   const preset = PROVIDERS.find((p) => p.value === value)
-  // custom 不动地址：用户选"自定义"通常就是想保留自己刚填的那个
-  if (preset?.baseUrl) {
-    form.baseUrl = preset.baseUrl
+
+  // 地址：预设供应商带默认地址；自定义**主动清空**，让用户自己填根地址
+  // （2026-10-25 用户要求：选到自定义时 API 根地址要为空）。
+  form.baseUrl = preset?.baseUrl || ''
+
+  // 模型：换成该供应商的对话模型清单；原来选的模型如果不在新清单里就清掉，
+  // 避免留下一个"看似能保存、实际打过去 400"的脏值。
+  models.value = [...(preset?.models || [])]
+  if (form.chatModel && !models.value.includes(form.chatModel)) {
+    form.chatModel = ''
   }
-  formRef.value?.clearValidate('baseUrl')
+  formRef.value?.clearValidate(['baseUrl', 'chatModel'])
 }
 
 async function onTest() {
@@ -118,7 +184,14 @@ async function onTest() {
       baseUrl: form.baseUrl.trim() || undefined,
       apiKey: form.apiKey.trim() || undefined,
     })
-    models.value = data?.models || []
+    // 上游 /models 会连 embedding / 语音 / 画图一起返回；这里只留对话模型，
+    // 再并上用户当前选的那个（万一它是手填的，别让它从下拉里消失）。
+    const fetched = (data?.models || []).filter(isChatModel)
+    if (fetched.length) {
+      models.value = [...new Set([...fetched, ...(form.chatModel ? [form.chatModel] : [])])]
+    } else if (!models.value.length) {
+      models.value = PROVIDERS.find((p) => p.value === form.provider)?.models || []
+    }
     testResult.value = data
     ElMessage.success(data?.message || '连接成功')
   } catch (e) {
@@ -221,7 +294,9 @@ const hintText = computed(() => saved.value.apiKeyHint || '')
           >
             <el-option v-for="p in PROVIDERS" :key="p.value" :label="p.label" :value="p.value" />
           </el-select>
-          <span class="muted inline">选中后会自动填一段地址模板，可以改</span>
+          <span class="muted inline">
+            选中后会自动填地址模板并带出该供应商的对话模型；选「自定义」时地址会清空，由你填根地址
+          </span>
         </el-form-item>
 
         <el-form-item label="API 根地址" prop="baseUrl">
@@ -246,11 +321,13 @@ const hintText = computed(() => saved.value.apiKeyHint || '')
             allow-create
             default-first-option
             clearable
-            placeholder="点右边的「测试连接」拉取，或直接手填"
+            placeholder="选供应商后自动带出对话模型，也可以手填"
           >
             <el-option v-for="m in models" :key="m" :label="m" :value="m" />
           </el-select>
-          <span class="muted inline">留空 = 用供应商的默认模型</span>
+          <span class="muted inline">
+            留空 = 用供应商的默认模型；点「测试连接」会换成你账号下实际可用的清单
+          </span>
         </el-form-item>
       </el-form>
     </el-card>

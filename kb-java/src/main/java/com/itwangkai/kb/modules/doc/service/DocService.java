@@ -4,6 +4,7 @@ import com.itwangkai.kb.common.result.PageResult;
 import com.itwangkai.kb.modules.doc.dto.DocChunkVO;
 import com.itwangkai.kb.modules.doc.dto.DocDetailVO;
 import com.itwangkai.kb.modules.doc.dto.DocDownload;
+import com.itwangkai.kb.modules.doc.dto.DocPreviewVO;
 import com.itwangkai.kb.modules.doc.dto.DocQuery;
 import com.itwangkai.kb.modules.doc.dto.DocSegmentVO;
 import com.itwangkai.kb.modules.doc.dto.DocStatusSnapshot;
@@ -148,4 +149,17 @@ public interface DocService {
      * 前端不该因为后端换了存储就改代码。这一点写在这里，免得将来有人以为是"两条不同的接口"。
      */
     DocDownload download(Long id);
+
+    /**
+     * 在线预览（§3.5.12，2026-10-25 新增）。需所属库 {@code READ} 及以上。
+     *
+     * <p>与 {@link #download} 的区别是"给什么"：下载给原始字节，预览给**已经能读的文本**
+     * （txt / md / docx 抽正文），或者一个 {@code mode=pdf} 的标记让前端用浏览器渲染。
+     * 两者共用同一条权限判定（{@code requireRead}），没有放宽。
+     *
+     * <p>支持范围是刻意的：只覆盖上传白名单里的 pdf / docx / md / txt。
+     * 其它类型返回 {@code mode=unsupported}，让前端提示"下载查看"，
+     * 而不是假装能预览、给出一片空白。
+     */
+    DocPreviewVO preview(Long id);
 }

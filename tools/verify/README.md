@@ -15,7 +15,7 @@
 - **断言落在具体元素/具体字段上**，不拿整页文本蒙。
 - 关键修复要能**反向回退**证明断言会变红（`static_proxy.py` 就是给这件事用的）。
 
-## 二十一个脚本 + 两个共用模块
+## 二十三个脚本 + 两个共用模块
 
 ### `http_matrix.py` —— HTTP 状态码 / 业务码矩阵
 
@@ -494,6 +494,28 @@ KB_APP=http://127.0.0.1:8091 python tools/verify/kb_stats.py     # 后端在别�
 > 跑脚本 → `taskkill /F /T` → 复查端口已释放。
 > **全程没碰 8081**（用户自己的后端跑在那里），用的是 8091/8092。
 
+### `preview_probe.py` —— 在线预览 `/api/doc/{id}/preview`（真上传四类文件）
+
+**2026-10-25 新增**（§3.5.12）。预览的四种形态只有真传对应格式才验得出来，
+所以脚本用标准库**现场生成** docx / pdf，不动 `tools/verify/fixtures`：
+
+```bash
+F:\python\python.exe tools/verify/preview_probe.py
+KB_API=http://127.0.0.1:8081 python tools/verify/preview_probe.py
+```
+
+- 现有文档**全部预览一遍**（真实 md 数据，顺带验超长文档的 `truncated`）；
+- docx：自建 zip + `word/document.xml`，断言段落换行、`& < >` 实体还原正确；
+- txt：CRLF 统一成 LF、中文正常；
+- 超大 txt（25 万字符，刻意全是换行）：断言 `truncated=true` 且正文恰好 20 万字符 ——
+  这样 kb-ai 侧几乎没有可切片内容，收尾不用等几分钟的向量化；
+- pdf：只回 `mode=pdf` + `content=null`，并复查下载接口给的是字节不是 JSON；
+- 边界：匿名 401 / 非法 id 10001 / 不存在 10004；
+- 收尾把本轮上传的文档逐个等终态再删除（解析没完成时删除是 `30003`）。
+
+输出写 `tools/verify/.out/preview_probe.out.txt`（UTF-8）—— Windows 控制台默认 GBK，
+直接 print 中文会乱码，所以脚本不靠 stdout 给证据。
+
 ### `user_ai_config.py` —— 每用户 AI 配置 `/api/user/ai-config`（真库 + V5 迁移产物）（通过 43 / 0 跳过）
 
 **2026-10-16 新增。** 它跟别的脚本的靶子完全不重叠：`user_ai_config` 是**唯一一张没有
@@ -582,7 +604,7 @@ node tools/verify/ui_401.cjs
 > 第 4 条是它存在的理由：它是唯一能抓住「用户停在页面上不动、期间 token 过期」
 > 这个场景的用例。这个场景以前要等到下一次点菜单才被发现。
 
-### `ui_users.cjs` —— 用户/部门管理收口 + 首页门户 + 系统自检（46 条）
+### `ui_users.cjs` —— 用户/部门管理收口 + 首页门户 + 系统自检（47 条）
 
 这一轮改动的重点不是"接口通不通"，而是几件**只有真浏览器才验得了**的事，
 所以断言全落在 DOM 和网络事件上：
@@ -603,6 +625,12 @@ admin 那一半走完整流程：读列表 → 新建（含选部门）→ 改�
 外加"自己那一行的禁用按钮必须是灰的"（后端 `guardNotSelf` 的界面表现）。
 自助改密只验**能打开**、不提交 —— 提交会把 `admin` 的密码改掉，后面所有脚本都连不上。
 
+> ★ **2026-10-25 补的行操作对齐断言**：用户反馈"管理员后面三个操作的位置和其他两个用户
+> 不一致"。根因是本人那行的「禁用 / 重置密码」外面包了 `el-tooltip` 的 `<span>`，
+> 而 Element Plus 的 `.el-button + .el-button` 间距只看**相邻兄弟** —— 中间隔了 span，
+> 间距和垂直对齐就变了。修法是三个按钮统一进 `.row-actions` flex 容器、间距交给 `gap`。
+> 断言量的是几何：两行三个按钮的间隙都必须 ≈12、垂直中心在一条线上、容器左边界相同。
+
 ```bash
 node tools/verify/ui_users.cjs
 KB_APP=http://localhost:5173/login node tools/verify/ui_users.cjs   # 打 Vite（默认就是这个）
@@ -615,6 +643,28 @@ KB_APP=http://localhost:5173/login node tools/verify/ui_users.cjs   # 打 Vite�
 > 第 ② 条是被真实事故逼出来的：第一版脚本在部门没选中、创建失败之后，
 > 继续点了 `.btn-row-edit` / `.btn-row-disable` —— 点空落到表格第一行，
 > 把真实用户 `lisi` 的昵称改掉、状态也禁掉了。
+
+### `ui_ai.cjs` —— 我的 AI 设置（12 条：换供应商 = 换地址 + 换模型清单）
+
+**2026-10-25 新增**，对应两条用户需求：「供应商选到自定义时 API 根地址要为空」、
+「选一个供应商要带出它旗下的对话模型」。这两条都只能验界面 —— 后端只存 slug / 地址 /
+模型名，不关心下拉里有什么。
+
+```bash
+node tools/verify/ui_ai.cjs
+KB_APP=http://127.0.0.1/login node tools/verify/ui_ai.cjs     # 走 nginx
+```
+
+它只切下拉、读地址与选项，**不点保存、不点测试连接**，所以有真实 Key 的环境也能反复跑：
+
+- 切到 DeepSeek：地址自动变 `https://api.deepseek.com/v1`，模型清单含
+  `deepseek-chat` / `deepseek-reasoner`，且没有 embedding / 语音这类非对话项；
+- 切到「自定义 / 自建网关」：地址**被清空**（不是保留上一家），模型下拉**没有预置项**；
+- 再切到通义千问：地址换成 DashScope 兼容模式，清单换成 qwen 系列、没有 DeepSeek 残留。
+
+> ★ 有个时序坑：页面初始供应商是**库里存的那个**，如果它正好就是你要选的，
+> `@change` 不会触发（值没变），断言会测到"载入时的旧状态"。所以脚本先跳到智谱
+> 再跳回来，保证每次都是真的 change。
 
 ### `ui_kb.cjs` —— 知识库页（60 条）
 
@@ -800,7 +850,7 @@ if sql_ready():
 `SecurityError: Failed to read the 'sessionStorage' property ... Access is denied` ——
 **报错看着像前端代码坏了，其实只是服务没起**，白查了半天。
 
-### `ui_doc.cjs` —— 文档页（36 条：真上传 → 真解析 → 真下载 → 重建索引入口）
+### `ui_doc.cjs` —— 文档页（42 条：真上传 → 真解析 → 在线预览 → 真下载 → 重建索引入口）
 
 **2026-10-19 新增。** 这一页之前的状态是「后端全通、界面上一个入口都没有」——
 上传/下载/删除只能靠 `doc_upload.py` 打接口。所以这一篇验的不是接口，是
@@ -813,15 +863,19 @@ KB_APP=http://localhost/login node tools/verify/ui_doc.cjs     # 走 nginx
 ```
 
 A 入口 / B 自建库与源文件 / C URL 带 `kbId` 与按钮可用性 / D 上传（含 `.doc` 拦截）/
-E 轮询到终态 / F 下载与「重建索引」入口（`F6`）/
-G 权限反向（只读账号，含 `G5+` 看不到重建索引）/ H 删除 / I 清理。
+E 轮询到终态 + E4~E8 在线预览（管理员点标题打开、正文非空、下载入口、关闭）/
+F 下载与「重建索引」入口（`F6`）/
+G 权限反向（只读账号，含 `G3+` 也能预览、`G5+` 看不到重建索引）/ H 删除 / I 清理。
 
-这里才有、别处验不到的四条：
+这里才有、别处验不到的五条：
 
 - **上传要真的塞一个文件进去**：`input.files` 是只读的 `FileList`，JS 构造不了，
   只能用 CDP 的 `DOM.setFileInputFiles`（`lib/cdp.js#setFileInput`）。它会**真的派发
   `change` 事件** —— `el-upload` 的 `on-change` 靠这个事件，不派发的话文件塞进去了、
   界面一片空白。
+- **在线预览要真的在当前页打开**（2026-10-25 新增）：点标题 → 弹窗 → 正文里必须
+  出现上传文件里的那句话。这条能抓住"预览接口写好了、标题没接上"和"弹窗打开了、
+  内容没渲染"两类问题，接口层都看不出来。只读账号同样要能打开（预览只要 `READ`）。
 - **下载要真的落成一个文件**：开 `Page.setDownloadBehavior` 指定目录，点完下载等文件
   落盘，再**逐字节比**（`F3`）。这条路径的两种静默失败（`window.open` 被 401、
   "200 + JSON" 存成假文件）都会在这里现形。

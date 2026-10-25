@@ -329,6 +329,52 @@ async function main() {
       check('管理员自己那一行的「禁用」按钮是灰的（后端 guardNotSelf 的界面表现）',
         selfDisable === 'disabled', selfDisable)
 
+      /* ---- 行操作对齐（2026-10-25 用户反馈） ----
+         自己那行的「禁用 / 重置密码」外面包了 el-tooltip 的 <span>，
+         而 Element Plus 的 `.el-button + .el-button` 间距只看相邻兄弟 ——
+         一旦中间隔了 span，间距和垂直对齐就和别人不一样。
+         这里直接量几何：三个按钮的间隙是不是都 12、垂直中心是不是一条线、
+         与别人那一行的起点是否一致。 */
+      const align = await cdp.eval(`(() => {
+        const rows = [...document.querySelectorAll('.el-table__row')]
+        const nameOf = (r) => (((r.querySelector('td') || {}).innerText) || '').trim()
+        const own = rows.find((r) => nameOf(r) === ${q(ADMIN_USER)})
+        const other = rows.find((r) => r !== own && nameOf(r) === ${q(NEW_USER)})
+        const measure = (r) => {
+          if (!r) return null
+          const box = r.querySelector('.row-actions')
+          if (!box) return null
+          const bs = [...box.querySelectorAll('.el-button')]
+          const rects = bs.map((b) => b.getBoundingClientRect())
+          return {
+            count: bs.length,
+            gaps: rects.slice(1).map((rc, i) =>
+              Math.round((rc.left - rects[i].right) * 10) / 10),
+            centers: rects.map((rc) =>
+              Math.round((rc.top + rc.height / 2) * 10) / 10),
+            left: Math.round(box.getBoundingClientRect().left),
+            withoutBox: rows.filter((x) => !x.querySelector('.row-actions')).length,
+          }
+        }
+        return { own: measure(own), other: measure(other) }
+      })()`)
+      log('   [对齐] ' + JSON.stringify(align))
+      const a = align?.own
+      const b = align?.other
+      const gapsOk = (g) => Array.isArray(g) && g.length === 2 && g.every((x) => Math.abs(x - 12) <= 1)
+      const centersOk = (c) => Array.isArray(c) && c.length === 3 && new Set(c).size === 1
+      check(
+        '★ 自己那行与别人的行：三个操作同一行、间距 12、垂直中心一致（2026-10-25 修复）',
+        !!a && !!b && a.count === 3 && b.count === 3 &&
+          gapsOk(a.gaps) && gapsOk(b.gaps) &&
+          JSON.stringify(a.gaps) === JSON.stringify(b.gaps) &&
+          centersOk(a.centers) && centersOk(b.centers) &&
+          // 两行在表格里的垂直位置本来就不同，跨行比 y 没有意义；
+          // 要的是「每一行内部三个按钮共线」+「两行的容器左边界一致」。
+          a.left === b.left && a.withoutBox === 0,
+        JSON.stringify(align),
+      )
+
       /* ---- 管理员重置他人密码 ---- */
       await cdp.click('.btn-row-pwd')
       check('「重置密码」弹窗打开了',

@@ -22,6 +22,7 @@ import com.itwangkai.kb.modules.doc.dto.DocDetailRow;
 import com.itwangkai.kb.modules.doc.dto.DocDetailVO;
 import com.itwangkai.kb.modules.doc.dto.DocDownload;
 import com.itwangkai.kb.modules.doc.dto.DocListRow;
+import com.itwangkai.kb.modules.doc.dto.DocPreviewVO;
 import com.itwangkai.kb.modules.doc.dto.DocQuery;
 import com.itwangkai.kb.modules.doc.dto.DocSegmentVO;
 import com.itwangkai.kb.modules.doc.dto.DocStatusRow;
@@ -52,11 +53,13 @@ import tools.jackson.databind.ObjectMapper;
 
 import java.io.IOException;
 import java.io.InputStream;
+import java.nio.charset.StandardCharsets;
 import java.security.DigestInputStream;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
 import java.time.LocalDate;
 import java.time.format.DateTimeFormatter;
+import java.util.Arrays;
 import java.util.HexFormat;
 import java.util.List;
 import java.util.Locale;
@@ -64,6 +67,10 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
 import java.util.UUID;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
+import java.util.zip.ZipEntry;
+import java.util.zip.ZipInputStream;
 
 /**
  * 文档元数据服务实现（文档 §3.5.5 ~ §3.5.9）。
@@ -173,6 +180,21 @@ public class DocServiceImpl implements DocService {
 
     /** {@code kb_doc.title} 同样是 {@code VARCHAR(255)} */
     private static final int MAX_TITLE_LENGTH = 255;
+
+    /**
+     * 在线预览最多返回的字符数。
+     *
+     * <p>20 万字符约 400KB（UTF-8），足够看一份制度文档；再大就会让
+     * JSON 序列化和浏览器渲染都开始卡。超出的部分截断，并如实告诉前端
+     * {@code truncated=true} —— 静默截断比"只能下载"更糟。
+     */
+    private static final int PREVIEW_MAX_CHARS = 200_000;
+
+    /** 预览读取 / 解压时最多吃进的字节数（防超大文件和 zip 炸弹） */
+    private static final int PREVIEW_MAX_BYTES = 4 * 1024 * 1024;
+
+    /** XML 数字实体：{@code &#10;} / {@code &#xA;} */
+    private static final Pattern XML_ENTITY = Pattern.compile("&#(x?)([0-9a-fA-F]+);");
 
     /**
      * 分片上传允许的最大片数。
@@ -972,6 +994,56 @@ public class DocServiceImpl implements DocService {
         return new DocDownload(doc.getFileName(), contentTypeOf(doc.getFileType()), size, content);
     }
 
+    /**
+     * 在线预览（§3.5.12）。需所属库 {@code READ} 及以上。
+     *
+     * <p><b>和下载共用同一条权限判定</b>（{@code requireRead}），没有放宽：
+     * 能看见这条文档的人才能预览，预览不是"分享链接"。
+     *
+     * <p><b>PDF 为什么不在服务端抽文本</b>：浏览器自带的 PDF 阅读器更保真
+     * （分页、缩放、复制），抽成纯文本反而是降级。这里只回 {@code mode=pdf}，
+     * 前端拿下载接口的字节造 Blob URL 塞进 iframe。
+     *
+     * <p><b>docx 为什么用 JDK 的 zip 自己拆</b>：{@code .docx} 就是 zip +
+     * {@code word/document.xml}，预览只需要"文字按段落出来"，不需要样式。
+     * 为一次预览引入 POI（10MB+）不划算，也不该把权限判定绕到 kb-ai 去。
+     *
+     * @throws BizException 文档不存在 / 无库权限 {@code 10003} /
+     *                      没有原始文件 {@code 10004} / 读取或解包失败 {@code 50001}
+     */
+    @Override
+    public DocPreviewVO preview(Long id) {
+        LoginUser current = UserContext.require();
+
+        KbDoc doc = kbDocMapper.selectById(id);
+        if (doc == null) {
+            throw new BizException(ResultCode.NOT_FOUND, "文档不存在：" + id);
+        }
+        permissionService.requireRead(current, doc.getKbId());
+
+        String ossKey = doc.getOssKey();
+        if (!StringUtils.hasText(ossKey)) {
+            throw new BizException(ResultCode.NOT_FOUND,
+                    "该文档没有可预览的原始文件（上传未完成或已被清理）");
+        }
+
+        String type = doc.getFileType();
+        long size = storage.size(ossKey);
+        String fileName = doc.getFileName();
+
+        if ("pdf".equals(type)) {
+            return new DocPreviewVO(id, fileName, type, "pdf", null, false, size);
+        }
+        if (!"docx".equals(type) && !"md".equals(type) && !"txt".equals(type)) {
+            return new DocPreviewVO(id, fileName, type, "unsupported", null, false, size);
+        }
+
+        TextPreview preview = extractPreviewText(ossKey, type);
+        log.info("预览文档 docId={} kbId={} type={} chars={} truncated={} 操作者={}",
+                id, doc.getKbId(), type, preview.text().length(), preview.truncated(), current.id());
+        return new DocPreviewVO(id, fileName, type, "text", preview.text(), preview.truncated(), size);
+    }
+
     // ------------------------------------------------------------------
     // 私有工具
     // ------------------------------------------------------------------
@@ -1333,6 +1405,130 @@ public class DocServiceImpl implements DocService {
         // 兜底成 text/plain 的话，一个陌生的 file_type 会让 PDF 以纯文本内联打开，
         // 满屏乱码 —— 那比"下载一个未知类型的文件"糟得多。
         return mime == null ? MediaType.APPLICATION_OCTET_STREAM_VALUE : mime;
+    }
+
+    /* ---------------- 在线预览：把文件变成"能直接读的文字" ---------------- */
+
+    private TextPreview extractPreviewText(String ossKey, String type) {
+        try (InputStream in = storage.open(ossKey)) {
+            return "docx".equals(type) ? extractDocxText(in) : readPlainText(in);
+        } catch (IOException e) {
+            log.error("预览读取失败 ossKey={} type={}", ossKey, type, e);
+            throw new BizException(ResultCode.STORAGE_ERROR, "读取原始文件失败，请稍后重试或下载查看");
+        }
+    }
+
+    /** txt / md：按 UTF-8 读，超长截断。BOM 要剥掉，否则第一行会多一个不可见字符 */
+    private static TextPreview readPlainText(InputStream in) throws IOException {
+        byte[] bytes = in.readNBytes(PREVIEW_MAX_BYTES + 1);
+        boolean truncated = bytes.length > PREVIEW_MAX_BYTES;
+        if (truncated) {
+            bytes = Arrays.copyOf(bytes, PREVIEW_MAX_BYTES);
+        }
+        String text = new String(bytes, StandardCharsets.UTF_8);
+        if (!text.isEmpty() && text.charAt(0) == '\uFEFF') {
+            text = text.substring(1);
+        }
+        // Windows 上写的 txt 是 CRLF。浏览器虽然也认，但保留 \r 会让
+        // “字符数”比用户看到的行数多算一份，统一成 LF。
+        text = text.replace("\r\n", "\n").replace('\r', '\n');
+        if (text.length() > PREVIEW_MAX_CHARS) {
+            text = text.substring(0, PREVIEW_MAX_CHARS);
+            truncated = true;
+        }
+        return new TextPreview(text, truncated);
+    }
+
+    /**
+     * docx：从 {@code word/document.xml} 里剥出文字。
+     *
+     * <p>只做"段落 / 换行 / 制表符"三件事，不还原字号、颜色、表格边框 ——
+     * 预览要的是"内容对不对"，不是"和 Word 一模一样"。
+     * 读不到 {@code word/document.xml} 说明这不是标准 docx（或文件损坏），
+     * 明确报 30004 让用户下载查看，而不是返回一份空文本。
+     */
+    private static TextPreview extractDocxText(InputStream in) throws IOException {
+        try (ZipInputStream zip = new ZipInputStream(in)) {
+            ZipEntry entry;
+            while ((entry = zip.getNextEntry()) != null) {
+                if (!"word/document.xml".equals(entry.getName())) {
+                    continue;
+                }
+                byte[] xmlBytes = zip.readNBytes(PREVIEW_MAX_BYTES + 1);
+                boolean truncated = xmlBytes.length > PREVIEW_MAX_BYTES;
+                if (truncated) {
+                    xmlBytes = Arrays.copyOf(xmlBytes, PREVIEW_MAX_BYTES);
+                }
+                String text = docxXmlToText(new String(xmlBytes, StandardCharsets.UTF_8));
+                if (text.length() > PREVIEW_MAX_CHARS) {
+                    text = text.substring(0, PREVIEW_MAX_CHARS);
+                    truncated = true;
+                }
+                return new TextPreview(text, truncated);
+            }
+        }
+        throw new BizException(ResultCode.DOC_PARSE_FAILED,
+                "这个 .docx 里找不到正文（可能不是标准 Word 文档），请下载查看");
+    }
+
+    /**
+     * 把 {@code word/document.xml} 变成纯文本。
+     *
+     * <p>先处理结构标签（段落 / 换行 / 制表），再统一剥掉所有标签 ——
+     * 顺序反了的话 {@code </w:p>} 会被当成普通标签一起消失，所有段落会粘成一行。
+     * 实体（{@code &amp;lt;}/{@code &amp;#10;} 等）最后还原，避免"还原出来的 &lt;"
+     * 被下一步的剥标签误伤。
+     */
+    private static String docxXmlToText(String xml) {
+        String s = xml
+                // Word 存出来的 document.xml 通常没有缩进；但手工生成 / 美化过的
+                // docx 会在块级标签前留缩进，那些空白会被当成正文。只删“块级标签前”
+                // 的空白，<w:t> 里面的空格（xml:space="preserve"）不碰。
+                .replaceAll("\\s+(?=<w:(?:p|r|t|tr|tc|tbl|body|sectPr)\\b)", "")
+                .replaceAll("(?s)<w:tab[^>]*/>", "\t")
+                .replaceAll("(?s)<w:br[^>]*/>", "\n")
+                .replaceAll("(?s)</w:p>", "\n")
+                .replaceAll("(?s)</w:tr>", "\n")
+                .replaceAll("(?s)</w:tc>", "\t")
+                .replaceAll("(?s)<[^>]*>", "");
+        s = unescapeXml(s);
+        return s.replaceAll("[ \\t]+\\n", "\n")
+                .replaceAll("\\n{3,}", "\n\n")
+                .trim();
+    }
+
+    private static String unescapeXml(String s) {
+        if (s.indexOf('&') < 0) {
+            return s;
+        }
+        Matcher m = XML_ENTITY.matcher(s);
+        StringBuilder out = new StringBuilder(s.length());
+        while (m.find()) {
+            int codePoint;
+            try {
+                codePoint = m.group(1).isEmpty()
+                        ? Integer.parseInt(m.group(2), 10)
+                        : Integer.parseInt(m.group(2), 16);
+            } catch (NumberFormatException e) {
+                continue;
+            }
+            String replacement = Character.isValidCodePoint(codePoint)
+                    ? new String(Character.toChars(codePoint))
+                    : "";
+            m.appendReplacement(out, Matcher.quoteReplacement(replacement));
+        }
+        m.appendTail(out);
+        // &amp; 必须最后换：先换它会把 &amp;lt; 变成 &lt;，再被下一行换成 <
+        return out.toString()
+                .replace("&lt;", "<")
+                .replace("&gt;", ">")
+                .replace("&quot;", "\"")
+                .replace("&apos;", "'")
+                .replace("&amp;", "&");
+    }
+
+    /** 预览正文 + 是否截断。私有载体，不序列化 */
+    private record TextPreview(String text, boolean truncated) {
     }
 
     /** 补偿删文件。失败只记日志，绝不往外抛 —— 调用方马上要抛的是**原始**失败原因 */

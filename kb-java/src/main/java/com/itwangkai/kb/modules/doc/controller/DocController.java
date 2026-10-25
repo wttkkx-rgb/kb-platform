@@ -6,6 +6,7 @@ import com.itwangkai.kb.common.util.IdUtils;
 import com.itwangkai.kb.modules.doc.dto.DocChunkVO;
 import com.itwangkai.kb.modules.doc.dto.DocDetailVO;
 import com.itwangkai.kb.modules.doc.dto.DocDownload;
+import com.itwangkai.kb.modules.doc.dto.DocPreviewVO;
 import com.itwangkai.kb.modules.doc.dto.DocQuery;
 import com.itwangkai.kb.modules.doc.dto.DocSegmentVO;
 import com.itwangkai.kb.modules.doc.dto.DocStatusSnapshot;
@@ -196,6 +197,22 @@ public class DocController {
             log.debug("下载中断 docId={}：{}", id, e.getMessage());
             throw e;
         }
+    }
+
+    /**
+     * 在线预览（§3.5.12，2026-10-25 新增）。需所属库 READ 权限。
+     *
+     * <p>返回的是**可读的文本**（txt / md / docx 已抽正文），不是字节流 ——
+     * 只有 PDF 回一个 {@code mode=pdf} 标记，由前端用下载接口的字节交给浏览器渲染。
+     * 这样同一个接口能同时服务"纯文本直接显示"和"PDF 保真显示"，
+     * 而权限判定仍然只有一条（{@code DocServiceImpl#requireRead}）。
+     *
+     * <p><b>失败语义</b>：文档不存在 / 没有原始文件 → 10004；无库权限 → 10003；
+     * 读盘或解包失败 → 50001。前端拿到后应该给"下载查看"的兜底，而不是空白弹窗。
+     */
+    @GetMapping("/{id}/preview")
+    public Result<DocPreviewVO> preview(@PathVariable String id) {
+        return Result.ok(docService.preview(IdUtils.parseLong(id, "文档 ID")));
     }
 
     /** 文档列表（§3.5.5）。只返回当前用户有权访问的知识库下的文档 */

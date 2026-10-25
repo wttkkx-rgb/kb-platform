@@ -239,6 +239,19 @@ export const docApi = {
   },
 
   /**
+   * 在线预览（§3.5.12，2026-10-25 新增）。需所属库 READ 权限。
+   *
+   * 返回 `{ docId, fileName, fileType, mode, content, truncated, size }`：
+   *  - `mode = text`：txt / md / docx 的正文已抽好，直接渲染 `content`；
+   *  - `mode = pdf`：后端只给标记，调用方拿 {@link docApi.download} 的字节
+   *    造 Blob URL 交给浏览器渲染（`window.open` 带不上 JWT，见下载那段注释）；
+   *  - `mode = unsupported`：提示下载查看，别硬渲染。
+   *
+   * `truncated = true` 表示只回了前 20 万字符，必须把"内容不完整"显示给用户。
+   */
+  preview: (id) => http.get(`/api/doc/${id}/preview`),
+
+  /**
    * 以下三个**后端尚未实现**（§3.5.2~3.5.4 分片上传），调了就是 404：
    * `infra/storage` 目前只有本地磁盘实现，它没有"分片"这个概念。
    * 方法留着是因为它们是契约的一部分，但**不要接进页面** ——

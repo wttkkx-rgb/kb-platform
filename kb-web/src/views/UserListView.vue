@@ -411,55 +411,64 @@ onMounted(async () => {
           <el-table-column prop="createdAt" label="创建时间" min-width="210" />
           <el-table-column label="操作" width="240" fixed="right">
             <template #default="{ row }">
-              <el-button link type="primary" class="btn-row-edit" @click="openEdit(row)">编辑</el-button>
+              <!--
+                三个操作放进同一个 flex 容器：本人那行的「禁用 / 重置密码」外面包了
+                el-tooltip 的 <span>（要显示"为什么置灰"），而 Element Plus 的
+                `.el-button + .el-button` 间距只看相邻兄弟 —— 一旦中间隔了 span，
+                间距和垂直对齐就和别人不一样了（2026-10-25 用户反馈"管理员后面三个操作
+                和其他两个用户位置不一致"）。用 flex + gap 统一，间距不再依赖兄弟选择器。
+              -->
+              <div class="row-actions">
+                <el-button link type="primary" class="btn-row-edit" @click="openEdit(row)">编辑</el-button>
 
-              <!-- 后端 guardNotSelf 会拒绝"禁用自己"，按钮先置灰并说明原因 -->
-              <el-tooltip
-                v-if="row.id === myId"
-                content="不能禁用自己，请让另一位管理员操作"
-                placement="top"
-              >
-                <span>
-                  <el-button link type="danger" class="btn-row-disable" disabled>禁用</el-button>
-                </span>
-              </el-tooltip>
-              <el-button
-                v-else-if="row.status === 1"
-                link
-                type="danger"
-                class="btn-row-disable"
-                @click="onDisable(row)"
-              >
-                禁用
-              </el-button>
-              <el-button
-                v-else
-                link
-                type="success"
-                class="btn-row-enable"
-                @click="onEnable(row)"
-              >
-                启用
-              </el-button>
+                <!-- 后端 guardNotSelf 会拒绝"禁用自己"，按钮先置灰并说明原因 -->
+                <el-tooltip
+                  v-if="row.id === myId"
+                  content="不能禁用自己，请让另一位管理员操作"
+                  placement="top"
+                >
+                  <span class="row-action-wrap">
+                    <el-button link type="danger" class="btn-row-disable" disabled>禁用</el-button>
+                  </span>
+                </el-tooltip>
+                <el-button
+                  v-else-if="row.status === 1"
+                  link
+                  type="danger"
+                  class="btn-row-disable"
+                  @click="onDisable(row)"
+                >
+                  禁用
+                </el-button>
+                <el-button
+                  v-else
+                  link
+                  type="success"
+                  class="btn-row-enable"
+                  @click="onEnable(row)"
+                >
+                  启用
+                </el-button>
 
-              <el-tooltip
-                v-if="row.id === myId"
-                content="重置密码只能对他人使用；改自己的密码请点右上角账号名"
-                placement="top"
-              >
-                <span>
-                  <el-button link type="primary" class="btn-row-pwd" disabled>重置密码</el-button>
-                </span>
-              </el-tooltip>
-              <el-button
-                v-else
-                link
-                type="primary"
-                class="btn-row-pwd"
-                @click="openResetPwd(row)"
-              >
-                重置密码
-              </el-button>
+                <el-tooltip
+                  v-if="row.id === myId"
+                  content="重置密码只能对他人使用；改自己的密码请点右上角账号名"
+                  placement="top"
+                >
+                  <span class="row-action-wrap">
+                    <el-button link type="primary" class="btn-row-pwd" disabled>重置密码</el-button>
+                  </span>
+                </el-tooltip>
+                <el-button
+                  v-else
+                  link
+                  type="primary"
+                  class="btn-row-pwd"
+                  @click="openResetPwd(row)"
+                >
+                  重置密码
+                </el-button>
+              </div>
             </template>
           </el-table-column>
         </el-table>
@@ -649,6 +658,25 @@ onMounted(async () => {
 .pager {
   margin-top: 14px;
   justify-content: flex-end;
+}
+
+/* 行操作统一容器：见模板里的注释（本人行的 tooltip <span> 会打断 el-button 相邻间距） */
+.row-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 12px;
+  white-space: nowrap;
+}
+
+/* 间距交给 gap，别再让 Element Plus 的「相邻兄弟 margin-left: 12px」叠一层 */
+.row-actions :deep(.el-button + .el-button) {
+  margin-left: 0;
+}
+
+/* 置灰按钮外面那层 span 只负责挂 tooltip，不参与布局尺寸 */
+.row-action-wrap {
+  display: inline-flex;
+  align-items: center;
 }
 
 .no-perm {

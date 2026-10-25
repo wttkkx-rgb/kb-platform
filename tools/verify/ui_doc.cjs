@@ -406,6 +406,52 @@ async function main() {
     })()`)
     check('E3 切片数 > 0（说明真的解析切片了）', Number(chunkCell) > 0, `chunkCount=${chunkCell}`)
 
+    /* ===== E4 在线预览（2026-10-25 新增：点标题直接在当前页打开） ===== */
+
+    const clickedTitle = await cdp.eval(`(() => {
+      const rows = [...document.querySelectorAll('.doc-table .el-table__body .el-table__row')]
+      const row = rows.find((r) => ((r.innerText) || '').includes(${q(srcName)}))
+      const link = row && row.querySelector('.doc-link')
+      if (!link) return 'missing'
+      link.click()
+      return 'ok'
+    })()`)
+    check('E4 该行标题是可点的预览入口', clickedTitle === 'ok', clickedTitle)
+
+    const previewOpen = await waitFor(cdp, visibleExpr('.doc-preview-dialog'), 8000, '预览弹窗')
+    check('E5 点标题后预览弹窗打开（不跳页）', previewOpen)
+
+    await waitFor(
+      cdp,
+      `(() => { const p = document.querySelector('.preview-text'); return !!p && p.innerText.trim().length > 0 })()`,
+      8000,
+      '预览正文',
+    )
+    const previewText = await cdp.eval(
+      `(() => { const p = document.querySelector('.preview-text'); return p ? p.innerText.replace(/\\s+/g, ' ').trim() : '' })()`,
+    )
+    check('E6 预览正文真的来自文档内容', previewText.includes('界面验证文档'), previewText.slice(0, 100))
+
+    const previewDl = await cdp.eval(
+      `(() => { const b = document.querySelector('.btn-preview-download'); return !!(b && b.offsetParent !== null) })()`,
+    )
+    check('E7 预览里保留「下载原文」入口', previewDl === true)
+
+    await cdp.eval(`(() => {
+      const d = document.querySelector('.doc-preview-dialog')
+      const b = d && d.querySelector('.el-dialog__footer .el-button--primary')
+      if (b) b.click()
+      return true
+    })()`)
+    const previewClosed = await waitFor(
+      cdp,
+      `!${visibleExpr('.doc-preview-dialog')}`,
+      5000,
+      '预览弹窗关闭',
+    )
+    check('E8 关闭后回到列表（弹窗消失）', previewClosed)
+    await shot(cdp, 'ui_doc_2b_preview.png')
+
     /* ===== F 下载 ===== */
 
     await cdp.allowDownloads(DOWN_DIR)
@@ -465,6 +511,27 @@ async function main() {
       `document.querySelectorAll('.doc-table .el-table__body .el-table__row').length`,
     )
     check('G3 只读账号也能看见这个库的文档（READ 够看列表）', visibleRows >= 1, `rows=${visibleRows}`)
+
+    // 预览与下载同一条 READ 判定：只读账号必须也能点开，不能只有管理员能看。
+    const readonlyPreview = await cdp.eval(`(() => {
+      const rows = [...document.querySelectorAll('.doc-table .el-table__body .el-table__row')]
+      const row = rows.find((r) => ((r.innerText) || '').includes(${q(srcName)}))
+      const link = row && row.querySelector('.doc-link')
+      if (!link) return 'missing'
+      link.click()
+      return 'ok'
+    })()`)
+    const readonlyOpen = await waitFor(cdp, visibleExpr('.doc-preview-dialog'), 8000, '只读账号预览弹窗')
+    check('G3+ ★ 只读账号也能在线预览（预览只要 READ）', readonlyPreview === 'ok' && readonlyOpen)
+    if (readonlyOpen) {
+      await cdp.eval(`(() => {
+        const d = document.querySelector('.doc-preview-dialog')
+        const b = d && d.querySelector('.el-dialog__footer .el-button--primary')
+        if (b) b.click()
+        return true
+      })()`)
+      await waitFor(cdp, `!${visibleExpr('.doc-preview-dialog')}`, 5000, '预览弹窗关闭')
+    }
 
     const disabledRead = await btnDisabled()
     check(

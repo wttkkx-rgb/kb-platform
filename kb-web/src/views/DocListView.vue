@@ -4,6 +4,7 @@ import { useRoute, useRouter } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { docApi, kbApi } from '@/api'
 import DocUploadDialog from '@/components/DocUploadDialog.vue'
+import DocPreviewDialog from '@/components/DocPreviewDialog.vue'
 
 /**
  * 文档列表（§3.5.5 ~ §3.5.10）。
@@ -202,6 +203,21 @@ function onUploaded(ids) {
   // 这样用户传完就能立刻看到它从 PENDING 开始动。
   query.pageNum = 1
   load().then(() => (ids || []).forEach((id) => startPolling(id)))
+}
+
+/* ---------------- 在线预览 ---------------- */
+
+/**
+ * 点标题直接在当前页打开（§3.5.12）。预览只需要该库 READ ——
+ * 能看见这条文档的人就能看，下载入口仍然保留在操作列。
+ * 弹窗自己负责拉数据、PDF 的 Blob URL 与释放。
+ */
+const previewVisible = ref(false)
+const previewDoc = ref(null)
+
+function openPreview(row) {
+  previewDoc.value = row
+  previewVisible.value = true
 }
 
 /* ---------------- 下载 ---------------- */
@@ -430,7 +446,19 @@ onMounted(async () => {
       >
         <el-table-column label="标题 / 文件名" min-width="230">
           <template #default="{ row }">
-            <div class="doc-title">{{ row.title || row.fileName || '—' }}</div>
+            <div class="doc-title">
+              <!-- 点标题＝在线预览（§3.5.12）。下载仍在操作列，需要时再下 -->
+              <span
+                class="doc-link"
+                role="button"
+                tabindex="0"
+                :title="`在线预览「${row.title || row.fileName || ''}」`"
+                @click="openPreview(row)"
+                @keyup.enter="openPreview(row)"
+              >
+                {{ row.title || row.fileName || '—' }}
+              </span>
+            </div>
             <!--
               标题默认就是文件名（后端 title 为空时取 fileName），所以大多数行这里是空字符串。
               以前不加判断地渲染第二行，效果是同一个名字上下各显示一遍 —— 看着像没渲染完。
@@ -543,6 +571,10 @@ onMounted(async () => {
           文档上（排队中/解析中的先等它出结果）。它会把源文件重新解析、
           生成<b>新版本索引</b>，完成后旧版引用失效（§3.5.9）。
         </p>
+        <p>
+          <b>点文档标题即可在当前页预览</b>：PDF 用浏览器自带阅读器渲染，Word / Markdown /
+          纯文本由后端抽出正文显示（超长只显示前 20 万字符）。需要原件时再用操作列的「下载」。
+        </p>
       </div>
     </div>
 
@@ -552,6 +584,8 @@ onMounted(async () => {
       :kb-name="uploadTarget.name"
       @uploaded="onUploaded"
     />
+
+    <DocPreviewDialog v-model="previewVisible" :doc="previewDoc" />
   </div>
 </template>
 
@@ -584,6 +618,17 @@ onMounted(async () => {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+/* 标题就是预览入口：做出"可点"的样子，键盘也能触发（模板里加了 role/tabindex） */
+.doc-link {
+  color: var(--el-color-primary, #409eff);
+  cursor: pointer;
+}
+
+.doc-link:hover,
+.doc-link:focus-visible {
+  text-decoration: underline;
 }
 
 .doc-file {
