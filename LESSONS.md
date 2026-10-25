@@ -39,7 +39,7 @@
 python tools/verify/http_matrix.py       # 9 条契约 × 直连后端/经 nginx 两个入口
 python tools/verify/internal_gate.py     # /internal/** 闸门 + #36/#37 契约，31 条通过 / 1 组跳过，× 直连后端 / 经 nginx
 python tools/verify/doc_api.py           # /api/doc 五个接口 42 条（含真库的 ON UPDATE 与 JSON 列），自建自清
-python tools/verify/doc_upload.py        # 上传→解析→回调→READY→检索→**切片原文**→**重建索引**→下载→删文档/删库清切片 整条链路 51 条（要 kb-ai 与后端都起），自建自清
+python tools/verify/doc_upload.py        # 上传→解析→回调→READY→检索→**切片原文**→**重建索引**→下载→删文档/删库清切片 整条链路 52 条（要 kb-ai 与后端都起），自建自清
 python tools/verify/doc_multipart.py     # **分片上传**：init→chunk→断点续传→complete，29 条（要 kb-ai 与后端都起；KB_UPLOAD_STAGING 能数暂存区里那几个 .part），自建自清
 python tools/verify/chat_api.py          # /api/chat/sessions 四件套 + /api/ai/retrieve，39 条通过 / 1 条 SKIP（真库的 JSON 列与 ON UPDATE 在这验）
 python tools/verify/kb_stats.py           # §3.3.6 统计看板 + V4 迁移，48 条全通过，自建自清
@@ -49,9 +49,9 @@ python tools/verify/chat_stream.py        # ★ Java 的 /api/ai/chat：SSE 透�
 python tools/verify/password_flow.py     # 改密 29 条（含真库断言 updated_at 真的往前走），跑完自动把种子密码改回去
 python tools/verify/kb_crud.py           # 知识库 CRUD 34 条，会真的往 MySQL 插/删几行
 python tools/verify/kb_authorize.py      # 授权 50 条，同样会动真库、跑完清干净
-node   tools/verify/ui_users.cjs         # 用户/部门管理页 37 条：真登录、真点、真建一个用户
+node   tools/verify/ui_users.cjs         # 用户/部门管理页 46 条：真登录、真点、真建一个用户
 node   tools/verify/ui_kb.cjs            # 知识库页 60 条：两段式删除、跨字段校验、按权限显示按钮
-node   tools/verify/ui_doc.cjs           # 文档页 31 条：真上传（塞真文件）→ 轮询到 READY → 真下载（字节逐字比）→ 权限反向（要 kb-ai + 后端 + Vite 都起）
+node   tools/verify/ui_doc.cjs           # 文档页 36 条：真上传（塞真文件）→ 轮询到 READY → 真下载（字节逐字比）→ 重建索引入口 → 权限反向（要 kb-ai + 后端 + Vite 都起）
 node   tools/verify/ui_stats.cjs         # 统计看板 22 条：自建库 + 直接插 3 行检索日志，断言「页面字 = 接口值×100 = 库里那三行」
 node   tools/verify/ui_check.cjs         # 未实现接口在页面上是否被显示成「尚未实现」
 node   tools/verify/ui_401.cjs           # token 失效时是否当场跳登录页

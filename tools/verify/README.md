@@ -800,7 +800,7 @@ if sql_ready():
 `SecurityError: Failed to read the 'sessionStorage' property ... Access is denied` ——
 **报错看着像前端代码坏了，其实只是服务没起**，白查了半天。
 
-### `ui_doc.cjs` —— 文档页（31 条：真上传 → 真解析 → 真下载）
+### `ui_doc.cjs` —— 文档页（36 条：真上传 → 真解析 → 真下载 → 重建索引入口）
 
 **2026-10-19 新增。** 这一页之前的状态是「后端全通、界面上一个入口都没有」——
 上传/下载/删除只能靠 `doc_upload.py` 打接口。所以这一篇验的不是接口，是
@@ -813,7 +813,8 @@ KB_APP=http://localhost/login node tools/verify/ui_doc.cjs     # 走 nginx
 ```
 
 A 入口 / B 自建库与源文件 / C URL 带 `kbId` 与按钮可用性 / D 上传（含 `.doc` 拦截）/
-E 轮询到终态 / F 下载 / G 权限反向（只读账号）/ H 删除 / I 清理。
+E 轮询到终态 / F 下载与「重建索引」入口（`F6`）/
+G 权限反向（只读账号，含 `G5+` 看不到重建索引）/ H 删除 / I 清理。
 
 这里才有、别处验不到的四条：
 

@@ -248,20 +248,27 @@ async function launch(opts = {}) {
 
 /** 极简断言器：打印 PASS/FAIL 并在结尾给出总数与退出码。 */
 function createChecker() {
-  const state = { failures: 0 }
+  const state = { failures: 0, total: 0 }
   const log = (...a) => console.log(...a)
   return {
     log,
     check(name, ok, extra = '') {
+      state.total++
       if (!ok) state.failures++
       log(`${ok ? 'PASS' : 'FAIL'}  ${name}${extra ? '  | ' + extra : ''}`)
     },
     finish() {
-      log(`\n${state.failures === 0 ? 'ALL PASS' : 'HAS FAILURES'} (failed=${state.failures})`)
+      // 把总条数打出来：README 里每个脚本标注的"（N 条）"就是抄这一行，
+      // 以前只打 failed，每次都要人工数 PASS 行，容易写错。
+      log(`\n${state.failures === 0 ? 'ALL PASS' : 'HAS FAILURES'}`
+        + ` (${state.total} 条, failed=${state.failures})`)
       return state.failures === 0 ? 0 : 1
     },
     get failures() {
       return state.failures
+    },
+    get total() {
+      return state.total
     },
   }
 }
