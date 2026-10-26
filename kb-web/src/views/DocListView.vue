@@ -297,9 +297,8 @@ async function onDelete(row) {
   const name = row.title || row.fileName || row.id
   try {
     await ElMessageBox.confirm(
-      `删除「${name}」？元数据与磁盘上的原始文件都会被清掉。` +
-        '注意：Python 侧的向量与切片当前清不掉（kb-ai 还没有删除接口），' +
-        '所以这份内容在一段时间内仍可能被检索到。',
+      `删除「${name}」？元数据与磁盘上的原始文件都会被清掉，` +
+        'Python 侧的切片与向量索引也会一并清理（清理失败会记入后端日志）。',
       '删除文档',
       {
         type: 'warning',

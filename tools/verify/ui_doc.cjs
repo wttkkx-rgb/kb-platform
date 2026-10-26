@@ -668,6 +668,19 @@ async function main() {
     const boxOpen = await waitFor(cdp, visibleExpr('.el-message-box'), 5000, '删除确认框')
     check('H1 删文档弹了确认框', boxOpen)
 
+    // 文案要与实现一致：kb-ai 的 /ai/purge 早已落地，删除会同步清切片，
+    // 不能再吓唬用户"向量清不掉、还会被检索到"。
+    const deleteCopy = await cdp.eval(`(() => {
+      const m = document.querySelector('.el-message-box__message')
+      return m ? (m.innerText || '').replace(/\\s+/g, ' ').trim() : ''
+    })()`)
+    check(
+      'H1+ 删除确认文案与实现一致（切片会清，不再说"清不掉"）',
+      deleteCopy.includes('切片') && !deleteCopy.includes('清不掉') &&
+        !deleteCopy.includes('还没有删除接口'),
+      deleteCopy,
+    )
+
     await cdp.eval(`(() => {
       const b = document.querySelector('.el-message-box__btns .el-button--primary')
       if (b) b.click()

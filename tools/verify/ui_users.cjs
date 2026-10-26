@@ -425,6 +425,35 @@ async function main() {
 
     await cdp.screenshot(path.join(SHOT_DIR, 'ui-users-admin.png'))
 
+    /* ---- 系统自检清单不能"谎报"（这张表存在的意义就是让排查不跑偏） ----
+       2026-10-24 之前它写着「重排 / CI 未实现」，实际两者都已落地；
+       用户看到的每一行都该与代码一致，所以用真实页面文本钉住。 */
+    await cdp.navigate(ORIGIN + '/system-status', 3000)
+    const caps = await cdp.eval(`(() => {
+      const rows = [...document.querySelectorAll('.el-table__row')]
+      const find = (k) => rows.find((r) => ((r.innerText) || '').includes(k))
+      const rowText = (k) => {
+        const r = find(k)
+        return r ? (r.innerText || '').replace(/\\s+/g, ' ').trim() : ''
+      }
+      return {
+        rerank: rowText('重排 rerank'),
+        ci: rowText('CI'),
+        preview: rowText('文档在线预览'),
+        body: (document.body.innerText || ''),
+      }
+    })()`)
+    check(
+      '系统自检清单与实现一致：重排 / CI / 在线预览都标「已实现」，没有旧文案"尚未搭"',
+      caps.rerank.includes('已实现') &&
+        caps.ci.includes('已实现') &&
+        caps.preview.includes('已实现') &&
+        !caps.body.includes('尚未搭') &&
+        !caps.body.includes('还没有删除接口') &&
+        !caps.body.includes('V1~V5'),
+      JSON.stringify(caps).slice(0, 240),
+    )
+
     /* ================= B. 普通用户 ================= */
 
     const normalPath = await login(cdp, NORMAL_USER, NORMAL_PASS)

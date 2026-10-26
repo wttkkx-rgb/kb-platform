@@ -94,10 +94,10 @@ export const kbApi = {
    * `force=false`（默认）：库内还有文档时返回业务码 `20002`「知识库下仍有文档，禁止删除」，
    * 什么都不删。所以前端不该先查 docCount 再决定 —— 那个计数可能已经过期，
    * 直接让后端拒、再弹"要不要级联删除"的二次确认才是可靠顺序。
-   * `force=true`：级联删除。**元数据与磁盘上的原始文件都会清掉**
-   * （文件删除走 `AfterCommit`，事务真的提交之后才动磁盘 —— 删文件撤不回）。
-   * 但 **Python 侧的向量与切片清不掉**（kb-ai 没有删除接口，见待定项 ①），
-   * 确认文案必须把这件事说清楚，否则用户以为内容彻底没了、实际还能被检索到。
+   * `force=true`：级联删除。**元数据、磁盘原始文件与 Python 侧的切片/向量都会清理**
+   * （文件与切片都走 `AfterCommit`，事务真的提交之后才动 —— 删了撤不回）。
+   * 切片清理调 kb-ai 的 `POST /ai/purge`（§4.6），失败只记 ERROR、不回滚删除，
+   * 必要时可重跑同一删除动作（purge 幂等）。
    *
    * @param {boolean} silent 只作用于「HTTP 200 + 业务码非 0」这条路径 ——
    *   两段式删除第一次探测必须传 true，否则 20002 会先弹一条红色错误提示。
@@ -252,10 +252,10 @@ export const docApi = {
   preview: (id) => http.get(`/api/doc/${id}/preview`),
 
   /**
-   * 以下三个**后端尚未实现**（§3.5.2~3.5.4 分片上传），调了就是 404：
-   * `infra/storage` 目前只有本地磁盘实现，它没有"分片"这个概念。
-   * 方法留着是因为它们是契约的一部分，但**不要接进页面** ——
-   * 一个点了永远失败的大文件上传入口，比"没有这个入口"更让人困惑。
+   * 分片上传三件套（§3.5.2~3.5.4）。**2026-10 已是完整实现**，不是占位：
+   * `init` 建会话 → `PUT chunk` 可断点续传 → `complete` 合并并投递解析。
+   * 真机覆盖见 `doc_multipart.py`（29 条，含断点续传与暂存区核对）。
+   * 页面目前仍走直传；这组方法留给大文件入口，别当"未实现"删掉。
    */
   initChunkedUpload: (data) => http.post('/api/doc/upload/init', data),
   uploadChunk: (uploadId, chunkIndex, blob) => {
@@ -278,8 +278,8 @@ export const docApi = {
   reindex: (id) => http.post(`/api/doc/${id}/reindex`),
 
   /**
-   * 单个切片原文（§3.5.11）。**后端未实现**：要调 Python 的 `/ai/segment`，
-   * 而 kb-ai 侧还没有这个接口。留着占位，调了 404。
+   * 单个切片原文（§3.5.11）。已实现：Java 调 Python `/ai/segment` 回查，
+   * 权限同文档（需库 READ）；切片不存在或属于别的文档 → `10004`。
    */
   segment: (id, segmentId) => http.get(`/api/doc/${id}/segments/${segmentId}`),
 }

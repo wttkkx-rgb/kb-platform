@@ -178,9 +178,8 @@ async function onDelete(row) {
   try {
     await ElMessageBox.confirm(
       `「${row.name}」下面${hasDocs ? `还有 ${row.docCount} 个文档` : '还有文档'}，不能直接删。` +
-        '继续的话会连这些文档一起级联删除。' +
-        '⚠️ 元数据与磁盘上的原始文件都会被清掉，但 Python 侧的向量与切片目前清不掉' +
-        '（kb-ai 还没有删除接口），这部分内容在一段时间内仍可能被检索到。',
+        '继续的话会连这些文档一起级联删除：元数据、磁盘上的原始文件，' +
+        '以及 Python 侧的切片与向量索引都会一并清理（清理失败会记入后端日志）。',
       '库里还有文档',
       {
         type: 'warning',

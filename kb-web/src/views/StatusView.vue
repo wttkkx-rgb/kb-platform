@@ -97,7 +97,7 @@ const pretty = (v) => JSON.stringify(v, null, 2)
  */
 const capabilityRows = computed(() => [
   { item: 'traceId 全链路（响应头 + 响应体 + 日志 MDC）', state: '已实现', detail: 'TraceIdFilter' },
-  { item: '业务表与数据库迁移', state: '已实现', detail: 'Flyway V1~V5：10 张业务表 + 部门/用户种子；V5 建 user_ai_config（唯一没有 deleted 列的表）' },
+  { item: '业务表与数据库迁移', state: '已实现', detail: 'Flyway V1~V7：9 张业务表 + 部门/用户种子；V5 建 user_ai_config（唯一没有 deleted 列的表），V7 删掉 kb_doc_segment' },
   { item: '鉴权（JWT / Spring Security）', state: '已实现', detail: '登录/退出/当前用户/自助改密；退出、改角色、改部门、禁用都会作废旧 token' },
   { item: '用户与部门管理', state: '已实现', detail: '写接口需 KB_ADMIN；前端两页均已按管理员收口（非管理员零请求）' },
   { item: '知识库与授权', state: '已实现', detail: '列表/详情/新建/编辑/删除（force 级联）+ 批量授权（部门含子部门）；前端接通' },
@@ -107,8 +107,10 @@ const capabilityRows = computed(() => [
   { item: '检索调试 / 引用溯源', state: '已实现', detail: 'POST /api/ai/retrieve；答案按 [n] 引用 + 引用卡片；检索日志 ai_retrieval_log 由 #37 回调写入' },
   { item: '统计看板 GET /api/kb/stats', state: '已实现', detail: '七个字段 + trend；前端 /stats 页已接（hitRate/rejectRate 是 0~1 小数）' },
   { item: '每用户 AI 配置', state: '已实现', detail: '读/保存/清空 Key/测试连接；Key 加密入库、只回打码值；前端「我的 AI 设置」' },
+  { item: '文档在线预览', state: '已实现', detail: 'GET /api/doc/{id}/preview（需库 READ）；txt/md/docx 返回正文、PDF 交给浏览器；前端点标题即看，Markdown 真渲染' },
   { item: '秒传 fastUpload', state: '未实现', detail: '恒 false。要"复制已有向量给新 doc"，kb-ai 侧动作还不存在；跨库复用 MD5 是权限事故。预留不做' },
-  { item: '重排 rerank / CI', state: '未实现', detail: 'enableRerank 参数已透传但 kb-ai 侧未实现精排；CI 尚未搭。都是已知缺口，不用回头排查' },
+  { item: '重排 rerank', state: '已实现', detail: 'enableRerank=true 时粗排池 ≥50 → 余弦精排（2026-10-24 落地，kb-ai 单测 + 变异覆盖）' },
+  { item: 'CI（GitHub Actions）', state: '已实现', detail: 'push 即跑：kb-java H2 全量 + kb-ai pytest + kb-web 构建（2026-10-24 起，已全绿）' },
 ])
 </script>
 
