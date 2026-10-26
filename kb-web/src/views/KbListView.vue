@@ -273,7 +273,7 @@ onMounted(load)
             </el-tag>
           </template>
         </el-table-column>
-        <el-table-column prop="ownerName" label="创建人" width="88">
+        <el-table-column prop="ownerName" label="创建人" width="104" show-overflow-tooltip>
           <template #default="{ row }">{{ row.ownerName || '—' }}</template>
         </el-table-column>
         <el-table-column prop="docCount" label="文档数" width="70" />
