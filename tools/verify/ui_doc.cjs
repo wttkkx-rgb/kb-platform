@@ -56,6 +56,30 @@ const WORK_DIR = path.join(os.tmpdir(), 'kb-ui-doc-src')
 const { check, log, finish } = createChecker()
 const q = (s) => JSON.stringify(s)
 
+/**
+ * 真鼠标点击（trusted）。`element.click()` 是 untrusted 的，
+ * 剪贴板这类 API 只认用户手势 —— 用它点「复制全文」会稳定失败。
+ */
+async function mouseClick(cdp, selector) {
+  const box = await cdp.eval(`(() => {
+    const e = document.querySelector(${q(selector)})
+    if (!e) return null
+    e.scrollIntoView({ block: 'center', inline: 'center' })
+    const r = e.getBoundingClientRect()
+    return { x: r.left + r.width / 2, y: r.top + r.height / 2 }
+  })()`)
+  if (!box) return false
+  await cdp.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: box.x, y: box.y, buttons: 0 })
+  await sleep(60)
+  await cdp.send('Input.dispatchMouseEvent', {
+    type: 'mousePressed', x: box.x, y: box.y, button: 'left', clickCount: 1, buttons: 1,
+  })
+  await cdp.send('Input.dispatchMouseEvent', {
+    type: 'mouseReleased', x: box.x, y: box.y, button: 'left', clickCount: 1, buttons: 0,
+  })
+  return true
+}
+
 /* ---------------- 直连库（只用于收尾清盘） ---------------- */
 
 function sql(statement) {
@@ -193,6 +217,16 @@ async function main() {
   for (const f of fs.readdirSync(DOWN_DIR)) fs.rmSync(path.join(DOWN_DIR, f), { force: true })
 
   const cdp = await launch({ url: START })
+  // 剪贴板权限：`writeText` 在无头 Chrome 里可能被权限层直接拒掉。
+  // 真实用户点按钮时有手势、浏览器会允许；测试里先把权限授给本站点，别让断言测到环境差异。
+  try {
+    await cdp.send('Browser.grantPermissions', {
+      origin: new URL(START).origin,
+      permissions: ['clipboardReadWrite', 'clipboardSanitizedWrite'],
+    })
+  } catch {
+    // 旧版 Chrome / 受限会话没有这条命令，走组件的 execCommand 兜底
+  }
   try {
     /* ===== A 登录与入口 ===== */
 
@@ -233,17 +267,19 @@ async function main() {
     check('B2 建库成功（拿到 kbId）', !!kbId, `code=${created.body?.code} kbId=${kbId}`)
     if (!kbId) return
 
-    // 一个带中文 + 唯一串的小文本：内容必须"有词可切"，
+    // 一个带中文 + 唯一串的小文件：内容必须"有词可切"，
     // 纯标点会让 kb-ai 切不出切片（LESSONS 69），那样 READY 但 chunkCount=0，
     // 后面的断言会莫名其妙地红。
+    // 用 .md 而不是 .txt：顺手验 2026-10-26 的 Markdown 渲染（标题真的变成 h1，
+    // 切「源码」能看到原始 `#`）。纯 txt 的预览形态由 preview_probe.py 覆盖。
     const stamp = Date.now().toString(36)
-    const srcName = `ui-doc-${stamp}.txt`
+    const srcName = `ui-doc-${stamp}.md`
     const srcPath = path.join(WORK_DIR, srcName)
     const srcBody =
-      `界面验证文档 ${stamp}\n\n` +
-      '本文件由 ui_doc.cjs 自动生成，用来验证上传链路。\n' +
-      '知识库平台的上传需要经过权限校验、落盘、投递解析、回调四个环节。\n' +
-      '解析完成后文档状态会变成已就绪，切片数应当大于零。\n'
+      `# 界面验证文档 ${stamp}\n\n` +
+      '本文件由 ui_doc.cjs 自动生成，用来验证上传与**在线预览**链路。\n\n' +
+      '- 上传要过权限校验、落盘、投递解析、回调四个环节\n' +
+      '- 解析完成后文档状态会变成已就绪，切片数应当大于零\n'
     fs.writeFileSync(srcPath, srcBody, 'utf8')
     check('B3 源文件已生成', fs.existsSync(srcPath), srcName)
 
@@ -423,14 +459,59 @@ async function main() {
 
     await waitFor(
       cdp,
-      `(() => { const p = document.querySelector('.preview-text'); return !!p && p.innerText.trim().length > 0 })()`,
+      `(() => {
+        const p = document.querySelector('[data-test="preview-markdown"]')
+        return !!p && p.innerText.trim().length > 0
+      })()`,
       8000,
       '预览正文',
     )
-    const previewText = await cdp.eval(
-      `(() => { const p = document.querySelector('.preview-text'); return p ? p.innerText.replace(/\\s+/g, ' ').trim() : '' })()`,
+    const markdownState = await cdp.eval(`(() => {
+      const p = document.querySelector('[data-test="preview-markdown"]')
+      return {
+        text: p ? p.innerText.replace(/\\s+/g, ' ').trim() : '',
+        hasH1: !!document.querySelector('[data-test="preview-markdown"] h1'),
+        hasBold: !!document.querySelector('[data-test="preview-markdown"] strong'),
+      }
+    })()`)
+    check(
+      'E6 预览正文真的来自文档内容，且 Markdown 已渲染成标题/加粗',
+      markdownState.text.includes('界面验证文档') && markdownState.hasH1 && markdownState.hasBold,
+      JSON.stringify(markdownState).slice(0, 140),
     )
-    check('E6 预览正文真的来自文档内容', previewText.includes('界面验证文档'), previewText.slice(0, 100))
+
+    // 切「源码」：看到的是原始 `#` 标记，而不是再渲染一遍
+    const toSource = await cdp.eval(`(() => {
+      const btns = [...document.querySelectorAll('[data-test="preview-mode-toggle"] .el-button')]
+      if (btns.length < 2) return 'missing'
+      btns[1].click()
+      return 'ok'
+    })()`)
+    const sourceShown = toSource === 'ok'
+      ? await waitFor(
+        cdp,
+        `(() => {
+          const p = document.querySelector('[data-test="preview-source"]')
+          return !!p && (p.innerText || '').includes('# 界面验证文档')
+        })()`,
+        4000,
+        '源码视图',
+      )
+      : false
+    check('E6b 切「源码」能看到原始 Markdown 标记（说明不是假渲染）', sourceShown)
+
+    // 复制全文：读剪贴板/兜底都算成功，页面上必须出现成功提示
+    const copyClicked = (await mouseClick(cdp, '[data-test="preview-copy"]')) ? 'ok' : 'missing'
+    const copiedToast = copyClicked === 'ok'
+      ? await waitFor(
+        cdp,
+        `([...document.querySelectorAll('.el-message')].some((m) =>
+          (m.innerText || '').includes('已复制全文')))`,
+        4000,
+        '复制成功提示',
+      )
+      : false
+    check('E6c 「复制全文」有成功反馈', copiedToast)
 
     const previewDl = await cdp.eval(
       `(() => { const b = document.querySelector('.btn-preview-download'); return !!(b && b.offsetParent !== null) })()`,

@@ -427,7 +427,7 @@ onMounted(async () => {
                   content="不能禁用自己，请让另一位管理员操作"
                   placement="top"
                 >
-                  <span class="row-action-wrap">
+                  <span class="row-action-wrap" tabindex="0" aria-label="不能禁用自己，请让另一位管理员操作">
                     <el-button link type="danger" class="btn-row-disable" disabled>禁用</el-button>
                   </span>
                 </el-tooltip>
@@ -455,7 +455,11 @@ onMounted(async () => {
                   content="重置密码只能对他人使用；改自己的密码请点右上角账号名"
                   placement="top"
                 >
-                  <span class="row-action-wrap">
+                  <span
+                    class="row-action-wrap"
+                    tabindex="0"
+                    aria-label="重置密码只能对他人使用；改自己的密码请点右上角账号名"
+                  >
                     <el-button link type="primary" class="btn-row-pwd" disabled>重置密码</el-button>
                   </span>
                 </el-tooltip>
@@ -677,6 +681,13 @@ onMounted(async () => {
 .row-action-wrap {
   display: inline-flex;
   align-items: center;
+}
+
+/* 键盘用户 Tab 到置灰操作时给个可见焦点（按钮本身 disabled，焦点落在 span 上） */
+.row-action-wrap:focus-visible {
+  outline: 2px solid var(--el-color-primary, #409eff);
+  outline-offset: 2px;
+  border-radius: 2px;
 }
 
 .no-perm {

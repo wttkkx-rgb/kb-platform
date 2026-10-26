@@ -50,10 +50,10 @@ python tools/verify/chat_stream.py        # ★ Java 的 /api/ai/chat：SSE 透�
 python tools/verify/password_flow.py     # 改密 29 条（含真库断言 updated_at 真的往前走），跑完自动把种子密码改回去
 python tools/verify/kb_crud.py           # 知识库 CRUD 34 条，会真的往 MySQL 插/删几行
 python tools/verify/kb_authorize.py      # 授权 50 条，同样会动真库、跑完清干净
-node   tools/verify/ui_users.cjs         # 用户/部门管理页 47 条：真登录、真点、真建一个用户、行操作几何对齐
-node   tools/verify/ui_ai.cjs            # 我的 AI 设置 12 条：换供应商换地址/换模型清单、自定义清空地址
+node   tools/verify/ui_users.cjs         # 用户/部门管理页 48 条：真登录、真点、真建一个用户、行操作几何对齐 + 灰按钮可聚焦
+node   tools/verify/ui_ai.cjs            # 我的 AI 设置 14 条：换供应商换地址/换模型清单、自定义清空地址、恢复默认地址
 node   tools/verify/ui_kb.cjs            # 知识库页 60 条：两段式删除、跨字段校验、按权限显示按钮
-node   tools/verify/ui_doc.cjs           # 文档页 42 条：真上传（塞真文件）→ 轮询到 READY → 点标题在线预览 → 真下载（字节逐字比）→ 重建索引入口 → 权限反向（要 kb-ai + 后端 + Vite 都起）
+node   tools/verify/ui_doc.cjs           # 文档页 44 条：真上传（塞真文件）→ 轮询到 READY → 在线预览（Markdown 真渲染 + 源码/复制）→ 真下载（字节逐字比）→ 重建索引入口 → 权限反向（要 kb-ai + 后端 + Vite 都起）
 node   tools/verify/ui_stats.cjs         # 统计看板 22 条：自建库 + 直接插 3 行检索日志，断言「页面字 = 接口值×100 = 库里那三行」
 node   tools/verify/ui_check.cjs         # 未实现接口在页面上是否被显示成「尚未实现」
 node   tools/verify/ui_401.cjs           # token 失效时是否当场跳登录页

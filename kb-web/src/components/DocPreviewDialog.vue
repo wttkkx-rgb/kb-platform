@@ -1,5 +1,7 @@
 <script setup>
 import { computed, onBeforeUnmount, ref, watch } from 'vue'
+import MarkdownIt from 'markdown-it'
+import { ElMessage } from 'element-plus'
 import { docApi } from '@/api'
 
 /**
@@ -23,11 +25,39 @@ const emit = defineEmits(['update:modelValue'])
 
 const loading = ref(false)
 const downloading = ref(false)
+const copying = ref(false)
 const errorMessage = ref('')
 /** 后端返回的 { mode, content, truncated, fileType, size, ... } */
 const preview = ref(null)
 /** PDF 的 Blob URL；关弹窗/换文档时必须 revoke，否则整份文件会一直占着内存 */
 const pdfUrl = ref('')
+/** Markdown 默认渲染；切成源码看原始标记（表格/标题在源码下才看得出写错没有） */
+const showSource = ref(false)
+
+/**
+ * Markdown 渲染。
+ *
+ * ★ `html: false` 是安全边界，不是样式选项：文档正文来自用户上传，
+ *   允许内联 HTML 就等于允许 `<script>` / `onerror=` 进 `v-html`。
+ *   markdown-it 自己会转义 HTML，并拒掉 `javascript:` 链接。
+ * ★ 链接一律新窗口打开 —— 弹窗里把整个应用导航走，用户会以为预览坏了。
+ */
+const md = new MarkdownIt({ html: false, linkify: true, breaks: false })
+const renderLinkOpen = md.renderer.rules.link_open
+md.renderer.rules.link_open = (tokens, idx, options, env, self) => {
+  tokens[idx].attrSet('target', '_blank')
+  tokens[idx].attrSet('rel', 'noopener noreferrer')
+  return renderLinkOpen
+    ? renderLinkOpen(tokens, idx, options, env, self)
+    : self.renderToken(tokens, idx, options)
+}
+
+const isMarkdown = computed(
+  () => preview.value?.mode === 'text' && preview.value?.fileType === 'md',
+)
+const renderedMarkdown = computed(() =>
+  isMarkdown.value ? md.render(preview.value?.content || '') : '',
+)
 
 const visible = computed({
   get: () => props.modelValue,
@@ -54,6 +84,7 @@ async function load() {
   revokePdf()
   preview.value = null
   errorMessage.value = ''
+  showSource.value = false
   if (!props.doc) return
 
   loading.value = true
@@ -107,6 +138,53 @@ async function onDownload() {
     downloading.value = false
   }
 }
+
+/** 复制走兜底：headless / 非安全上下文里 clipboard 可能直接抛错 */
+function fallbackCopy(text) {
+  const ta = document.createElement('textarea')
+  ta.value = text
+  ta.setAttribute('readonly', '')
+  ta.style.position = 'fixed'
+  ta.style.top = '-9999px'
+  ta.style.opacity = '0'
+  document.body.appendChild(ta)
+  ta.select()
+  let ok = false
+  try {
+    ok = document.execCommand('copy')
+  } catch {
+    ok = false
+  }
+  ta.remove()
+  return ok
+}
+
+async function onCopy() {
+  const text = preview.value?.content || ''
+  if (!text) return
+  copying.value = true
+  try {
+    if (navigator.clipboard?.writeText) {
+      try {
+        await navigator.clipboard.writeText(text)
+      } catch {
+        if (!fallbackCopy(text)) throw new Error('copy failed')
+      }
+    } else if (!fallbackCopy(text)) {
+      throw new Error('copy failed')
+    }
+    ElMessage.success('已复制全文')
+  } catch {
+    ElMessage.error('复制失败，请切到「源码」手动选择')
+  } finally {
+    copying.value = false
+  }
+}
+
+/** PDF 的新窗口地址就是那个 Blob URL（同一页面里仍受 JWT 保护，没有裸链接外泄） */
+function openPdf() {
+  if (pdfUrl.value) window.open(pdfUrl.value, '_blank', 'noopener,noreferrer')
+}
 </script>
 
 <template>
@@ -129,7 +207,7 @@ async function onDownload() {
       </div>
     </template>
 
-    <div v-loading="loading" class="preview-body">
+    <div v-loading="loading" element-loading-text="正在读取文档…" class="preview-body">
       <el-alert
         v-if="errorMessage"
         class="preview-alert"
@@ -138,10 +216,50 @@ async function onDownload() {
         show-icon
         :title="errorMessage"
       >
-        <template #default>可以先下载原文，用本机软件打开。</template>
+        <template #default>
+          <div class="preview-error">
+            <span>可以先下载原文，用本机软件打开。</span>
+            <el-button size="small" text type="primary" data-test="preview-retry" @click="load">
+              重试
+            </el-button>
+          </div>
+        </template>
       </el-alert>
 
       <template v-else-if="preview">
+        <div v-if="preview.mode !== 'unsupported'" class="preview-tools">
+          <el-button-group v-if="isMarkdown" data-test="preview-mode-toggle">
+            <el-button size="small" :type="!showSource ? 'primary' : ''" @click="showSource = false">
+              预览
+            </el-button>
+            <el-button size="small" :type="showSource ? 'primary' : ''" @click="showSource = true">
+              源码
+            </el-button>
+          </el-button-group>
+          <span v-if="preview.mode === 'text'" class="muted">
+            {{ (preview.content || '').length }} 字符
+          </span>
+          <el-button
+            v-if="preview.mode === 'text'"
+            size="small"
+            text
+            :loading="copying"
+            data-test="preview-copy"
+            @click="onCopy"
+          >
+            复制全文
+          </el-button>
+          <el-button
+            v-if="preview.mode === 'pdf' && pdfUrl"
+            size="small"
+            text
+            data-test="preview-pdf-open"
+            @click="openPdf"
+          >
+            新窗口打开
+          </el-button>
+        </div>
+
         <el-alert
           v-if="preview.truncated"
           class="preview-alert"
@@ -151,7 +269,19 @@ async function onDownload() {
           title="内容较长，这里只显示前 20 万字符；完整内容请点「下载原文」"
         />
 
-        <pre v-if="preview.mode === 'text'" class="preview-text">{{ preview.content || '（没有可显示的文本内容）' }}</pre>
+        <!-- Markdown：默认渲染；切「源码」看原始标记。两个分支都只吃纯文本，不执行 HTML。 -->
+        <div
+          v-if="preview.mode === 'text' && isMarkdown && !showSource"
+          class="preview-markdown"
+          data-test="preview-markdown"
+          v-html="renderedMarkdown"
+        />
+
+        <pre
+          v-else-if="preview.mode === 'text'"
+          class="preview-text"
+          :data-test="isMarkdown ? 'preview-source' : 'preview-text'"
+        >{{ preview.content || '（没有可显示的文本内容）' }}</pre>
 
         <iframe
           v-else-if="preview.mode === 'pdf' && pdfUrl"
@@ -213,6 +343,25 @@ async function onDownload() {
   margin-bottom: 10px;
 }
 
+.preview-tools {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-bottom: 10px;
+  min-height: 24px;
+}
+
+.preview-tools .muted {
+  font-size: 12px;
+}
+
+.preview-error {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
 /*
  * 文本预览：`pre-wrap` 保留源文件里的换行，同时让超长行自动折行 ——
  * 纯文本里一行几千字很常见，不折行会横向撑出一条滚动条。
@@ -231,6 +380,128 @@ async function onDownload() {
   line-height: 1.8;
   white-space: pre-wrap;
   word-break: break-word;
+}
+
+/* Markdown 渲染区：只做"能舒服地读"，不追求和编辑器像素一致 */
+.preview-markdown {
+  height: 62vh;
+  overflow: auto;
+  box-sizing: border-box;
+  padding: 18px 22px;
+  background: #fff;
+  border: 1px solid var(--el-border-color-lighter, #ebeef5);
+  border-radius: 4px;
+  font-size: 14px;
+  line-height: 1.75;
+  color: var(--el-text-color-primary, #303133);
+  overflow-wrap: break-word;
+}
+
+.preview-markdown :deep(h1),
+.preview-markdown :deep(h2),
+.preview-markdown :deep(h3),
+.preview-markdown :deep(h4) {
+  margin: 18px 0 10px;
+  line-height: 1.35;
+  font-weight: 600;
+}
+
+.preview-markdown :deep(h1) {
+  margin-top: 0;
+  font-size: 22px;
+  padding-bottom: 8px;
+  border-bottom: 1px solid var(--el-border-color-lighter, #ebeef5);
+}
+
+.preview-markdown :deep(h2) {
+  font-size: 18px;
+}
+
+.preview-markdown :deep(h3) {
+  font-size: 16px;
+}
+
+.preview-markdown :deep(p) {
+  margin: 10px 0;
+}
+
+.preview-markdown :deep(ul),
+.preview-markdown :deep(ol) {
+  margin: 10px 0;
+  padding-left: 24px;
+}
+
+.preview-markdown :deep(li) {
+  margin: 4px 0;
+}
+
+.preview-markdown :deep(blockquote) {
+  margin: 12px 0;
+  padding: 8px 14px;
+  border-left: 3px solid var(--el-border-color, #dcdfe6);
+  background: var(--el-fill-color-lighter, #fafafa);
+  color: var(--el-text-color-secondary, #606266);
+}
+
+.preview-markdown :deep(table) {
+  width: 100%;
+  margin: 12px 0;
+  border-collapse: collapse;
+  font-size: 13px;
+}
+
+.preview-markdown :deep(th),
+.preview-markdown :deep(td) {
+  padding: 6px 10px;
+  border: 1px solid var(--el-border-color-lighter, #ebeef5);
+  text-align: left;
+  vertical-align: top;
+}
+
+.preview-markdown :deep(th) {
+  background: var(--el-fill-color-light, #f5f7fa);
+  font-weight: 600;
+}
+
+.preview-markdown :deep(code) {
+  padding: 1px 5px;
+  border-radius: 3px;
+  background: var(--el-fill-color-light, #f5f7fa);
+  font-family: ui-monospace, SFMono-Regular, Consolas, 'Liberation Mono', monospace;
+  font-size: 12.5px;
+}
+
+.preview-markdown :deep(pre) {
+  margin: 12px 0;
+  padding: 12px 14px;
+  overflow: auto;
+  border-radius: 4px;
+  background: var(--el-fill-color-light, #f5f7fa);
+  line-height: 1.6;
+}
+
+.preview-markdown :deep(pre code) {
+  padding: 0;
+  background: transparent;
+}
+
+.preview-markdown :deep(hr) {
+  margin: 18px 0;
+  border: 0;
+  border-top: 1px solid var(--el-border-color-lighter, #ebeef5);
+}
+
+.preview-markdown :deep(a) {
+  color: var(--el-color-primary, #409eff);
+  text-decoration: none;
+}
+
+.preview-markdown :deep(a:hover) {
+  text-decoration: underline;
+}
+
+.preview-markdown :deep(img) {
+  max-width: 100%;
 }
 
 .preview-pdf {

@@ -121,6 +121,24 @@ const rules = {
 
 const currentProvider = computed(() => PROVIDERS.find((p) => p.value === form.provider))
 const baseUrlInUse = computed(() => form.baseUrl.trim() || saved.value.baseUrl || '')
+/** 空地址时的占位提示：自定义给一个"长这样"的样例，别让人对着空白框猜格式 */
+const baseUrlPlaceholder = computed(
+  () => currentProvider.value?.baseUrl || 'https://你的网关地址/v1',
+)
+const modelPlaceholder = computed(() =>
+  form.provider === 'custom'
+    ? '手填模型名，例如 qwen2.5:7b'
+    : '选供应商后自动带出对话模型，也可以手填',
+)
+/** 改过预设地址之后才给「恢复默认地址」，避免一个永远没用的按钮 */
+const canRestoreBaseUrl = computed(
+  () => Boolean(currentProvider.value?.baseUrl) && form.baseUrl !== currentProvider.value.baseUrl,
+)
+
+function restoreBaseUrl() {
+  form.baseUrl = currentProvider.value?.baseUrl || ''
+  formRef.value?.clearValidate('baseUrl')
+}
 
 /** 现在按提交会用的那份配置齐不齐 —— 不齐就不让点保存（省一次 400） */
 const keyReady = computed(() => Boolean(form.apiKey.trim()) || saved.value.hasApiKey)
@@ -303,12 +321,22 @@ const hintText = computed(() => saved.value.apiKeyHint || '')
           <el-input
             v-model="form.baseUrl"
             data-test="ai-base-url"
-            placeholder="https://api.deepseek.com/v1"
+            :placeholder="baseUrlPlaceholder"
             clearable
           />
           <div class="muted inline">
             要填到版本段为止（多数是 <code>/v1</code>）。后端探测时会在后面拼 <code>/models</code>，
             尾部多余的斜杠会被自动去掉。
+            <el-button
+              v-if="canRestoreBaseUrl"
+              link
+              type="primary"
+              size="small"
+              data-test="ai-base-url-restore"
+              @click="restoreBaseUrl"
+            >
+              恢复默认地址
+            </el-button>
           </div>
         </el-form-item>
 
@@ -321,7 +349,7 @@ const hintText = computed(() => saved.value.apiKeyHint || '')
             allow-create
             default-first-option
             clearable
-            placeholder="选供应商后自动带出对话模型，也可以手填"
+            :placeholder="modelPlaceholder"
           >
             <el-option v-for="m in models" :key="m" :label="m" :value="m" />
           </el-select>

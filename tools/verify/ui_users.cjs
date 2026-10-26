@@ -329,6 +329,19 @@ async function main() {
       check('管理员自己那一行的「禁用」按钮是灰的（后端 guardNotSelf 的界面表现）',
         selfDisable === 'disabled', selfDisable)
 
+      // 灰按钮本身 disabled、键盘 Tab 不到，焦点得落在外面那层 span 上，
+      // 否则键盘/读屏用户永远看不到"为什么不能点"。
+      const wrapFocusable = await cdp.eval(`(() => {
+        const rows = [...document.querySelectorAll('.el-table__row')]
+        const r = rows.find((x) => (((x.querySelector('td') || {}).innerText) || '').trim() === ${q(ADMIN_USER)})
+        const s = r && r.querySelector('.row-action-wrap')
+        if (!s) return 'wrap-not-found'
+        return { tabIndex: s.tabIndex, label: s.getAttribute('aria-label') || '' }
+      })()`)
+      check('置灰操作外层可聚焦且带 aria-label（键盘用户也能看到原因）',
+        wrapFocusable?.tabIndex === 0 && String(wrapFocusable?.label).includes('不能禁用自己'),
+        JSON.stringify(wrapFocusable))
+
       /* ---- 行操作对齐（2026-10-25 用户反馈） ----
          自己那行的「禁用 / 重置密码」外面包了 el-tooltip 的 <span>，
          而 Element Plus 的 `.el-button + .el-button` 间距只看相邻兄弟 ——

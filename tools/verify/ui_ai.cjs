@@ -116,6 +116,34 @@ async function main() {
       `baseUrl=${dsUrl}`,
     )
 
+    /* ---- 手改地址 → 出现「恢复默认地址」→ 点一下回到预设 ---- */
+    await cdp.eval(`(() => {
+      const el = document.querySelector('[data-test="ai-base-url"]')
+      const i = el && (el.tagName === 'INPUT' ? el : el.querySelector('input'))
+      if (!i) return false
+      i.value = 'https://edited.example.com/v1'
+      i.dispatchEvent(new Event('input', { bubbles: true }))
+      return true
+    })()`)
+    await sleep(400)
+    const restoreVisible = await cdp.eval(
+      `(() => { const b = document.querySelector('[data-test="ai-base-url-restore"]'); return !!(b && b.offsetParent !== null) })()`,
+    )
+    check('手改地址后出现「恢复默认地址」', restoreVisible === true)
+
+    await cdp.eval(`(() => {
+      const b = document.querySelector('[data-test="ai-base-url-restore"]')
+      if (b) b.click()
+      return true
+    })()`)
+    await sleep(400)
+    const restoredUrl = await baseUrl()
+    check(
+      '点「恢复默认地址」回到该供应商预设（不用手动抄）',
+      restoredUrl === 'https://api.deepseek.com/v1',
+      `baseUrl=${restoredUrl}`,
+    )
+
     const dsModels = await modelOptions()
     check(
       'DeepSeek 的模型清单带出 deepseek-chat / deepseek-reasoner',
