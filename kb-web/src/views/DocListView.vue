@@ -501,7 +501,7 @@ onMounted(async () => {
           </template>
         </el-table-column>
         <el-table-column prop="chunkCount" label="切片" width="52" />
-        <el-table-column label="上传人" width="80">
+        <el-table-column label="上传人" width="104" show-overflow-tooltip>
           <template #default="{ row }">
             <span :class="{ muted: !row.uploadedByName }">
               {{ row.uploadedByName || '—' }}
