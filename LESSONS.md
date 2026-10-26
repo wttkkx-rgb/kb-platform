@@ -48,8 +48,9 @@ python tools/verify/user_ai_config.py    # 每用户 AI 配置 + V5 迁移，43 
 python tools/verify/kb_ai_live.py         # kb-ai 直连：解析/切片/检索/回调 + SSE 问答，42 条通过 / 1 条 SKIP
 python tools/verify/chat_stream.py        # ★ Java 的 /api/ai/chat：SSE 透传、权限下发、两条消息与检索日志的落库、生成路径，44 条通过 / 0 跳过（要 kb-ai 与后端都起；自建自清）
 python tools/verify/password_flow.py     # 改密 29 条（含真库断言 updated_at 真的往前走），跑完自动把种子密码改回去
-python tools/verify/kb_crud.py           # 知识库 CRUD 34 条，会真的往 MySQL 插/删几行
-python tools/verify/kb_authorize.py      # 授权 50 条，同样会动真库、跑完清干净
+python tools/verify/kb_crud.py           # 知识库 CRUD 34 条，会真的往 MySQL 插/删几行；收尾只核对自己造的行（有 demo 库也能跑）
+python tools/verify/kb_authorize.py      # 授权 50 条，同样会动真库、跑完清干净；收尾只核对自己造的行
+python tools/verify/reconcile_index.py   # kb-ai 索引对账：默认只读报告，--apply 才调 /ai/purge；清已删库/已删文档的残留切片
 node   tools/verify/ui_users.cjs         # 用户/部门管理页 49 条：真登录、真点、真建一个用户、行操作几何对齐 + 灰按钮可聚焦 + 自检清单不谎报
 node   tools/verify/ui_ai.cjs            # 我的 AI 设置 14 条：换供应商换地址/换模型清单、自定义清空地址、恢复默认地址
 node   tools/verify/ui_kb.cjs            # 知识库页 60 条：两段式删除、跨字段校验、按权限显示按钮

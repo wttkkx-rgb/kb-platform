@@ -22,7 +22,8 @@
 
 只在**本脚本自己建的知识库**上加授权，不碰任何既有数据。
 结尾用 `DELETE ...?force=true` 删掉自己建的库（这是被认可的删除路径，会级联作废授权），
-再把本轮的 `kb_info` / `kb_grant` 行物理删掉，并核对四张 kb 表回到 0 行。
+再把本轮的 `kb_info` / `kb_grant` 行物理删掉，并核对**本次创建的行**已清空
+（开发机上有 demo 库，不再假设整库为 0 行）。
 
 **没装 mysql 客户端时不会假装通过**：依赖 SQL 校验的那几条会打印 SKIP 并计入跳过数。
 结尾会把跳过条数写出来 —— "全绿 + 跳过 N" 里的 N 要看清楚。
@@ -368,25 +369,29 @@ def main():
 
     if sql_ready():
         # force 删库会级联把授权置 deleted=1。先断言"业务上已不可见"，
-        # 再把本次造的行物理删掉，让库回到验证开始前的样子。
-        # 三张表：kb_doc_segment 在 V7 删掉了。**不能只删这一处就完** —— 下面两个
-        # 循环用的都是同一份表名，漏一处会让 `scalar()` 拿到 None，
-        # 而 `all(v == "0")` 在 None 上为假，表现成一条莫名其妙的"没清干净"。
+        # 再把本次造的行物理删掉。
+        # 【只核对自己造的行，不假设整库为空】开发机上有 demo 库与别的残留，
+        # 拿全表计数当判据会必红（2026-10-26 修）。过滤条件与下面的 DELETE 一致：
+        # kb_info 按 id、kb_doc / kb_grant 按 kb_id。
+        # 三张表：kb_doc_segment 在 V7 删掉了。
+        kids = ",".join(str(k) for k, _ in _created) or "0"
         visible = {}
-        for t in ("kb_info", "kb_grant", "kb_doc"):
-            visible[t] = scalar("SELECT COUNT(*) FROM %s WHERE deleted = 0" % t)
-        check("删除后业务上已不可见（deleted=0 计数全为 0）",
+        for t, col in (("kb_info", "id"), ("kb_grant", "kb_id"), ("kb_doc", "kb_id")):
+            visible[t] = scalar(
+                "SELECT COUNT(*) FROM %s WHERE %s IN (%s) AND deleted = 0;"
+                % (t, col, kids))
+        check("删除后本次创建的库业务上已不可见（只看自己造的行）",
               all(v == "0" for v in visible.values()), str(visible))
 
-        kids = ",".join(k for k, _ in _created) or "0"
         sql("DELETE FROM kb_doc WHERE kb_id IN (%s);" % kids)
         sql("DELETE FROM kb_grant WHERE kb_id IN (%s);" % kids)
         sql("DELETE FROM kb_info WHERE id IN (%s);" % kids)
 
         left = {}
-        for t in ("kb_info", "kb_grant", "kb_doc"):
-            left[t] = scalar("SELECT COUNT(*) FROM %s" % t)
-        check("三张 kb 相关表回到 0 行（连逻辑删除的行也物理清掉了）",
+        for t, col in (("kb_info", "id"), ("kb_grant", "kb_id"), ("kb_doc", "kb_id")):
+            left[t] = scalar(
+                "SELECT COUNT(*) FROM %s WHERE %s IN (%s);" % (t, col, kids))
+        check("本次创建的三张表行已物理清掉（不假设整库为空）",
               all(v == "0" for v in left.values()), str(left))
     else:
         skip("核对清理结果", "拿不到 mysql 客户端")

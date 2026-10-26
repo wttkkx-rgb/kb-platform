@@ -15,7 +15,7 @@
 - **断言落在具体元素/具体字段上**，不拿整页文本蒙。
 - 关键修复要能**反向回退**证明断言会变红（`static_proxy.py` 就是给这件事用的）。
 
-## 二十三个脚本 + 两个共用模块
+## 二十四个脚本 + 两个共用模块
 
 ### `http_matrix.py` —— HTTP 状态码 / 业务码矩阵
 
@@ -570,6 +570,37 @@ KB_APP=http://127.0.0.1:8091 python tools/verify/user_ai_config.py     # 后端�
 > 以及每跑一次都**重新 `mvn package`** —— 因为要验的正是刚改的 `V5` 迁移文件，
 > 跑旧 jar 等于什么都没验（第一次就是拿改前的 jar 跑的，白跑一轮）。
 > 全程没碰 8081。
+
+### `reconcile_index.py` —— kb-ai 索引对账（默认只读，`--apply` 才清）
+
+**2026-10-26 新增。** 删文档 / 删库会在 `AfterCommit` 里调 `POST /ai/purge`，
+但那条链路**失败只记 ERROR、不重试**：删库时文档还在 PENDING、kb-ai 刚好重启，
+切片就留在 `kb.sqlite3` 里了。后果不是"已删文档还能被检索"（候选集按可见库过滤），
+而是占磁盘、让 `/health` 的 `store` 与 MySQL 对不上。
+
+真源是 MySQL：`kb_info.deleted=0` 是活库，`kb_doc.deleted=0` 是活文档；
+kb-ai 的 `chunk` 表只回答"实际存了哪些 kb_id / doc_id"。
+
+```bash
+# 只报告（不写任何数据，不需要 token）
+python tools/verify/reconcile_index.py
+
+# 确认后清理；调 /ai/purge，幂等
+set KB_AI_INTERNAL_TOKEN=<与 Java 的 kb.internal.token 一致>
+python tools/verify/reconcile_index.py --apply
+```
+
+| 分类 | 判据 | 清理方式 |
+|-|-|-|
+| **整库孤儿** | `chunk.kb_id` 不在活库集合 | `{"kbId": ...}` 清整库 |
+| **文档孤儿** | 库还活着，`doc_id` 已删 / 不存在 / 挂在别的库 | `{"kbId": ..., "docIds": [...]}` |
+| **缺索引** | 活文档在 `chunk` 里一条都没有 | 只告警，不删（可能还在解析） |
+
+- 退出码：`0` 一致 / `1` 有孤儿（dry-run）或清理后仍不一致 / `2` 环境失败。
+- 自测（2026-10-26）：往 `chunk` 插一条假切片 → 报告 `3 kbs / 8 docs / 61 chunks`
+  并列出孤儿；`--apply` 返回 `matchedDocs=1 deletedChunks=1`，复查回到
+  `2 kbs / 7 docs / 60 chunks`。
+- **不直接写 kb-ai 的 sqlite**：清理统一走 `/ai/purge`，否则会绕过它丢分词缓存的逻辑。
 
 
 
