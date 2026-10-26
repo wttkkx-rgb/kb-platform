@@ -109,7 +109,7 @@ onMounted(load)
       <p class="no-perm-title">你没有查看部门管理的权限</p>
       <p>
         部门的查看与新建属于<b>知识库管理员（KB_ADMIN）</b>的职责，
-        普通员工不需要、也不应该看到组织架构管理入口。
+        普通账号没有查看入口。
       </p>
       <p>
         当前账号的角色：<el-tag v-for="r in currentUser.roles" :key="r" size="small" effect="plain" style="margin-right: 6px">{{ r }}</el-tag>
@@ -135,6 +135,10 @@ onMounted(load)
         </el-button>
       </div>
 
+      <p class="page-lede">
+        组织架构决定知识库的默认可见范围。部门树登录即可查看，新增部门只对管理员开放。
+      </p>
+
       <el-alert
         v-if="errorMessage"
         type="error"
@@ -143,10 +147,6 @@ onMounted(load)
         :title="errorMessage"
         style="margin-bottom: 12px"
       />
-
-      <div class="muted tip">
-        部门树是公共数据，登录即可查看；新建部门需要知识库管理员（KB_ADMIN）角色。
-      </div>
 
       <div v-loading="loading" class="page-card tree-card">
         <el-tree
@@ -218,44 +218,94 @@ onMounted(load)
 </template>
 
 <style scoped>
-.title {
-  margin: 0;
-  font-size: 18px;
+.toolbar {
+  margin-bottom: 12px;
 }
 
-.tip {
-  margin-bottom: 10px;
+.title {
+  margin: 0;
+  color: var(--ink);
+  font-family: var(--font-display);
+  font-size: 30px;
+  font-weight: 600;
+  line-height: 1.25;
+  letter-spacing: -0.01em;
+}
+
+.page-lede {
+  max-width: 66ch;
+  margin: 0 0 18px;
+  color: var(--ink-3);
+  font-size: 12px;
+  line-height: 1.8;
 }
 
 .tree-card {
-  min-height: 200px;
+  min-height: 220px;
+  padding: 14px 16px;
 }
 
-.no-perm {
-  background: #fff;
-  border-radius: 4px;
-  padding: 24px;
-  border-left: 3px solid #e6a23c;
-  line-height: 1.9;
-}
-
-.no-perm-title {
-  margin: 0 0 8px;
-  font-size: 16px;
-  font-weight: 600;
+.dept-tree :deep(.el-tree-node__content) {
+  height: 38px;
 }
 
 .dept-node {
   display: flex;
   align-items: center;
   gap: 10px;
+  min-width: 0;
 }
 
 .dept-name {
-  font-size: 14px;
+  color: var(--ink);
+  font-size: 13px;
+  font-weight: 500;
 }
 
 .dept-count {
+  font-size: 11px;
+}
+
+.dept-add-child {
+  opacity: 0;
+  transition: opacity 0.16s ease;
+}
+
+.dept-tree :deep(.el-tree-node__content:hover) .dept-add-child,
+.dept-add-child:focus-visible {
+  opacity: 1;
+}
+
+.no-perm {
+  max-width: 760px;
+  padding: 22px 24px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  background: var(--surface);
+  line-height: 1.9;
+}
+
+.no-perm-title {
+  margin: 0 0 8px;
+  color: var(--ink);
+  font-family: var(--font-display);
+  font-size: 20px;
+  font-weight: 600;
+}
+
+.no-perm p {
+  margin: 6px 0;
+  color: var(--ink-2);
   font-size: 12px;
+}
+
+@media (max-width: 640px) {
+  .title {
+    font-size: 26px;
+  }
+
+  .dept-add-child {
+    opacity: 1;
+  }
 }
 </style>

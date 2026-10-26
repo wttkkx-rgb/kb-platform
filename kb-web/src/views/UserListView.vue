@@ -314,19 +314,22 @@ onMounted(async () => {
       </template>
     </div>
 
+    <p v-if="isAdmin" class="page-lede">
+      账号、部门与角色。停用或改动角色后，该用户当前的登录凭证会立即作废。
+    </p>
+
     <!-- 非管理员：给出明确原因和下一步，而不是一个红色报错 -->
     <div v-if="!isAdmin" class="no-perm">
       <p class="no-perm-title">你没有查看用户管理的权限</p>
       <p>
-        用户的新建、编辑、禁用与改密都属于<b>知识库管理员（KB_ADMIN）</b>的职责，
-        后端对 <code>/api/users/**</code> 整块做了角色校验，<b>连列表都读不到</b>，
-        所以这一页对普通用户不提供任何内容。
+        用户的新建、编辑、禁用与改密都属于<b>知识库管理员（KB_ADMIN）</b>的职责。
+        普通账号没有查看入口，也读不到用户列表，所以这一页不提供任何内容。
       </p>
       <p>
         当前账号的角色：<el-tag v-for="r in currentUser.roles" :key="r" size="small" effect="plain" style="margin-right: 6px">{{ r }}</el-tag>
       </p>
       <p class="muted">
-        需要改自己的密码？点右上角账号名 →「修改密码」。需要别人帮你开权限，找知识库管理员。
+        需要改自己的密码？点左下角账号名 →「修改密码」。需要别人帮你开权限，找知识库管理员。
       </p>
     </div>
 
@@ -377,14 +380,14 @@ onMounted(async () => {
         />
 
         <el-table v-loading="loading" :data="rows" size="default" empty-text="没有符合条件的用户">
-          <el-table-column prop="username" label="登录名" min-width="130" />
-          <el-table-column prop="nickname" label="昵称" min-width="130">
+          <el-table-column prop="username" label="登录名" min-width="110" />
+          <el-table-column prop="nickname" label="昵称" min-width="110">
             <template #default="{ row }">{{ row.nickname || '—' }}</template>
           </el-table-column>
-          <el-table-column prop="deptName" label="部门" min-width="130">
+          <el-table-column prop="deptName" label="部门" min-width="110">
             <template #default="{ row }">{{ row.deptName || '—' }}</template>
           </el-table-column>
-          <el-table-column label="角色" min-width="180">
+          <el-table-column label="角色" min-width="150">
             <template #default="{ row }">
               <el-tag
                 v-for="r in row.roles"
@@ -399,7 +402,7 @@ onMounted(async () => {
               <span v-if="!row.roles || !row.roles.length" class="muted">无</span>
             </template>
           </el-table-column>
-          <el-table-column label="状态" width="90">
+          <el-table-column label="状态" width="80">
             <template #default="{ row }">
               <el-tag :type="row.status === 1 ? 'success' : 'danger'" size="small">
                 {{ row.status === 1 ? '启用' : '已禁用' }}
@@ -408,8 +411,8 @@ onMounted(async () => {
           </el-table-column>
           <!-- 210 而不是 170：ISO-8601 带时区的时间串有 29 个字符，
                给窄了会在单元格里折成两行，看起来像渲染出错 -->
-          <el-table-column prop="createdAt" label="创建时间" min-width="210" />
-          <el-table-column label="操作" width="240" fixed="right">
+          <el-table-column prop="createdAt" label="创建时间" min-width="160" />
+          <el-table-column label="操作" width="220" fixed="right">
             <template #default="{ row }">
               <!--
                 三个操作放进同一个 flex 容器：本人那行的「禁用 / 重置密码」外面包了
@@ -452,13 +455,13 @@ onMounted(async () => {
 
                 <el-tooltip
                   v-if="row.id === myId"
-                  content="重置密码只能对他人使用；改自己的密码请点右上角账号名"
+                  content="重置密码只能对他人使用；改自己的密码请点左下角账号名"
                   placement="top"
                 >
                   <span
                     class="row-action-wrap"
                     tabindex="0"
-                    aria-label="重置密码只能对他人使用；改自己的密码请点右上角账号名"
+                    aria-label="重置密码只能对他人使用；改自己的密码请点左下角账号名"
                   >
                     <el-button link type="primary" class="btn-row-pwd" disabled>重置密码</el-button>
                   </span>
@@ -646,21 +649,42 @@ onMounted(async () => {
 </template>
 
 <style scoped>
+.toolbar {
+  margin-bottom: 12px;
+}
+
 .title {
   margin: 0;
-  font-size: 18px;
+  color: var(--ink);
+  font-family: var(--font-display);
+  font-size: 30px;
+  font-weight: 600;
+  line-height: 1.25;
+  letter-spacing: -0.01em;
+}
+
+.page-lede {
+  max-width: 66ch;
+  margin: 0 0 18px;
+  color: var(--ink-3);
+  font-size: 12px;
+  line-height: 1.8;
 }
 
 .filters {
   display: flex;
   align-items: center;
-  gap: 10px;
+  gap: 8px;
   flex-wrap: wrap;
-  margin-bottom: 14px;
+  margin: 0;
+  padding: 13px 16px;
+  border-bottom: 1px solid var(--line-soft);
 }
 
 .pager {
-  margin-top: 14px;
+  margin: 0;
+  padding: 13px 16px;
+  border-top: 1px solid var(--line-soft);
   justify-content: flex-end;
 }
 
@@ -685,29 +709,58 @@ onMounted(async () => {
 
 /* 键盘用户 Tab 到置灰操作时给个可见焦点（按钮本身 disabled，焦点落在 span 上） */
 .row-action-wrap:focus-visible {
-  outline: 2px solid var(--el-color-primary, #409eff);
+  outline: 2px solid var(--pine);
   outline-offset: 2px;
   border-radius: 2px;
 }
 
 .no-perm {
-  background: #fff;
-  border-radius: 4px;
-  padding: 24px;
-  border-left: 3px solid #e6a23c;
+  max-width: 760px;
+  padding: 22px 24px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  background: var(--surface);
   line-height: 1.9;
 }
 
 .no-perm-title {
   margin: 0 0 8px;
-  font-size: 16px;
+  color: var(--ink);
+  font-family: var(--font-display);
+  font-size: 20px;
   font-weight: 600;
 }
 
+.no-perm p {
+  margin: 6px 0;
+  color: var(--ink-2);
+  font-size: 12px;
+}
+
 .no-perm code {
-  background: #f5f7fa;
+  background: var(--paper-soft);
   padding: 1px 5px;
-  border-radius: 3px;
-  font-family: Consolas, Monaco, monospace;
+  font-size: 11px;
+}
+
+@media (max-width: 640px) {
+  .title {
+    font-size: 26px;
+  }
+
+  .filters .el-input,
+  .filters .el-select,
+  .filters .el-tree-select {
+    width: 100% !important;
+  }
+
+  .filters .el-button {
+    flex: 1;
+  }
+
+  .pager {
+    justify-content: center;
+    overflow-x: auto;
+  }
 }
 </style>

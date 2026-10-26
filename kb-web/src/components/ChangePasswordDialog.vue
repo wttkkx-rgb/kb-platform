@@ -109,7 +109,7 @@ async function onSubmit() {
       show-icon
       :closable="false"
       title="改完需要重新登录"
-      description="后端会在改密成功的同时作废你的全部登录凭证，这是有意为之。"
+      description="改密成功后，其他设备上的登录状态会同时失效。请用新密码重新登录。"
       style="margin-bottom: 16px"
     />
 

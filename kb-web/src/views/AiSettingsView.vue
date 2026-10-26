@@ -290,19 +290,26 @@ const hintText = computed(() => saved.value.apiKeyHint || '')
       <span v-if="saved.updatedAt" class="muted">更新于 {{ saved.updatedAt }}</span>
     </div>
 
+    <p class="page-lede">
+      这些配置只属于当前账号，用来发起问答与检索；其它用户各填各的。
+    </p>
+
     <el-alert
       type="info"
-      show-icon
       :closable="false"
       class="intro"
-      title="这里填的是你自己的 API Key"
-      description="只影响你自己的问答，别的用户各填各的。Key 在后端加密入库，接口只回打码值 —— 明文连管理员都读不到，所以这块设置页刷新后输入框一定是空的。"
+      title="API Key 加密保存"
+      description="保存后只返回打码值，明文不会再次显示。刷新后输入框为空；留空保存表示不修改。"
     />
 
-    <el-card shadow="never" class="block">
-      <template #header><strong>接口地址与模型</strong></template>
+    <div class="settings-panel">
+      <section class="settings-section">
+        <header class="section-head">
+          <h3>接口地址与模型</h3>
+          <p>选供应商会带出地址模板和常用模型；也可以手动填写。</p>
+        </header>
 
-      <el-form ref="formRef" :model="form" :rules="rules" label-width="110px" @submit.prevent>
+        <el-form ref="formRef" :model="form" :rules="rules" label-width="110px" @submit.prevent>
         <el-form-item label="供应商" prop="provider">
           <el-select
             v-model="form.provider"
@@ -325,7 +332,7 @@ const hintText = computed(() => saved.value.apiKeyHint || '')
             clearable
           />
           <div class="muted inline">
-            要填到版本段为止（多数是 <code>/v1</code>）。后端探测时会在后面拼 <code>/models</code>，
+            填到版本段即可（多数是 <code>/v1</code>）。测试连接时会访问 <code>/models</code>，
             尾部多余的斜杠会被自动去掉。
             <el-button
               v-if="canRestoreBaseUrl"
@@ -358,12 +365,15 @@ const hintText = computed(() => saved.value.apiKeyHint || '')
           </span>
         </el-form-item>
       </el-form>
-    </el-card>
+      </section>
 
-    <el-card shadow="never" class="block">
-      <template #header><strong>API Key</strong></template>
+      <section class="settings-section">
+        <header class="section-head">
+          <h3>API Key</h3>
+          <p>测试连接会真实请求一次上游，不会把当前表单里的 Key 落库。</p>
+        </header>
 
-      <el-form :model="form" :rules="rules" label-width="110px" class="key-form" @submit.prevent>
+        <el-form :model="form" :rules="rules" label-width="110px" class="key-form" @submit.prevent>
         <el-form-item label="新的 Key" prop="apiKey">
           <el-input
             v-model="form.apiKey"
@@ -406,7 +416,7 @@ const hintText = computed(() => saved.value.apiKeyHint || '')
       >
         <template #default>
           <div v-if="testResult.failed" class="muted">
-            <div v-if="testResult.code">业务码 {{ testResult.code }}</div>
+            <div v-if="testResult.code">错误编号 {{ testResult.code }}</div>
             <div v-if="testResult.code === 40005">
               这条说的是地址而不是 Key：上游没有 <code>/models</code> 端点。
               先核对地址的版本段，别急着换 Key。
@@ -422,9 +432,10 @@ const hintText = computed(() => saved.value.apiKeyHint || '')
           </div>
         </template>
       </el-alert>
-    </el-card>
+      </section>
+    </div>
 
-    <div class="toolbar footer">
+    <div class="save-bar">
       <el-button data-test="ai-save" type="primary" :loading="saving" :disabled="!canSave" @click="onSave">
         保存
       </el-button>
@@ -437,55 +448,181 @@ const hintText = computed(() => saved.value.apiKeyHint || '')
 </template>
 
 <style scoped>
+.toolbar {
+  margin-bottom: 12px;
+}
+
 .title {
   margin: 0;
-  font-size: 18px;
+  color: var(--ink);
+  font-family: var(--font-display);
+  font-size: 30px;
+  font-weight: 600;
+  line-height: 1.25;
+  letter-spacing: -0.01em;
+}
+
+.page-lede {
+  max-width: 66ch;
+  margin: 0 0 18px;
+  color: var(--ink-3);
+  font-size: 12px;
+  line-height: 1.8;
 }
 
 .intro {
-  margin-bottom: 16px;
+  margin-bottom: 18px;
 }
 
-.block {
-  margin-bottom: 16px;
+.settings-panel {
+  overflow: hidden;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  background: var(--surface);
+}
+
+.settings-section {
+  padding: 22px 24px 20px;
+}
+
+.settings-section + .settings-section {
+  border-top: 1px solid var(--line);
+}
+
+.section-head {
+  margin-bottom: 18px;
+}
+
+.section-head h3 {
+  margin: 0;
+  color: var(--ink);
+  font-family: var(--font-display);
+  font-size: 19px;
+  font-weight: 600;
+  letter-spacing: 0.01em;
+}
+
+.section-head p {
+  max-width: 64ch;
+  margin: 4px 0 0;
+  color: var(--ink-3);
+  font-size: 12px;
+  line-height: 1.75;
+}
+
+.settings-panel :deep(.el-form-item) {
+  margin-bottom: 20px;
+}
+
+.settings-panel :deep(.el-form-item:last-child) {
+  margin-bottom: 0;
+}
+
+.settings-panel :deep(.el-input) {
+  max-width: 460px;
+}
+
+.settings-panel :deep(.el-select) {
+  max-width: 100%;
 }
 
 .inline {
-  margin-left: 10px;
+  display: block;
+  max-width: 66ch;
+  margin: 4px 0 0;
+  color: var(--ink-3);
+  font-size: 11px;
+  line-height: 1.75;
 }
 
-/* 说明文字平时占一行，窄屏时回到输入框下面 */
-@media (max-width: 900px) {
-  .inline {
-    display: block;
-    margin: 4px 0 0;
-  }
-}
-
-code {
-  background: #f5f7fa;
-  padding: 1px 5px;
-  border-radius: 3px;
-  font-family: Consolas, Monaco, monospace;
-  font-size: 12px;
-}
-
-.key-form :deep(.el-form-item) {
-  margin-bottom: 8px;
+.inline code,
+.result code {
+  background: var(--paper-soft);
+  font-size: 11px;
 }
 
 .actions {
   display: flex;
   align-items: center;
-  gap: 12px;
+  gap: 10px;
   flex-wrap: wrap;
+  margin-top: 8px;
 }
 
 .result {
-  margin-top: 14px;
+  max-width: 760px;
+  margin-top: 16px;
 }
 
-.footer {
+.result :deep(.el-alert__description),
+.result .muted {
+  font-size: 11px;
+  line-height: 1.8;
+}
+
+.key-form :deep(.el-form-item) {
   margin-bottom: 0;
+}
+
+.save-bar {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  flex-wrap: wrap;
+  margin-top: 18px;
+  padding-top: 16px;
+  border-top: 1px solid var(--line);
+}
+
+.save-bar .muted {
+  font-size: 11px;
+}
+
+.save-bar code {
+  background: var(--paper-soft);
+  font-size: 11px;
+}
+
+code {
+  padding: 1px 5px;
+  border-radius: var(--radius);
+  font-family: var(--font-mono);
+  font-size: 11px;
+}
+
+@media (max-width: 760px) {
+  .title {
+    font-size: 26px;
+  }
+
+  .settings-section {
+    padding: 18px 16px;
+  }
+
+  .settings-panel :deep(.el-form-item) {
+    display: block;
+  }
+
+  .settings-panel :deep(.el-form-item__label) {
+    display: flex;
+    justify-content: flex-start;
+    width: auto !important;
+    margin-bottom: 6px;
+  }
+
+  .settings-panel :deep(.el-form-item__content) {
+    display: block;
+    margin-left: 0 !important;
+  }
+
+  .settings-panel :deep(.el-select),
+  .settings-panel :deep(.el-input) {
+    width: 100% !important;
+    max-width: none;
+  }
+
+  .save-bar .el-button {
+    width: 100%;
+  }
 }
 </style>

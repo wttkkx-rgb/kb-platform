@@ -28,13 +28,8 @@ async function onSubmit() {
     ElMessage.success('登录成功')
     router.push(route.query.redirect || '/')
   } catch (e) {
-    // 后端对"账号不存在 / 密码错 / 账号被停用"返回同一句文案（防账号枚举），
+    // 后端对“账号不存在 / 密码错 / 账号被停用”返回同一句文案（防账号枚举），
     // 所以这里原样展示，不要自作聪明地细分原因。
-    //
-    // 取 displayMessage 而不是 message：http 拦截器把给人看的文案放在
-    // displayMessage 上（它还要区分"后端返回的 message"和"我自己兜底编的文案"），
-    // 而 axios 原始 Error 的 message 是 "Request failed with status code 401"
-    // 这种英文 —— 页面下方那行红字会变成它，实测踩过（2026-10-11，截图抓到的）。
     failReason.value = e?.displayMessage || e?.message || '登录失败'
   }
 }
@@ -42,78 +37,139 @@ async function onSubmit() {
 
 <template>
   <div class="login-page">
-    <div class="login-card">
-      <div class="login-brand">
-        <span class="brand-mark">KB</span>
+    <aside class="login-aside">
+      <div class="aside-brand">
+        <span class="brand-mark" aria-hidden="true">知</span>
         <div>
-          <h1>企业智能知识库</h1>
-          <p class="muted">Vue 3 + Vite + Element Plus</p>
+          <strong>企业知识库</strong>
+          <small>知识档案 · 内部系统</small>
         </div>
       </div>
 
-      <el-form ref="formRef" :model="form" :rules="rules" label-position="top" @submit.prevent>
-        <el-form-item label="账号" prop="username">
-          <el-input v-model="form.username" placeholder="用户名" autocomplete="username" />
-        </el-form-item>
-        <el-form-item label="密码" prop="password">
-          <el-input
-            v-model="form.password"
-            type="password"
-            placeholder="密码"
-            show-password
-            autocomplete="current-password"
-            @keyup.enter="onSubmit"
-          />
-        </el-form-item>
-        <el-button type="primary" class="submit" :loading="user.loading" @click="onSubmit">
-          登录
-        </el-button>
-      </el-form>
-
-      <div v-if="failReason" class="fail">
-        <strong>登录失败：</strong>{{ failReason }}
-      </div>
-
-      <div class="demo">
-        开发环境种子账号（密码统一 <code>admin123456</code>）：
-        <table>
-          <tr><td><code>admin</code></td><td>系统管理员，有 KB_ADMIN 角色</td></tr>
-          <tr><td><code>zhangsan</code></td><td>技术部，普通用户</td></tr>
-          <tr><td><code>lisi</code></td><td>人力资源部，普通用户</td></tr>
-        </table>
-        <p class="muted">
-          两个普通用户和 <code>admin</code> 现在在前端看到的页面是一样的 ——
-          管理员页面还没做。角色差异已经在后端生效：<code>/api/users</code>、
-          <code>/api/depts</code> 的写接口都有 <code>@PreAuthorize("hasRole('KB_ADMIN')")</code>，
-          普通用户调过去是 403（不是 500，也不是 401）。
+      <div class="aside-main">
+        <h1>把公司知道的事，<br />放在找得到的地方。</h1>
+        <p>
+          制度、手册、项目资料与日常问答，都在同一套权限里。
+          你看到的内容，只来自你有权访问的知识库。
         </p>
       </div>
-    </div>
+
+      <dl class="aside-index">
+        <div>
+          <dt>知识库</dt>
+          <dd>按部门与角色授权</dd>
+        </div>
+        <div>
+          <dt>文档</dt>
+          <dd>在线预览与原文下载</dd>
+        </div>
+        <div>
+          <dt>问答</dt>
+          <dd>回答带出处，可追溯</dd>
+        </div>
+      </dl>
+
+      <p class="aside-foot">仅限内部授权员工使用</p>
+    </aside>
+
+    <main class="login-panel">
+      <div class="login-inner">
+        <div class="panel-head">
+          <h2>登录</h2>
+          <p>使用你的内部账号继续</p>
+        </div>
+
+        <el-form
+          ref="formRef"
+          :model="form"
+          :rules="rules"
+          label-position="top"
+          class="login-form"
+          @submit.prevent
+        >
+          <el-form-item label="账号" prop="username">
+            <el-input
+              v-model="form.username"
+              placeholder="请输入用户名"
+              autocomplete="username"
+            />
+          </el-form-item>
+          <el-form-item label="密码" prop="password">
+            <el-input
+              v-model="form.password"
+              type="password"
+              placeholder="请输入密码"
+              show-password
+              autocomplete="current-password"
+              @keyup.enter="onSubmit"
+            />
+          </el-form-item>
+
+          <div v-if="failReason" class="fail" role="alert">
+            <strong>登录失败</strong>
+            <span>{{ failReason }}</span>
+          </div>
+
+          <el-button type="primary" class="submit" :loading="user.loading" @click="onSubmit">
+            登录
+          </el-button>
+        </el-form>
+
+        <details class="demo">
+          <summary class="demo-head">
+            <span>演示账号</span>
+            <span class="demo-toggle">展开</span>
+          </summary>
+          <div class="demo-body">
+            <table>
+              <tbody>
+                <tr>
+                  <td><code>admin</code></td>
+                  <td>系统管理员 · <code>admin123456</code></td>
+                </tr>
+                <tr>
+                  <td><code>zhangsan</code></td>
+                  <td>技术部 · 普通用户 · 同上密码</td>
+                </tr>
+                <tr>
+                  <td><code>lisi</code></td>
+                  <td>人力资源部 · 普通用户 · 同上密码</td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+        </details>
+
+        <p class="panel-foot">遇到账号问题，请联系知识库管理员。</p>
+      </div>
+    </main>
   </div>
 </template>
 
 <style scoped>
 .login-page {
-  display: flex;
-  align-items: center;
-  justify-content: center;
+  display: grid;
+  grid-template-columns: minmax(420px, 1.04fr) minmax(420px, 0.96fr);
   min-height: 100vh;
-  background: #f5f7fa;
+  background: var(--paper);
 }
 
-.login-card {
-  width: 360px;
-  padding: 28px 28px 20px;
-  background: #fff;
-  border: 1px solid #e4e7ed;
-  border-radius: 6px;
+/* ------------------------------------------------------------------ */
+/* 左：档案封面                                                       */
+/* ------------------------------------------------------------------ */
+
+.login-aside {
+  display: flex;
+  flex-direction: column;
+  padding: 44px 52px 38px;
+  color: #d6dbcf;
+  background: #1f2a24;
 }
 
-.login-brand {
+.aside-brand {
   display: flex;
   align-items: center;
   gap: 12px;
-  margin-bottom: 20px;
 }
 
 .brand-mark {
@@ -122,68 +178,308 @@ async function onSubmit() {
   justify-content: center;
   width: 36px;
   height: 36px;
-  border-radius: 5px;
-  background: #409eff;
-  color: #fff;
-  font-size: 14px;
+  border-radius: var(--radius);
+  background: var(--cinnabar);
+  color: #f8f2e6;
+  font-family: var(--font-display);
+  font-size: 20px;
   font-weight: 600;
+  line-height: 1;
 }
 
-h1 {
+.aside-brand div {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.aside-brand strong {
+  color: #f4efe3;
+  font-family: var(--font-display);
+  font-size: 16px;
+  font-weight: 600;
+  letter-spacing: 0.02em;
+}
+
+.aside-brand small {
+  color: #8f9b8e;
+  font-size: 11px;
+  letter-spacing: 0.14em;
+}
+
+.aside-main {
+  margin: auto 0;
+  padding: 56px 0 48px;
+}
+
+.aside-main h1 {
+  max-width: 13em;
   margin: 0;
-  font-size: 17px;
+  color: #f4efe3;
+  font-family: var(--font-display);
+  font-size: 44px;
+  font-weight: 600;
+  line-height: 1.34;
+  letter-spacing: -0.01em;
+}
+
+.aside-main p {
+  max-width: 30em;
+  margin: 22px 0 0;
+  color: #a9b2a5;
+  font-size: 13px;
+  line-height: 1.95;
+}
+
+.aside-index {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 0;
+  margin: 0;
+  padding: 0;
+  border-top: 1px solid #35443a;
+}
+
+.aside-index > div {
+  padding: 14px 18px 0 0;
+}
+
+.aside-index > div + div {
+  padding-left: 18px;
+  border-left: 1px solid #35443a;
+}
+
+.aside-index dt {
+  color: #e6dfd0;
+  font-family: var(--font-display);
+  font-size: 13px;
   font-weight: 600;
 }
 
-.muted {
-  color: #909399;
+.aside-index dd {
+  margin: 4px 0 0;
+  color: #8f9b8e;
+  font-size: 11px;
+  line-height: 1.7;
+}
+
+.aside-foot {
+  margin: 26px 0 0;
+  color: #9faa9c;
+  font-size: 11px;
+  letter-spacing: 0.08em;
+}
+
+/* ------------------------------------------------------------------ */
+/* 右：登录表单                                                       */
+/* ------------------------------------------------------------------ */
+
+.login-panel {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 48px 44px;
+  background: var(--paper);
+}
+
+.login-inner {
+  width: 100%;
+  max-width: 368px;
+}
+
+.panel-head {
+  margin-bottom: 28px;
+}
+
+.panel-head h2 {
+  margin: 0;
+  color: var(--ink);
+  font-family: var(--font-display);
+  font-size: 30px;
+  font-weight: 600;
+  letter-spacing: -0.01em;
+}
+
+.panel-head p {
+  margin: 7px 0 0;
+  color: var(--ink-3);
+  font-size: 13px;
+}
+
+.login-form :deep(.el-form-item) {
+  margin-bottom: 20px;
+}
+
+.login-form :deep(.el-form-item__label) {
+  margin-bottom: 7px;
+  color: var(--ink-2);
   font-size: 12px;
-  margin: 2px 0 0;
+  font-weight: 600;
+}
+
+.login-form :deep(.el-input__wrapper) {
+  padding: 3px 12px;
+  background: var(--surface-strong);
+}
+
+.login-form :deep(.el-input__inner) {
+  height: 38px;
+  font-size: 14px;
 }
 
 .submit {
   width: 100%;
+  height: 42px;
+  margin-top: 6px;
+  font-size: 14px;
+  letter-spacing: 0.04em;
 }
 
 .fail {
-  margin-top: 12px;
-  color: #f56c6c;
-  font-size: 13px;
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  margin: -4px 0 16px;
+  padding: 10px 12px;
+  border: 1px solid #d5b1a9;
+  border-radius: var(--radius);
+  background: var(--danger-soft);
+  color: var(--danger);
+  font-size: 12px;
+  line-height: 1.6;
+}
+
+.fail strong {
+  flex: none;
+  font-weight: 600;
 }
 
 .demo {
-  margin-top: 16px;
-  padding-top: 14px;
-  border-top: 1px solid #ebeef5;
-  color: #606266;
-  font-size: 12px;
-  line-height: 1.7;
+  margin-top: 28px;
+  padding-top: 16px;
+  border-top: 1px solid var(--line);
+}
+
+.demo-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 0;
+  color: var(--ink-3);
+  font-size: 11px;
+  letter-spacing: 0.02em;
+  cursor: pointer;
+  list-style: none;
+}
+
+.demo-head::-webkit-details-marker {
+  display: none;
+}
+
+.demo-toggle {
+  color: var(--ink-3);
+  font-size: 11px;
+  letter-spacing: 0.06em;
+}
+
+.demo[open] .demo-toggle {
+  color: var(--pine);
+}
+
+.demo-body {
+  padding-top: 8px;
 }
 
 .demo table {
   width: 100%;
-  margin-top: 6px;
   border-collapse: collapse;
+  color: var(--ink-3);
+  font-size: 12px;
 }
 
 .demo td {
-  padding: 3px 0;
+  padding: 6px 0;
+  border-top: 1px solid var(--line-soft);
   vertical-align: top;
-}
-
-.demo td:first-child {
-  width: 78px;
-}
-
-.demo p {
-  margin: 8px 0 0;
   line-height: 1.6;
 }
 
-code {
-  padding: 1px 4px;
-  border-radius: 3px;
-  background: #f4f4f5;
-  font-size: 12px;
+.demo td:first-child {
+  width: 96px;
+}
+
+.demo code {
+  border: 0;
+  background: transparent;
+  padding: 0;
+  color: var(--ink-2);
+  font-size: 11px;
+}
+
+.panel-foot {
+  margin: 24px 0 0;
+  color: var(--ink-3);
+  font-size: 11px;
+  line-height: 1.7;
+}
+
+/* ------------------------------------------------------------------ */
+/* 响应式                                                             */
+/* ------------------------------------------------------------------ */
+
+@media (max-width: 900px) {
+  .login-page {
+    grid-template-columns: 1fr;
+  }
+
+  .login-aside {
+    padding: 30px 28px 26px;
+  }
+
+  .aside-main {
+    padding: 34px 0 28px;
+  }
+
+  .aside-main h1 {
+    font-size: 32px;
+  }
+
+  .aside-index,
+  .aside-foot {
+    display: none;
+  }
+
+  .login-panel {
+    padding: 36px 28px 48px;
+  }
+}
+
+@media (max-width: 560px) {
+  .login-aside {
+    padding: 22px 20px 20px;
+  }
+
+  .aside-main {
+    padding: 24px 0 4px;
+  }
+
+  .aside-main h1 {
+    font-size: 28px;
+    line-height: 1.4;
+  }
+
+  .aside-main p {
+    display: none;
+  }
+
+  .login-panel {
+    align-items: flex-start;
+    padding: 28px 20px 40px;
+  }
+
+  .panel-head h2 {
+    font-size: 26px;
+  }
 }
 </style>

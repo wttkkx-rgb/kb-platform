@@ -142,6 +142,10 @@ const capabilityRows = computed(() => [
         </el-button>
       </div>
 
+      <p class="page-lede">
+        四个只读探针检查链路连通与 traceId 回传。失败项会保留原始响应，方便定位。
+      </p>
+
       <el-alert
         v-if="probes.length && probes.every((p) => !p.ok)"
         type="error"
@@ -152,7 +156,7 @@ const capabilityRows = computed(() => [
         style="margin-bottom: 16px"
       />
 
-      <el-row :gutter="16">
+      <el-row class="probe-grid">
         <el-col v-for="p in probes" :key="p.path" :xs="24" :md="12">
           <el-card shadow="never" class="probe-card">
             <template #header>
@@ -161,7 +165,7 @@ const capabilityRows = computed(() => [
                   <strong>{{ p.name }}</strong>
                   <span class="muted mono">{{ p.path }}</span>
                 </div>
-                <el-tag :type="p.ok ? 'success' : 'danger'" size="small" effect="dark">
+                <el-tag :type="p.ok ? 'success' : 'danger'" size="small" effect="plain">
                   {{ p.status ?? '连接失败' }}
                 </el-tag>
               </div>
@@ -211,13 +215,51 @@ const capabilityRows = computed(() => [
 </template>
 
 <style scoped>
+.toolbar {
+  margin-bottom: 12px;
+}
+
 .title {
   margin: 0;
-  font-size: 18px;
+  color: var(--ink);
+  font-family: var(--font-display);
+  font-size: 30px;
+  font-weight: 600;
+  line-height: 1.25;
+  letter-spacing: -0.01em;
+}
+
+.page-lede {
+  max-width: 70ch;
+  margin: 0 0 18px;
+  color: var(--ink-3);
+  font-size: 12px;
+  line-height: 1.8;
+}
+
+.probe-grid {
+  margin-left: 0 !important;
+  margin-right: 0 !important;
+}
+
+.probe-grid :deep(.el-col) {
+  padding-left: 0 !important;
+  padding-right: 0 !important;
 }
 
 .probe-card {
+  height: calc(100% - 16px);
   margin-bottom: 16px;
+}
+
+@media (min-width: 992px) {
+  .probe-grid :deep(.el-col:nth-child(odd)) {
+    padding-right: 8px !important;
+  }
+
+  .probe-grid :deep(.el-col:nth-child(even)) {
+    padding-left: 8px !important;
+  }
 }
 
 .probe-header {
@@ -227,9 +269,16 @@ const capabilityRows = computed(() => [
   gap: 8px;
 }
 
+.probe-header strong {
+  color: var(--ink);
+  font-size: 13px;
+  font-weight: 600;
+}
+
 .probe-header .mono {
   margin-left: 8px;
-  font-size: 12px;
+  color: var(--ink-3);
+  font-size: 11px;
 }
 
 .kv {
@@ -237,11 +286,12 @@ const capabilityRows = computed(() => [
   grid-template-columns: 88px 1fr;
   gap: 6px 12px;
   margin: 0 0 10px;
-  font-size: 13px;
+  color: var(--ink-2);
+  font-size: 12px;
 }
 
 .kv dt {
-  color: #909399;
+  color: var(--ink-3);
 }
 
 .kv dd {
@@ -250,23 +300,26 @@ const capabilityRows = computed(() => [
 }
 
 .mono {
-  font-family: Consolas, Monaco, monospace;
+  font-family: var(--font-mono);
 }
 
 .note {
   margin: 0 0 8px;
+  font-size: 12px;
 }
 
 .json {
   max-height: 200px;
   overflow: auto;
   margin: 0;
-  padding: 10px;
-  background: #f5f7fa;
-  border-radius: 4px;
-  font-family: Consolas, Monaco, monospace;
-  font-size: 12px;
-  line-height: 1.6;
+  padding: 10px 12px;
+  border: 1px solid var(--line-soft);
+  border-radius: var(--radius);
+  background: var(--paper-soft);
+  color: var(--ink-2);
+  font-family: var(--font-mono);
+  font-size: 11px;
+  line-height: 1.65;
   white-space: pre-wrap;
   word-break: break-all;
 }
@@ -277,19 +330,41 @@ const capabilityRows = computed(() => [
 
 .foot {
   margin: 12px 0 0;
+  padding-top: 10px;
+  border-top: 1px solid var(--line-soft);
+  font-size: 12px;
 }
 
 .no-perm {
-  background: #fff;
-  border-radius: 4px;
-  padding: 24px;
-  border-left: 3px solid #e6a23c;
+  max-width: 760px;
+  padding: 22px 24px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  background: var(--surface);
   line-height: 1.9;
 }
 
 .no-perm-title {
   margin: 0 0 8px;
-  font-size: 16px;
+  color: var(--ink);
+  font-family: var(--font-display);
+  font-size: 20px;
   font-weight: 600;
+}
+
+.no-perm p {
+  margin: 6px 0;
+  color: var(--ink-2);
+  font-size: 12px;
+}
+
+@media (max-width: 640px) {
+  .title {
+    font-size: 26px;
+  }
+
+  .probe-card {
+    height: auto;
+  }
 }
 </style>

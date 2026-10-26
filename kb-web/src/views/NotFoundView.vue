@@ -12,8 +12,7 @@ const router = useRouter()
       </template>
     </el-result>
     <p class="muted center">
-      如果是刷新页面后才出现的 404，检查 nginx 是否配了
-      <code>try_files $uri $uri/ /index.html</code>。
+      页面可能已被移动或删除。可以从概览重新进入；如果反复出现，请联系知识库管理员。
     </p>
   </div>
 </template>
@@ -31,9 +30,9 @@ const router = useRouter()
 }
 
 code {
-  background: #f0f2f5;
+  background: var(--paper-soft);
   padding: 1px 5px;
-  border-radius: 3px;
-  font-family: Consolas, Monaco, monospace;
+  border-radius: var(--radius);
+  font-family: var(--font-mono);
 }
 </style>

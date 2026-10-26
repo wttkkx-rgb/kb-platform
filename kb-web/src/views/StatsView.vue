@@ -178,6 +178,10 @@ onMounted(async () => {
       <el-button class="btn-refresh" @click="load">刷新</el-button>
     </div>
 
+    <p class="page-lede">
+      使用量与文档覆盖。所有数字只统计你有权访问的知识库。
+    </p>
+
     <el-alert
       v-if="errorMessage"
       type="error"
@@ -240,7 +244,7 @@ onMounted(async () => {
       <div class="panel">
         <h3 class="panel-title">按天明细</h3>
         <p class="muted hint">
-          <code>trend</code> 是<b>按天补零</b>的 —— 没人提问的那天也会有一行，不是后端漏了。
+          按天补零：没人提问的日期也会保留在表里。
         </p>
         <el-table :data="trend" class="trend-table" size="small" empty-text="这个窗口内没有数据">
           <!-- 用 min-width 而不是 width：四列都写死宽度时，总和小于容器宽度，
@@ -259,8 +263,7 @@ onMounted(async () => {
       <div class="panel">
         <h3 class="panel-title">高频问题</h3>
         <p class="muted hint">
-          <code>hit</code> 是"这个问题<b>有没有命中过</b>"，不是命中率 —— 同一个问题问 5 次、
-          3 次有召回，这里仍然是 <code>true</code>。
+          这里只表示这个问题是否至少命中过一次，不代表命中率。
         </p>
         <el-table :data="topQueries" class="top-table" size="small" empty-text="这个窗口内没有提问记录">
           <el-table-column prop="question" label="问题" min-width="320" show-overflow-tooltip />
@@ -275,19 +278,10 @@ onMounted(async () => {
         </el-table>
       </div>
 
-      <div class="muted notes">
-        <p>
-          <b>「文档就绪率」不随时间窗口变化</b> —— 它算的是"当前有多少文档处于已就绪"，
-          不是"这段时间处理了多少"。换了日期范围它不动是对的。
-        </p>
-        <p>
-          <b>比率的分母为 0 时后端返回 0</b>，所以这里的 <code>0.0%</code> 有两种含义：
-          有文档但一篇都没就绪 / 压根还没有任何文档。接口没有下发分母，这一页不去猜。
-        </p>
-        <p>
-          范围永远是<b>你有权访问的知识库</b>；上面的库下拉只是在这个范围里再收窄一次。
-          无权访问的库会直接报 <code>10003</code>，而不是显示成"没有数据"。
-        </p>
+      <div class="notes">
+        <p><b>文档就绪率不随日期窗口变化。</b>它算的是当前已就绪文档的占比，不是这段时间处理了多少。</p>
+        <p><b>0.0% 有两种含义：</b>有文档但都还没就绪，或还没有任何文档。这两种情况都不能当成检索质量差。</p>
+        <p><b>范围始终限定在你有权访问的知识库。</b>上面的库下拉只是在这个范围内再收窄。</p>
       </div>
     </div>
   </div>
@@ -298,77 +292,108 @@ onMounted(async () => {
   display: flex;
   align-items: center;
   gap: 8px;
-  margin-bottom: 14px;
+  margin-bottom: 12px;
   flex-wrap: wrap;
 }
 
 .title {
   margin: 0;
-  font-size: 18px;
+  color: var(--ink);
+  font-family: var(--font-display);
+  font-size: 30px;
+  font-weight: 600;
+  line-height: 1.25;
+  letter-spacing: -0.01em;
 }
 
 .spacer {
   flex: 1;
 }
 
+.page-lede {
+  max-width: 66ch;
+  margin: 0 0 18px;
+  color: var(--ink-3);
+  font-size: 12px;
+  line-height: 1.8;
+}
+
 .body {
   min-height: 240px;
 }
 
+/* 四个指标不是四张独立卡片，而是一条连续的账目 */
 .cards {
   display: grid;
   grid-template-columns: repeat(4, minmax(0, 1fr));
-  gap: 12px;
-  margin-bottom: 14px;
+  overflow: hidden;
+  margin-bottom: 18px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  background: var(--surface);
 }
 
 .card {
-  background: #fff;
-  border: 1px solid #e4e7ed;
-  border-radius: 4px;
-  padding: 14px 16px;
+  padding: 20px 22px 18px;
+  border-right: 1px solid var(--line-soft);
+}
+
+.card:last-child {
+  border-right: 0;
 }
 
 .card-label {
-  font-size: 13px;
-  color: #606266;
+  color: var(--ink-3);
+  font-size: 11px;
+  font-weight: 500;
+  letter-spacing: 0.04em;
 }
 
 .card-value {
-  margin: 6px 0 4px;
-  font-size: 26px;
+  margin: 8px 0 7px;
+  color: var(--ink);
+  font-family: var(--font-display);
+  font-size: 36px;
   font-weight: 600;
-  line-height: 1.2;
-  color: #303133;
-  font-variant-numeric: tabular-nums;
+  font-variant-numeric: tabular-nums lining-nums;
+  line-height: 1.1;
+  letter-spacing: -0.01em;
 }
 
 .card-value .unit {
-  font-size: 13px;
-  font-weight: 400;
   margin-left: 3px;
-  color: #909399;
+  color: var(--ink-3);
+  font-family: var(--font-ui);
+  font-size: 11px;
+  font-weight: 400;
 }
 
 .card-note {
+  color: var(--ink-3);
   font-size: 12px;
-  color: #909399;
-  line-height: 1.6;
+  line-height: 1.65;
+}
+
+.card-note b {
+  color: var(--ink-2);
+  font-weight: 600;
 }
 
 .panel {
-  background: #fff;
-  border: 1px solid #e4e7ed;
-  border-radius: 4px;
-  padding: 14px 16px;
-  margin-bottom: 14px;
+  margin-bottom: 16px;
+  padding: 20px 22px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  background: var(--surface);
 }
 
 .panel-title {
   margin: 0 0 10px;
-  font-size: 14px;
+  color: var(--ink);
+  font-family: var(--font-display);
+  font-size: 18px;
   font-weight: 600;
-  color: #303133;
+  letter-spacing: 0.01em;
 }
 
 .hint {
@@ -377,48 +402,57 @@ onMounted(async () => {
   line-height: 1.7;
 }
 
+.empty {
+  margin: 22px 0;
+  font-size: 12px;
+}
+
+/* ---- 柱状图 ---- */
 .trend {
   display: flex;
   align-items: flex-end;
-  gap: 2px;
-  height: 160px;
-  padding-top: 8px;
+  gap: 3px;
+  height: 184px;
+  padding-top: 10px;
 }
 
 .trend-col {
-  flex: 1;
-  min-width: 0;
   display: flex;
+  flex: 1;
   flex-direction: column;
   align-items: center;
   height: 100%;
+  min-width: 0;
 }
 
 .bar-wrap {
-  flex: 1;
-  width: 100%;
   display: flex;
   align-items: flex-end;
   justify-content: center;
+  width: 100%;
+  flex: 1;
 }
 
 .bar {
-  width: 70%;
-  max-width: 26px;
-  background: #79bbff;
-  border-radius: 2px 2px 0 0;
+  width: 62%;
+  max-width: 22px;
+  border-radius: 1px 1px 0 0;
+  background: var(--pine);
+  transition: background-color 0.16s ease;
 }
 
 .bar:hover {
-  background: #409eff;
+  background: var(--cinnabar);
 }
 
 .bar-day {
   margin-top: 6px;
+  padding-top: 4px;
+  color: var(--ink-3);
+  font-family: var(--font-mono);
   font-size: 11px;
-  color: #909399;
+  line-height: 1.6;
   white-space: nowrap;
-  transform: scale(0.92);
 }
 
 .tip {
@@ -426,29 +460,79 @@ onMounted(async () => {
   line-height: 1.7;
 }
 
-.empty {
-  margin: 20px 0;
-  font-size: 13px;
-}
-
+/* ---- 页脚说明 ---- */
 .notes {
+  margin-top: 24px;
+  padding-top: 14px;
+  border-top: 1px solid var(--line);
+  color: var(--ink-3);
   font-size: 12px;
-  line-height: 1.9;
+  line-height: 1.85;
 }
 
 .notes p {
+  max-width: 82ch;
   margin: 4px 0;
 }
 
-.notes code,
-.hint code {
-  background: #f5f7fa;
-  padding: 1px 5px;
-  border-radius: 3px;
-  font-family: Consolas, Monaco, monospace;
+.notes b {
+  color: var(--ink-2);
+  font-weight: 600;
 }
 
-.muted {
-  color: #909399;
+@media (max-width: 1080px) {
+  .cards {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .card:nth-child(2) {
+    border-right: 0;
+  }
+
+  .card:nth-child(-n + 2) {
+    border-bottom: 1px solid var(--line-soft);
+  }
+}
+
+@media (max-width: 700px) {
+  .title {
+    font-size: 26px;
+  }
+
+  .toolbar {
+    align-items: stretch;
+  }
+
+  .toolbar .el-select,
+  .toolbar .stats-range {
+    width: 100% !important;
+  }
+
+  .cards {
+    grid-template-columns: 1fr;
+  }
+
+  .card,
+  .card:nth-child(2) {
+    border-right: 0;
+    border-bottom: 1px solid var(--line-soft);
+  }
+
+  .card:last-child {
+    border-bottom: 0;
+  }
+
+  .panel {
+    padding: 16px;
+  }
+
+  .trend {
+    height: 150px;
+    gap: 1px;
+  }
+
+  .bar-day {
+    font-size: 8px;
+  }
 }
 </style>

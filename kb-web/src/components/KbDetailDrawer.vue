@@ -100,8 +100,8 @@ watch(
         </el-descriptions>
 
         <p class="muted foot">
-          切片总数用的是 <code>kb_doc.chunk_count</code> 的合计，不是去数切片表 ——
-          后端刻意如此，避免扫最大的那张表。改动切片参数后已有文档不会自动重切。
+          切片总数按文档记录汇总，不额外扫描切片表。改动切片参数只影响之后的上传；
+          已有文档如需按新参数重切，请到文档列表执行「重建索引」。
         </p>
       </template>
     </div>
@@ -114,8 +114,10 @@ watch(
 }
 
 .sec {
-  margin: 20px 0 10px;
-  font-size: 14px;
+  margin: 22px 0 10px;
+  font-family: var(--font-display);
+  font-size: 16px;
+  font-weight: 600;
 }
 
 .desc {
@@ -124,18 +126,11 @@ watch(
 }
 
 .mono {
-  font-family: Consolas, Monaco, monospace;
+  font-family: var(--font-mono);
 }
 
 .foot {
   margin-top: 16px;
   line-height: 1.8;
-}
-
-.foot code {
-  background: #f5f7fa;
-  padding: 1px 5px;
-  border-radius: 3px;
-  font-family: Consolas, Monaco, monospace;
 }
 </style>

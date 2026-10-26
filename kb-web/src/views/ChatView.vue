@@ -249,11 +249,25 @@ function scrollToEnd() {
 <template>
   <div class="chat">
     <div class="toolbar">
+      <div class="chat-heading">
+        <h2 class="title">{{ activeTitle || '智能问答' }}</h2>
+        <p class="chat-sub">向你有权限的知识库提问，回答会标注引用来源。</p>
+      </div>
+
+      <div class="spacer" />
+
+      <el-input
+        v-model="kbIds"
+        class="scope-input"
+        placeholder="全部可见知识库"
+        title="可选：限定知识库 ID，多个用逗号分隔；留空检索全部可见库"
+      />
+
       <!-- 「会话历史」点开的下拉面板（不再常驻左栏，2026-10-24 用户定的交互） -->
       <el-popover
         v-model:visible="sessionPopVisible"
-        placement="bottom-start"
-        :width="330"
+        placement="bottom-end"
+        :width="340"
         trigger="click"
         :teleported="false"
       >
@@ -265,6 +279,10 @@ function scrollToEnd() {
           </el-button>
         </template>
 
+        <div class="session-pop-head">
+          <strong>最近的会话</strong>
+          <span>{{ sessions.length }} 个</span>
+        </div>
         <div class="session-list">
           <div
             v-for="s in sessions"
@@ -290,7 +308,7 @@ function scrollToEnd() {
             </el-icon>
           </div>
           <div v-if="!sessions.length" class="session-empty muted">
-            还没有会话，点右上角「新会话」开始
+            还没有会话，点「新会话」开始
           </div>
         </div>
         <div class="session-pop-foot">
@@ -301,86 +319,94 @@ function scrollToEnd() {
         </div>
       </el-popover>
 
-      <h2 class="title">{{ activeTitle || '智能问答' }}</h2>
-      <span v-if="currentSessionId" class="muted mono session-badge">
-        会话 {{ currentSessionId }}
-      </span>
-      <div class="spacer" />
-      <el-input
-        v-model="kbIds"
-        placeholder="限定知识库 ID，逗号分隔，留空=全部可见"
-        style="width: 260px"
-      />
-      <el-button type="primary" plain :disabled="sending" @click="newSession">新会话</el-button>
+      <el-button type="primary" :disabled="sending" @click="newSession">新会话</el-button>
     </div>
 
       <div ref="outputRef" class="output">
-        <div v-if="!messages.length" class="placeholder muted">
-          这里会显示对话。没有召回到任何片段时，后端会直接回一句「未找到相关依据」。
+        <div v-if="!messages.length" class="placeholder">
+          <span class="placeholder-mark" aria-hidden="true">问</span>
+          <h3>从一个具体问题开始</h3>
+          <p>
+            可以直接问制度、流程或项目资料。回答会附上引用的文档与段落，
+            方便你回到原文核对。
+          </p>
+          <div class="suggestions">
+            <button type="button" @click="question = '公司的年假怎么休？'">
+              公司的年假怎么休？
+            </button>
+            <button type="button" @click="question = '报销流程怎么走？'">
+              报销流程怎么走？
+            </button>
+            <button type="button" @click="question = '新人入职需要准备哪些材料？'">
+              新人入职需要准备哪些材料？
+            </button>
+          </div>
         </div>
 
         <template v-for="(m, i) in messages" :key="i">
-          <!-- QQ 风格：我的问题靠右、蓝底白字气泡；回答靠左、浅灰底气泡 -->
           <div v-if="m.kind === 'q'" class="row right">
-            <div class="bubble bubble-q">{{ m.text }}</div>
+            <div class="message-wrap message-wrap-q">
+              <span class="message-label">你的问题</span>
+              <div class="bubble bubble-q">{{ m.text }}</div>
+            </div>
           </div>
 
           <div v-else class="row left">
-            <div class="bubble bubble-a">
-              <div v-if="m.stages.length" class="stages">
-                <el-tag v-for="(s, j) in m.stages" :key="j" size="small" type="info" effect="plain">
-                  {{ s }}
-                </el-tag>
-              </div>
-
-              <div v-if="m.retrieval.length" class="block">
-                <div class="block-title">召回片段（{{ m.retrieval.length }}）</div>
-                <!-- `retrieval` 事件**刻意不带切片正文**（kb-ai 侧写死的：正文只经 citation 的
-                     snippet 出去一次，见 app/chat/pipeline.py 的 _retrieval_item）。
-                     所以这里显示的是"召回了哪几段"，不是内容本身 -->
-                <div v-for="(seg, j) in m.retrieval" :key="j" class="segment">
-                  <span class="score">{{ seg.score != null ? Number(seg.score).toFixed(3) : '-' }}</span>
-                  <span>
-                    {{ seg.docTitle || seg.docId }}
-                    <span v-if="seg.headingPath" class="muted">· {{ seg.headingPath }}</span>
-                    <span v-if="seg.pageNo" class="muted">· 第 {{ seg.pageNo }} 页</span>
-                  </span>
+            <div class="message-wrap message-wrap-a">
+              <span class="message-label">回答</span>
+              <div class="bubble bubble-a">
+                <div v-if="m.stages.length" class="stages">
+                  <span v-for="(s, j) in m.stages" :key="j">{{ s }}</span>
                 </div>
-              </div>
 
-              <div v-if="m.content" class="answer">{{ m.content }}</div>
+                <div v-if="m.retrieval.length" class="block">
+                  <div class="block-title">召回片段（{{ m.retrieval.length }}）</div>
+                  <!-- `retrieval` 事件**刻意不带切片正文**（kb-ai 侧写死的：正文只经 citation 的
+                       snippet 出去一次，见 app/chat/pipeline.py 的 _retrieval_item）。
+                       所以这里显示的是"召回了哪几段"，不是内容本身 -->
+                  <div v-for="(seg, j) in m.retrieval" :key="j" class="segment">
+                    <span class="score">{{ seg.score != null ? Number(seg.score).toFixed(3) : '-' }}</span>
+                    <span>
+                      {{ seg.docTitle || seg.docId }}
+                      <span v-if="seg.headingPath" class="muted">· {{ seg.headingPath }}</span>
+                      <span v-if="seg.pageNo" class="muted">· 第 {{ seg.pageNo }} 页</span>
+                    </span>
+                  </div>
+                </div>
 
-              <div v-if="m.citations.length" class="block">
-                <div class="block-title">引用来源</div>
-                <ol class="citations">
-                  <!-- 字段名按 §3.6.5 的 citation 契约：index / docId / docTitle / headingPath /
-                       pageNo / segmentId / snippet。原先这里读的是 docName / documentName，
-                       那两个键**契约里不存在**，于是永远显示兜底的「文档」 -->
-                  <li v-for="(c, j) in m.citations" :key="c.index ?? j">
-                    {{ c.docTitle || c.docId || '文档' }}
-                    <span v-if="c.headingPath" class="muted">· {{ c.headingPath }}</span>
-                    <span v-if="c.pageNo" class="muted">· 第 {{ c.pageNo }} 页</span>
-                    <div v-if="c.snippet" class="muted snippet">{{ c.snippet }}</div>
-                  </li>
-                </ol>
-              </div>
+                <div v-if="m.content" class="answer">{{ m.content }}</div>
 
-              <el-alert
-                v-if="m.error"
-                type="error"
-                show-icon
-                :closable="false"
-                :title="m.error"
-                style="margin-top: 12px"
-              />
+                <div v-if="m.citations.length" class="block">
+                  <div class="block-title">引用来源</div>
+                  <ol class="citations">
+                    <!-- 字段名按 §3.6.5 的 citation 契约：index / docId / docTitle / headingPath /
+                         pageNo / segmentId / snippet。原先这里读的是 docName / documentName，
+                         那两个键**契约里不存在**，于是永远显示兜底的「文档」 -->
+                    <li v-for="(c, j) in m.citations" :key="c.index ?? j">
+                      {{ c.docTitle || c.docId || '文档' }}
+                      <span v-if="c.headingPath" class="muted">· {{ c.headingPath }}</span>
+                      <span v-if="c.pageNo" class="muted">· 第 {{ c.pageNo }} 页</span>
+                      <div v-if="c.snippet" class="muted snippet">{{ c.snippet }}</div>
+                    </li>
+                  </ol>
+                </div>
 
-              <div v-if="m.rejected" class="muted" style="margin-top: 8px">
-                未找到相关依据（业务码 40003，属于正常判断，不是故障）
-              </div>
+                <el-alert
+                  v-if="m.error"
+                  type="error"
+                  show-icon
+                  :closable="false"
+                  :title="m.error"
+                  style="margin-top: 12px"
+                />
 
-              <div v-if="m.latencyMs != null || m.traceId" class="foot muted">
-                <span v-if="m.latencyMs != null">耗时 {{ m.latencyMs }} ms</span>
-                <span class="mono">traceId {{ m.traceId }}</span>
+                <div v-if="m.rejected" class="rejected">
+                  没有找到足够相关的依据。可以换一种说法，或缩小到具体知识库再试。
+                </div>
+
+                <div v-if="m.latencyMs != null" class="foot muted">
+                  <span>耗时 {{ m.latencyMs }} ms</span>
+                </div>
               </div>
             </div>
           </div>
@@ -390,17 +416,21 @@ function scrollToEnd() {
       <div class="composer">
         <el-input
           v-model="question"
+          class="composer-input"
           type="textarea"
           :rows="3"
           resize="none"
-          placeholder="问点什么…（Enter 发送，Shift+Enter 换行）"
+          placeholder="问点什么… 例如：出差住宿标准是多少？"
           @keydown.enter.exact.prevent="send"
         />
-        <div class="actions">
-          <el-button v-if="sending" @click="stop">停止</el-button>
-          <el-button type="primary" :loading="sending" :disabled="!question.trim()" @click="send">
-            发送
-          </el-button>
+        <div class="composer-foot">
+          <span class="hint">Enter 发送 · Shift+Enter 换行</span>
+          <div class="actions">
+            <el-button v-if="sending" @click="stop">停止</el-button>
+            <el-button type="primary" :loading="sending" :disabled="!question.trim()" @click="send">
+              发送
+            </el-button>
+          </div>
         </div>
       </div>
   </div>
@@ -408,10 +438,59 @@ function scrollToEnd() {
 
 <style scoped>
 .chat {
-  display: block;
+  display: flex;
+  flex-direction: column;
+  /* 顶栏 56 + 内容区上下 padding 92：正好填满可视区，输入框不落到折叠线下面 */
+  height: calc(100vh - 148px);
+  min-height: 520px;
 }
 
-/* ---- 「会话历史」弹出面板 ---- */
+/* ---- 顶部：标题与工具 ---- */
+.toolbar {
+  display: flex;
+  align-items: flex-end;
+  gap: 10px;
+  margin-bottom: 20px;
+  flex-wrap: wrap;
+}
+
+.chat-heading {
+  min-width: 220px;
+}
+
+.title {
+  max-width: 520px;
+  margin: 0;
+  overflow: hidden;
+  color: var(--ink);
+  font-family: var(--font-display);
+  font-size: 30px;
+  font-weight: 600;
+  line-height: 1.25;
+  letter-spacing: -0.01em;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.chat-sub {
+  margin: 4px 0 0;
+  color: var(--ink-3);
+  font-size: 12px;
+  line-height: 1.6;
+}
+
+.spacer {
+  flex: 1;
+}
+
+.scope-input {
+  width: 180px;
+}
+
+.scope-input :deep(.el-input__wrapper) {
+  background: transparent;
+}
+
 .btn-sessions {
   display: inline-flex;
   align-items: center;
@@ -427,57 +506,54 @@ function scrollToEnd() {
 
 .btn-sessions .arrow {
   font-size: 12px;
-  color: #909399;
+  color: var(--ink-3);
 }
 
-.session-pop-foot {
-  margin-top: 6px;
-  padding-top: 8px;
-  border-top: 1px solid #ebeef5;
-  text-align: center;
+/* ---- 会话历史弹出面板 ---- */
+.session-pop-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 0 4px 8px;
+  border-bottom: 1px solid var(--line);
+}
+
+.session-pop-head strong {
+  color: var(--ink);
+  font-family: var(--font-display);
+  font-size: 15px;
+  font-weight: 600;
+}
+
+.session-pop-head span {
+  color: var(--ink-3);
+  font-size: 11px;
 }
 
 .session-list {
-  /* 弹出面板里限高滚动：会话多了在面板内滚，不顶破屏 */
   max-height: 320px;
   overflow-y: auto;
-  padding-right: 2px;
-}
-
-.session-list::-webkit-scrollbar {
-  width: 6px;
-}
-
-.session-list::-webkit-scrollbar-thumb {
-  background: #dcdfe6;
-  border-radius: 3px;
-}
-
-.session-list::-webkit-scrollbar-thumb:hover {
-  background: #c0c4cc;
-}
-
-.session-list::-webkit-scrollbar-track {
-  background: transparent;
+  padding: 4px 0;
 }
 
 .session-item {
   display: flex;
   align-items: center;
   gap: 6px;
+  margin-bottom: 2px;
   padding: 8px 8px;
-  margin-bottom: 4px;
-  border-radius: 6px;
+  border-radius: var(--radius);
+  color: var(--ink);
   cursor: pointer;
-  color: #303133;
 }
 
 .session-item:hover {
-  background: #f5f7fa;
+  background: var(--paper-soft);
 }
 
 .session-item.active {
-  background: #ecf5ff;
+  background: var(--pine-soft);
 }
 
 .session-item-body {
@@ -486,83 +562,130 @@ function scrollToEnd() {
 }
 
 .session-title {
-  font-size: 13px;
-  line-height: 1.5;
   overflow: hidden;
+  font-size: 12px;
+  line-height: 1.5;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 
 .session-meta {
-  font-size: 11px;
   margin-top: 2px;
+  font-size: 11px;
 }
 
 .session-del {
   flex: none;
-  color: #c0c4cc;
-  font-size: 14px;
+  color: var(--line-strong);
+  font-size: 13px;
 }
 
 .session-del:hover {
-  color: #f56c6c;
+  color: var(--danger);
 }
 
 .session-del.disabled {
-  color: #e0e0e0;
+  color: var(--line);
   cursor: not-allowed;
 }
 
 .session-empty {
-  padding: 24px 8px;
+  padding: 28px 8px;
   font-size: 12px;
   text-align: center;
 }
 
-/* ---- 顶部工具栏 ---- */
-.toolbar {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  margin-bottom: 10px;
+.session-pop-foot {
+  margin-top: 2px;
+  padding-top: 8px;
+  border-top: 1px solid var(--line-soft);
+  text-align: center;
 }
 
-.title {
-  margin: 0;
-  font-size: 18px;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  max-width: 320px;
-}
-
-.spacer {
-  flex: 1;
-}
-
-.session-badge {
-  font-size: 12px;
-}
-
+/* ---- 对话纸面 ---- */
 .output {
-  min-height: 280px;
-  max-height: 52vh;
+  flex: 1;
+  min-height: 0;
   overflow: auto;
-  padding: 16px;
-  background: #fff;
-  border: 1px solid #e4e7ed;
-  border-radius: 4px;
+  padding: 10px 34px 26px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  background: var(--surface);
+  scroll-behavior: smooth;
 }
 
 .placeholder {
-  padding-top: 90px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  padding: 74px 18px 58px;
   text-align: center;
 }
 
-/* ---- QQ 风格消息行：问题右蓝气泡、回答左灰气泡 ---- */
+.placeholder-mark {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 38px;
+  height: 38px;
+  border-radius: var(--radius);
+  background: var(--cinnabar);
+  color: #f8f2e6;
+  font-family: var(--font-display);
+  font-size: 20px;
+  line-height: 1;
+}
+
+.placeholder h3 {
+  margin: 16px 0 0;
+  color: var(--ink);
+  font-family: var(--font-display);
+  font-size: 22px;
+  font-weight: 600;
+}
+
+.placeholder p {
+  max-width: 46ch;
+  margin: 7px 0 0;
+  color: var(--ink-3);
+  font-size: 12px;
+  line-height: 1.9;
+}
+
+.suggestions {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 0;
+  margin-top: 20px;
+}
+
+.suggestions button {
+  padding: 8px 2px;
+  border: 0;
+  border-bottom: 1px solid var(--line-soft);
+  background: transparent;
+  color: var(--ink-2);
+  font-family: var(--font-ui);
+  font-size: 12px;
+  line-height: 1.6;
+  cursor: pointer;
+}
+
+.suggestions button:hover {
+  color: var(--pine);
+  border-color: var(--pine);
+}
+
+/* ---- 一问一答 ---- */
 .row {
   display: flex;
-  margin-top: 12px;
+  padding: 18px 0;
+  border-bottom: 1px solid var(--line-soft);
+}
+
+.row:last-child {
+  border-bottom: 0;
 }
 
 .row.right {
@@ -573,62 +696,112 @@ function scrollToEnd() {
   justify-content: flex-start;
 }
 
-.bubble {
+.message-wrap {
+  min-width: 0;
+}
+
+.message-wrap-q {
   max-width: 76%;
-  border-radius: 10px;
-  padding: 10px 14px;
-  line-height: 1.7;
+}
+
+.message-wrap-a {
+  width: 100%;
+}
+
+.message-label {
+  display: block;
+  margin-bottom: 6px;
+  color: var(--ink-3);
+  font-size: 11px;
+  font-weight: 500;
+  letter-spacing: 0.14em;
+  line-height: 1.6;
+}
+
+.message-wrap-q .message-label {
+  text-align: right;
+}
+
+.bubble {
+  font-size: 14px;
 }
 
 .bubble-q {
-  background: #409eff;
-  color: #fff;
+  padding: 11px 14px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  background: var(--paper-soft);
+  color: var(--ink);
+  line-height: 1.8;
   white-space: pre-wrap;
   word-break: break-word;
 }
 
 .bubble-a {
-  background: #f7f8fa;
-  border: 1px solid #e4e7ed;
-  color: #303133;
+  max-width: 76ch;
+  color: var(--ink);
+  line-height: 1.95;
 }
 
+/* 过程状态不抢正文：一行细字，用间隔号分开 */
 .stages {
   display: flex;
   flex-wrap: wrap;
-  gap: 6px;
   margin-bottom: 10px;
+  color: var(--ink-3);
+  font-family: var(--font-mono);
+  font-size: 11px;
+  letter-spacing: 0.02em;
+}
+
+.stages span + span::before {
+  content: '·';
+  margin: 0 7px;
+  color: var(--line-strong);
 }
 
 .block {
-  margin-top: 14px;
+  margin-top: 16px;
+  padding-top: 12px;
+  border-top: 1px solid var(--line-soft);
 }
 
 .block-title {
-  font-size: 13px;
-  font-weight: 600;
   margin-bottom: 6px;
+  color: var(--ink-3);
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.12em;
 }
 
 .segment {
   display: flex;
-  gap: 8px;
+  gap: 10px;
   padding: 6px 0;
-  border-bottom: 1px dashed #ebeef5;
-  font-size: 13px;
+  border-bottom: 1px dotted var(--line-soft);
+  color: var(--ink-2);
+  font-size: 12px;
   line-height: 1.7;
+}
+
+.segment:last-child {
+  border-bottom: 0;
 }
 
 .score {
   flex: none;
-  width: 52px;
-  color: #409eff;
-  font-family: Consolas, Monaco, monospace;
+  width: 46px;
+  color: var(--pine);
+  font-family: var(--font-mono);
+  font-size: 11px;
+  line-height: 1.9;
 }
 
 .answer {
-  margin-top: 12px;
-  line-height: 1.9;
+  margin-top: 2px;
+  color: var(--ink);
+  font-size: 14px;
+  line-height: 1.95;
   white-space: pre-wrap;
   word-break: break-word;
 }
@@ -636,34 +809,190 @@ function scrollToEnd() {
 .citations {
   margin: 0;
   padding-left: 20px;
-  font-size: 13px;
+  color: var(--ink-2);
+  font-size: 12px;
   line-height: 1.9;
 }
 
+.citations li {
+  padding: 3px 0;
+}
+
+.citations li::marker {
+  color: var(--pine);
+  font-family: var(--font-mono);
+  font-size: 11px;
+}
+
 .snippet {
+  margin-top: 2px;
+  padding-left: 10px;
+  border-left: 1px solid var(--line);
+  color: var(--ink-3);
+  font-size: 11px;
+  line-height: 1.8;
+}
+
+.rejected {
+  margin-top: 12px;
+  padding: 10px 12px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  background: var(--paper-soft);
+  color: var(--ink-2);
   font-size: 12px;
+  line-height: 1.8;
 }
 
 .foot {
   display: flex;
   gap: 16px;
-  margin-top: 12px;
+  margin-top: 14px;
   padding-top: 8px;
-  border-top: 1px solid #ebeef5;
+  border-top: 1px solid var(--line-soft);
+  font-size: 11px;
 }
 
 .mono {
-  font-family: Consolas, Monaco, monospace;
+  font-family: var(--font-mono);
 }
 
+/* ---- 输入区：一张待写的纸 ---- */
 .composer {
-  margin-top: 12px;
+  margin-top: 14px;
+  padding: 10px 14px 10px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  background: var(--surface);
+  transition: border-color 0.16s ease;
+}
+
+.composer:focus-within {
+  border-color: var(--pine);
+}
+
+.composer :deep(.el-textarea__inner) {
+  padding: 2px 2px 8px;
+  border: 0;
+  background: transparent;
+  box-shadow: none;
+  color: var(--ink);
+  font-family: var(--font-ui);
+  font-size: 15px;
+  line-height: 1.8;
+}
+
+.composer :deep(.el-textarea__inner:focus) {
+  box-shadow: none;
+}
+
+.composer-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  padding-top: 8px;
+  border-top: 1px solid var(--line-soft);
+}
+
+.hint {
+  color: var(--ink-3);
+  font-size: 12px;
+  letter-spacing: 0.02em;
 }
 
 .actions {
   display: flex;
   justify-content: flex-end;
   gap: 8px;
-  margin-top: 10px;
+}
+
+/* ---- 响应式 ---- */
+@media (max-height: 800px) {
+  .placeholder {
+    padding: 36px 18px 30px;
+  }
+}
+
+@media (max-width: 900px) {
+  .chat-heading {
+    width: 100%;
+    flex: 1 0 100%;
+  }
+
+  .toolbar .spacer {
+    display: none;
+  }
+
+  .scope-input {
+    flex: 1;
+    width: auto;
+    min-width: 160px;
+  }
+
+  .output {
+    padding: 8px 22px 22px;
+  }
+}
+
+@media (max-width: 640px) {
+  .chat {
+    height: auto;
+    min-height: 0;
+  }
+
+  .title {
+    max-width: 100%;
+    font-size: 26px;
+  }
+
+  .scope-input {
+    flex: 1 0 100%;
+    width: 100%;
+  }
+
+  .btn-sessions-text {
+    display: none;
+  }
+
+  .output {
+    flex: none;
+    min-height: 320px;
+    max-height: none;
+    padding: 6px 16px 18px;
+  }
+
+  .placeholder {
+    padding: 48px 4px 40px;
+  }
+
+  .message-wrap-q {
+    max-width: 88%;
+  }
+
+  .bubble-a {
+    max-width: 100%;
+  }
+
+  .composer {
+    padding: 8px 12px;
+  }
+
+  .composer-foot {
+    flex-wrap: wrap;
+    gap: 8px;
+  }
+
+  .hint {
+    display: none;
+  }
+
+  .actions {
+    width: 100%;
+  }
+
+  .actions .el-button {
+    flex: 1;
+  }
 }
 </style>

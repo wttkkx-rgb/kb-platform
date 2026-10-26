@@ -235,6 +235,10 @@ onMounted(load)
       <el-button type="primary" class="btn-create-kb" @click="openCreate">新建知识库</el-button>
     </div>
 
+    <p class="page-lede">
+      按部门与角色授权，知识库、文档和问答共用同一套可见范围。
+    </p>
+
     <el-alert
       v-if="errorMessage"
       type="error"
@@ -250,28 +254,31 @@ onMounted(load)
         class="kb-table"
         :data="rows"
         size="default"
-        empty-text="暂无数据"
+        empty-text="还没有知识库。新建一个，或让管理员给你授权。"
       >
-        <el-table-column prop="id" label="ID" width="180" show-overflow-tooltip />
-        <el-table-column prop="name" label="名称" min-width="180" show-overflow-tooltip />
-        <el-table-column prop="code" label="英文标识" min-width="120">
+        <el-table-column prop="name" label="名称" min-width="170" show-overflow-tooltip>
+          <template #default="{ row }">
+            <span class="kb-name">{{ row.name }}</span>
+          </template>
+        </el-table-column>
+        <el-table-column prop="code" label="英文标识" min-width="100">
           <template #default="{ row }">
             <span class="mono">{{ row.code || '—' }}</span>
           </template>
         </el-table-column>
-        <el-table-column label="可见性" width="110">
+        <el-table-column label="可见性" width="96">
           <template #default="{ row }">
-            <el-tag :type="row.visibility === 'INTERNAL' ? 'warning' : 'info'" size="small">
+            <el-tag :type="row.visibility === 'INTERNAL' ? 'success' : 'info'" size="small" effect="plain">
               {{ row.visibility === 'INTERNAL' ? '全员可读' : '私有' }}
             </el-tag>
           </template>
         </el-table-column>
-        <el-table-column prop="ownerName" label="创建人" width="110">
+        <el-table-column prop="ownerName" label="创建人" width="88">
           <template #default="{ row }">{{ row.ownerName || '—' }}</template>
         </el-table-column>
-        <el-table-column prop="docCount" label="文档数" width="90" />
-        <el-table-column prop="createdAt" label="创建时间" min-width="170" />
-        <el-table-column label="操作" width="290" fixed="right">
+        <el-table-column prop="docCount" label="文档数" width="70" />
+        <el-table-column prop="createdAt" label="创建时间" min-width="145" />
+        <el-table-column label="操作" width="240" fixed="right">
           <template #default="{ row }">
             <el-button link type="primary" class="btn-kb-detail" @click="openDetail(row)">
               详情
@@ -316,11 +323,9 @@ onMounted(load)
         @size-change="(v) => { query.pageSize = v; query.pageNum = 1; load() }"
       />
 
-      <p class="muted perm-note">
-        列表只显示你有权访问的知识库。「编辑 / 授权 / 删除」需要该库的<b>管理</b>权限 ——
-        只有创建人、以及被授到「管理」的人才会看到这三个按钮（接口下发的
-        <b>我对每个库的权限</b>决定）；其余的行显示「只读」。
-        按钮只是界面提示，真正的闸门在后端：越权请求会被拒（<code>10003</code>）。
+      <p class="perm-note">
+        列表只包含你有权访问的知识库。「编辑 / 授权 / 删除」需要该库的管理权限，其余行显示「只读」。
+        按钮只是界面提示，后端仍会逐次校验。
       </p>
     </div>
 
@@ -340,37 +345,91 @@ onMounted(load)
   display: flex;
   align-items: center;
   gap: 8px;
-  margin-bottom: 14px;
+  margin-bottom: 12px;
   flex-wrap: wrap;
 }
 
 .title {
   margin: 0;
-  font-size: 18px;
+  color: var(--ink);
+  font-family: var(--font-display);
+  font-size: 30px;
+  font-weight: 600;
+  line-height: 1.25;
+  letter-spacing: -0.01em;
 }
 
 .spacer {
   flex: 1;
 }
 
+.page-lede {
+  max-width: 66ch;
+  margin: 0 0 18px;
+  color: var(--ink-3);
+  font-size: 12px;
+  line-height: 1.8;
+}
+
 .pager {
-  margin-top: 14px;
+  margin: 0;
+  padding: 13px 16px;
+  border-top: 1px solid var(--line-soft);
   justify-content: flex-end;
 }
 
 .perm-note {
-  margin: 10px 0 0;
+  margin: 0;
+  padding: 11px 16px;
+  border-top: 1px solid var(--line-soft);
+  background: var(--paper-soft);
+  color: var(--ink-3);
   font-size: 12px;
-  line-height: 1.9;
+  line-height: 1.8;
 }
 
-/* 无管理权那行的占位文字。用 muted 的浅色 + 不换行，和旁边的链接按钮对得齐 */
+.perm-note b {
+  color: var(--ink-2);
+  font-weight: 600;
+}
+
+.kb-name {
+  color: var(--ink);
+  font-weight: 500;
+}
+
+.id-cell {
+  color: var(--ink-3);
+  font-size: 11px;
+}
+
 .perm-readonly {
-  font-size: 12px;
+  font-size: 11px;
   line-height: 1.5;
 }
 
 .mono {
-  font-family: Consolas, Monaco, monospace;
+  font-family: var(--font-mono);
+  font-size: 11px;
+}
+
+@media (max-width: 640px) {
+  .title {
+    font-size: 26px;
+  }
+
+  .toolbar .el-input,
+  .toolbar .el-select {
+    width: 100% !important;
+  }
+
+  .toolbar .btn-create-kb {
+    width: 100%;
+  }
+
+  .pager {
+    justify-content: center;
+    overflow-x: auto;
+  }
 }
 </style>

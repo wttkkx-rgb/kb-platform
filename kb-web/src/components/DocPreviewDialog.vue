@@ -372,9 +372,9 @@ function openPdf() {
   height: 62vh;
   overflow: auto;
   box-sizing: border-box;
-  background: var(--el-fill-color-lighter, #fafafa);
-  border: 1px solid var(--el-border-color-lighter, #ebeef5);
-  border-radius: 4px;
+  background: var(--paper-soft);
+  border: 1px solid var(--line-soft);
+  border-radius: var(--radius);
   font-family: inherit;
   font-size: 13px;
   line-height: 1.8;
@@ -388,12 +388,12 @@ function openPdf() {
   overflow: auto;
   box-sizing: border-box;
   padding: 18px 22px;
-  background: #fff;
-  border: 1px solid var(--el-border-color-lighter, #ebeef5);
-  border-radius: 4px;
+  background: var(--surface-strong);
+  border: 1px solid var(--line-soft);
+  border-radius: var(--radius);
   font-size: 14px;
   line-height: 1.75;
-  color: var(--el-text-color-primary, #303133);
+  color: var(--el-text-color-primary, var(--ink));
   overflow-wrap: break-word;
 }
 
@@ -410,7 +410,7 @@ function openPdf() {
   margin-top: 0;
   font-size: 22px;
   padding-bottom: 8px;
-  border-bottom: 1px solid var(--el-border-color-lighter, #ebeef5);
+  border-bottom: 1px solid var(--el-border-color-lighter, var(--line-soft));
 }
 
 .preview-markdown :deep(h2) {
@@ -437,10 +437,11 @@ function openPdf() {
 
 .preview-markdown :deep(blockquote) {
   margin: 12px 0;
-  padding: 8px 14px;
-  border-left: 3px solid var(--el-border-color, #dcdfe6);
-  background: var(--el-fill-color-lighter, #fafafa);
-  color: var(--el-text-color-secondary, #606266);
+  padding: 10px 14px;
+  border: 1px solid var(--line-soft);
+  border-radius: var(--radius);
+  background: var(--paper-soft);
+  color: var(--ink-2);
 }
 
 .preview-markdown :deep(table) {
@@ -453,21 +454,21 @@ function openPdf() {
 .preview-markdown :deep(th),
 .preview-markdown :deep(td) {
   padding: 6px 10px;
-  border: 1px solid var(--el-border-color-lighter, #ebeef5);
+  border: 1px solid var(--el-border-color-lighter, var(--line-soft));
   text-align: left;
   vertical-align: top;
 }
 
 .preview-markdown :deep(th) {
-  background: var(--el-fill-color-light, #f5f7fa);
+  background: var(--el-fill-color-light, var(--paper-soft));
   font-weight: 600;
 }
 
 .preview-markdown :deep(code) {
   padding: 1px 5px;
-  border-radius: 3px;
-  background: var(--el-fill-color-light, #f5f7fa);
-  font-family: ui-monospace, SFMono-Regular, Consolas, 'Liberation Mono', monospace;
+  border-radius: var(--radius);
+  background: var(--paper-soft);
+  font-family: var(--font-mono);
   font-size: 12.5px;
 }
 
@@ -475,8 +476,8 @@ function openPdf() {
   margin: 12px 0;
   padding: 12px 14px;
   overflow: auto;
-  border-radius: 4px;
-  background: var(--el-fill-color-light, #f5f7fa);
+  border-radius: var(--radius);
+  background: var(--paper-soft);
   line-height: 1.6;
 }
 
@@ -488,11 +489,11 @@ function openPdf() {
 .preview-markdown :deep(hr) {
   margin: 18px 0;
   border: 0;
-  border-top: 1px solid var(--el-border-color-lighter, #ebeef5);
+  border-top: 1px solid var(--el-border-color-lighter, var(--line-soft));
 }
 
 .preview-markdown :deep(a) {
-  color: var(--el-color-primary, #409eff);
+  color: var(--el-color-primary, var(--pine));
   text-decoration: none;
 }
 
@@ -508,8 +509,8 @@ function openPdf() {
   display: block;
   width: 100%;
   height: 70vh;
-  border: 1px solid var(--el-border-color-lighter, #ebeef5);
-  border-radius: 4px;
-  background: #fff;
+  border: 1px solid var(--line-soft);
+  border-radius: var(--radius);
+  background: var(--surface-strong);
 }
 </style>

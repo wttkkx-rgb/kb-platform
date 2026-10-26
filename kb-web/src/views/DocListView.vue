@@ -426,6 +426,10 @@ onMounted(async () => {
       </el-button>
     </div>
 
+    <p class="page-lede">
+      只列出你有权访问的文档。点标题可在线预览，需要原件时再用「下载」。
+    </p>
+
     <el-alert
       v-if="errorMessage"
       type="error"
@@ -441,9 +445,9 @@ onMounted(async () => {
         class="doc-table"
         :data="rows"
         size="default"
-        empty-text="暂无数据"
+        empty-text="还没有文档。选一个你有写权限的知识库上传。"
       >
-        <el-table-column label="标题 / 文件名" min-width="230">
+        <el-table-column label="标题 / 文件名" min-width="190">
           <template #default="{ row }">
             <div class="doc-title">
               <!-- 点标题＝在线预览（§3.5.12）。下载仍在操作列，需要时再下 -->
@@ -467,20 +471,20 @@ onMounted(async () => {
             </div>
           </template>
         </el-table-column>
-        <el-table-column label="知识库" min-width="130" show-overflow-tooltip>
+        <el-table-column label="知识库" min-width="100" show-overflow-tooltip>
           <template #default="{ row }">
             <span :class="{ muted: !row.kbName }">{{ row.kbName || '（库已删除）' }}</span>
           </template>
         </el-table-column>
-        <el-table-column label="类型" width="80">
+        <el-table-column label="类型" width="60">
           <template #default="{ row }">
             <el-tag size="small" effect="plain">{{ row.fileType || '—' }}</el-tag>
           </template>
         </el-table-column>
-        <el-table-column label="大小" width="90">
+        <el-table-column label="大小" width="68">
           <template #default="{ row }">{{ formatSize(row.fileSize) }}</template>
         </el-table-column>
-        <el-table-column label="状态" width="130">
+        <el-table-column label="状态" width="100">
           <template #default="{ row }">
             <el-tooltip
               v-if="row.status === 'FAILED' && row.errorMessage"
@@ -496,18 +500,18 @@ onMounted(async () => {
             </el-tag>
           </template>
         </el-table-column>
-        <el-table-column prop="chunkCount" label="切片" width="70" />
-        <el-table-column label="上传人" width="100">
+        <el-table-column prop="chunkCount" label="切片" width="52" />
+        <el-table-column label="上传人" width="80">
           <template #default="{ row }">
             <span :class="{ muted: !row.uploadedByName }">
               {{ row.uploadedByName || '—' }}
             </span>
           </template>
         </el-table-column>
-        <el-table-column label="上传时间" min-width="170">
+        <el-table-column label="上传时间" min-width="135">
           <template #default="{ row }">{{ formatTime(row.createdAt) }}</template>
         </el-table-column>
-        <el-table-column label="操作" width="200" fixed="right">
+        <el-table-column label="操作" width="160" fixed="right">
           <template #default="{ row }">
             <el-button
               link
@@ -521,7 +525,7 @@ onMounted(async () => {
             <el-button
               v-if="canWrite(row.kbId) && (row.status === 'READY' || row.status === 'FAILED')"
               link
-              type="warning"
+              type="primary"
               class="btn-doc-reindex"
               @click="onReindex(row)"
             >
@@ -555,24 +559,13 @@ onMounted(async () => {
         @size-change="(v) => { query.pageSize = v; query.pageNum = 1; load() }"
       />
 
-      <div class="muted notes">
+      <div class="notes">
         <p>
-          列表只显示<b>你有权访问的知识库</b>下的文档。删除需要该库的
-          <b>WRITE</b> 权限 —— 按钮藏起来只是提示，后端
-          <code>DocServiceImpl#requireWrite</code> 才是闸门（越权仍会被拒）。
+          上传与删除需要目标知识库的<b>写权限</b>，重建索引也会重新解析源文件并生成新版本索引。
+          按钮只是界面提示，后端仍会逐次校验。
         </p>
         <p v-if="kbsTruncated">
-          知识库下拉最多列出 <b>100 个</b>（后端分页上限）。库里更多的话，
-          从「知识库」页点某一行的「文档」进来，那个入口直接带着 kbId。
-        </p>
-        <p>
-          「重建索引」按钮只出现在 <b>READY / FAILED</b> 且你有该库 <b>WRITE</b> 的
-          文档上（排队中/解析中的先等它出结果）。它会把源文件重新解析、
-          生成<b>新版本索引</b>，完成后旧版引用失效（§3.5.9）。
-        </p>
-        <p>
-          <b>点文档标题即可在当前页预览</b>：PDF 用浏览器自带阅读器渲染，Word / Markdown /
-          纯文本由后端抽出正文显示（超长只显示前 20 万字符）。需要原件时再用操作列的「下载」。
+          知识库下拉最多列出 100 个。更多时，从「知识库」页对应行的「文档」入口进入。
         </p>
       </div>
     </div>
@@ -593,36 +586,52 @@ onMounted(async () => {
   display: flex;
   align-items: center;
   gap: 8px;
-  margin-bottom: 14px;
+  margin-bottom: 12px;
   flex-wrap: wrap;
 }
 
 .title {
   margin: 0;
-  font-size: 18px;
+  color: var(--ink);
+  font-family: var(--font-display);
+  font-size: 30px;
+  font-weight: 600;
+  line-height: 1.25;
+  letter-spacing: -0.01em;
 }
 
 .spacer {
   flex: 1;
 }
 
+.page-lede {
+  max-width: 66ch;
+  margin: 0 0 18px;
+  color: var(--ink-3);
+  font-size: 12px;
+  line-height: 1.8;
+}
+
 .pager {
-  margin-top: 14px;
+  margin: 0;
+  padding: 13px 16px;
+  border-top: 1px solid var(--line-soft);
   justify-content: flex-end;
 }
 
 .doc-title {
-  font-size: 13px;
-  line-height: 1.5;
   overflow: hidden;
+  color: var(--ink);
+  font-size: 13px;
+  line-height: 1.55;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 
-/* 标题就是预览入口：做出"可点"的样子，键盘也能触发（模板里加了 role/tabindex） */
 .doc-link {
-  color: var(--el-color-primary, #409eff);
+  color: var(--pine);
   cursor: pointer;
+  text-underline-offset: 3px;
 }
 
 .doc-link:hover,
@@ -631,35 +640,59 @@ onMounted(async () => {
 }
 
 .doc-file {
-  font-size: 12px;
-  line-height: 1.5;
   overflow: hidden;
+  margin-top: 2px;
+  font-size: 11px;
+  line-height: 1.5;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 
 .notes {
-  margin-top: 10px;
+  margin: 0;
+  padding: 11px 16px;
+  border-top: 1px solid var(--line-soft);
+  background: var(--paper-soft);
+  color: var(--ink-3);
   font-size: 12px;
-  line-height: 1.9;
+  line-height: 1.8;
 }
 
 .notes p {
-  margin: 4px 0;
+  margin: 3px 0;
+}
+
+.notes b {
+  color: var(--ink-2);
+  font-weight: 600;
 }
 
 .notes code {
-  background: #f5f7fa;
-  padding: 1px 5px;
-  border-radius: 3px;
-  font-family: Consolas, Monaco, monospace;
-}
-
-.muted {
-  color: #909399;
+  background: var(--surface-strong);
+  font-size: 12px;
 }
 
 .perm-readonly {
-  font-size: 12px;
+  font-size: 11px;
+}
+
+@media (max-width: 640px) {
+  .title {
+    font-size: 26px;
+  }
+
+  .toolbar .el-input,
+  .toolbar .el-select {
+    width: 100% !important;
+  }
+
+  .toolbar .btn-upload-doc {
+    width: 100%;
+  }
+
+  .pager {
+    justify-content: center;
+    overflow-x: auto;
+  }
 }
 </style>

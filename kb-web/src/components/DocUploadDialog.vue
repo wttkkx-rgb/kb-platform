@@ -329,10 +329,8 @@ async function startUpload() {
     </el-form>
 
     <p class="muted foot">
-      上传成功只代表<b>已收下</b>，解析与切片是异步的：列表里的状态会从
-      <code>PENDING</code> 走到 <code>READY</code>，这个页面会自己轮询刷新。
-      投递失败（<code>50002</code>）时那条记录已经被撤回了，
-      正确的做法是<b>重新上传</b>，不用去列表里找它。
+      上传成功只代表文件<b>已收下</b>，解析与切片是异步的：列表状态会从「解析中」变为「已就绪」，
+      这里会自动刷新。若投递失败，那条记录会被撤回，重新上传即可。
     </p>
 
     <template #footer>
@@ -361,7 +359,7 @@ async function startUpload() {
   text-align: left;
 }
 
-/* 「继续添加文件」入口要够显眼：浅蓝底 + 蓝色虚线框 + 加粗蓝字 */
+/* 「继续添加文件」入口：淡松绿底 + 细虚线框，避免抢过主按钮 */
 .picked-hint {
   display: flex;
   align-items: center;
@@ -370,11 +368,11 @@ async function startUpload() {
   margin-top: 10px;
   padding: 10px 0;
   font-size: 14px;
-  font-weight: 600;
-  color: #409eff;
-  background: #ecf5ff;
-  border: 1px dashed #a0cfff;
-  border-radius: 4px;
+  font-weight: 500;
+  color: var(--pine);
+  background: var(--pine-soft);
+  border: 1px dashed var(--pine);
+  border-radius: var(--radius);
   cursor: pointer;
   user-select: none;
 }
@@ -385,15 +383,15 @@ async function startUpload() {
 
 .file-icon {
   flex: none;
-  color: #909399;
+  color: var(--ink-3);
 }
 
 .picked-item {
   padding: 6px 8px;
-  border: 1px solid #ebeef5;
-  border-radius: 4px;
+  border: 1px solid var(--line-soft);
+  border-radius: var(--radius);
   margin-bottom: 6px;
-  background: #fff;
+  background: var(--surface-strong);
 }
 
 .picked-head {
@@ -417,7 +415,7 @@ async function startUpload() {
 .picked-err {
   margin: 6px 0 0;
   font-size: 12px;
-  color: #f56c6c;
+  color: var(--danger);
   line-height: 1.6;
 }
 
@@ -433,13 +431,13 @@ async function startUpload() {
 
 .foot code,
 .el-upload__tip code {
-  background: #f5f7fa;
+  background: var(--paper-soft);
   padding: 1px 4px;
-  border-radius: 3px;
-  font-family: Consolas, Monaco, monospace;
+  border-radius: var(--radius);
+  font-family: var(--font-mono);
 }
 
 .muted {
-  color: #909399;
+  color: var(--ink-3);
 }
 </style>

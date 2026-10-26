@@ -336,7 +336,7 @@ watch(
         <ul class="fail-list">
           <li v-for="(f, i) in failedItems" :key="i">
             <span class="mono">{{ f.subjectId }}</span>
-            <span class="muted">（业务码 {{ f.code }}）</span>
+            <span class="muted">（错误编号 {{ f.code }}）</span>
             {{ f.message }}
           </li>
         </ul>
@@ -477,7 +477,7 @@ watch(
 }
 
 .danger-text {
-  color: #f56c6c;
+  color: var(--danger);
 }
 
 .actions {
