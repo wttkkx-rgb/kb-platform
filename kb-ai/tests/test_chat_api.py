@@ -276,6 +276,51 @@ def test_generate_path_emits_deltas_then_citations_then_done(client, db_path, st
     assert done["messageId"] == "1848100000000000009"
 
 
+_TABLE_CONTENT = (
+    "年假天数按**累计工龄**计算：\n"
+    "| 累计工龄 | 年假天数 |\n"
+    "|---|---|\n"
+    "| 满 1 年不满 3 年 | 5 天 |\n"
+    "| 满 3 年不满 5 年 | 7 天 |\n"
+    "| 满 5 年及以上 | 10 天 |\n"
+)
+
+
+def test_table_answer_that_only_says_by_seniority_is_completed_from_the_cited_segment(client, db_path, stub_llm):
+    """★ 3B 模型会把 5/7/10 的表格折叠成"按累计工龄计算"一句。
+
+    2026-10-26 真机：检索命中了完整表格，答案却只有一个概括 —— 用户看不到天数。
+    兜底只从**已被引用的片段**取表格行，并在问题问数量时触发；这是原文补全，
+    不是让模型再编一遍。
+    """
+    insert_chunk(db_path, "seg-1", kb_id="5001", dept_id="1001",
+                 content=_TABLE_CONTENT, doc_id="doc-1")
+    stub_llm(_StubProvider(chunks=["公司员工年假天数按累计工龄计算[1]。"]))
+
+    resp = client.post(_ENDPOINT, json=_payload(deptIds=["1001"], question="公司的年假有多少天？"))
+    events = _events(resp)
+    answer = "".join(payload["text"] for name, payload in events if name == "delta")
+
+    assert "依据 [1] 原文" in answer
+    assert "满 1 年不满 3 年：5 天" in answer
+    assert "满 3 年不满 5 年：7 天" in answer
+    assert "满 5 年及以上：10 天" in answer
+    assert event_names(resp.text).count("delta") == 2, "补全必须作为额外的 delta 发出，前端才看得到"
+    assert [c["index"] for c in _payload_of(resp, "citation")["citations"]] == [1]
+
+
+def test_complete_table_answer_is_not_duplicated(client, db_path, stub_llm):
+    """答案已经带了具体天数时不再补 —— 否则一段回答里会出现两遍同样的表格。"""
+    insert_chunk(db_path, "seg-1", kb_id="5001", dept_id="1001",
+                 content=_TABLE_CONTENT, doc_id="doc-1")
+    stub_llm(_StubProvider(chunks=["满 1 年不满 3 年 5 天，满 3 年不满 5 年 7 天，满 5 年及以上 10 天[1]。"]))
+
+    resp = client.post(_ENDPOINT, json=_payload(deptIds=["1001"], question="公司的年假有多少天？"))
+    answer = "".join(payload["text"] for name, payload in _events(resp) if name == "delta")
+    assert "依据 [1] 原文" not in answer
+    assert event_names(resp.text).count("delta") == 1
+
+
 def test_citation_lists_only_the_segments_the_answer_references(client, db_path, stub_llm):
     """全列出来会让"答案到底依据了哪一条"消失 —— 而引用列表的用途正是让人去核对。
 

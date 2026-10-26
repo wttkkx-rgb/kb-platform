@@ -179,6 +179,17 @@ def stream_events(
     # 引用在 delta **之后**发（§3.6.5 写明理由：编号要等生成完才确定）。
     answer = "".join(buffered)
     citations = _citations(answer, search_result.segments)
+
+    # 2026-10-26：qwen2.5:3b 会把"按工龄分档"的表格折叠成一句"按累计工龄计算"，
+    # 用户看不到 5/7/10 天。检索和引用没有丢，丢的是**生成阶段的完整性**。
+    # 与其再赌一次模型改写，不如把已引用片段里的表格行原样补在答案后：
+    # 来源仍可核对，且只在"问题在问数量/标准、答案里却一个数字都没有"时触发。
+    supplement = _table_completion(answer, question, citations, search_result.segments)
+    if supplement:
+        answer += supplement
+        yield "delta", {"text": supplement}
+        citations = _citations(answer, search_result.segments)
+
     yield "citation", {"citations": citations}
 
     if _is_semantic_rejection(answer, citations):
@@ -290,6 +301,82 @@ def _citations(answer: str, segments: Sequence[Segment]) -> list[dict[str, Any]]
             }
         )
     return citations
+
+
+#: 只有"在问数量/标准"的问题才补表格。否则一段普通的制度说明也会被塞表格。
+_QUANTITY_HINTS = (
+    "多少", "几天", "多久", "天数", "标准", "上限", "比例",
+    "金额", "怎么算", "如何计算", "几档", "档位",
+)
+
+
+def _table_completion(
+    answer: str,
+    question: str,
+    citations: Sequence[dict[str, Any]],
+    segments: Sequence[Segment],
+) -> str:
+    """把已引用片段里的表格补成一段"依据原文"。
+
+    【为什么需要这一层】
+    这是一条**兜底**，不是主路径。2026-10-26 实测：问"公司的年假有多少天"，
+    检索命中了员工手册 3.1 的完整表格（5/7/10 天），模型却只回
+    "年假天数按累计工龄计算，[1]"。"回答简洁"被 3B 模型执行成"只给一句概括"，
+    换提示词也只能降低概率（同一提示词相邻两次一次列全、一次不列）。
+    与其反复赌生成，不如在**答案已引用该片段**的前提下，把表格行原样附上：
+    数字来自原文，不是模型补的；用户能直接看到，也能点引用核对。
+
+    【触发条件为什么这么窄】
+    - 问题必须像在问数量/标准（`_QUANTITY_HINTS`），否则"报销流程"这类
+      说明性回答也会被追加一张无关表格；
+    - 答案去掉 `[n]` 后必须**一个阿拉伯数字都没有**。酒店 600 元、命中率 80%
+      都已经答到，不该再重复；
+    - 只从**答案真正引用到的**片段里取表。没被引用的片段即使有表，也不是
+      这次回答的依据，不能拿来补。
+    """
+    if not citations:
+        return ""
+    if not any(hint in question for hint in _QUANTITY_HINTS):
+        return ""
+    if re.search(r"\d", _CITATION_MARKER.sub("", answer)):
+        return ""
+
+    for citation in citations:
+        index = citation["index"]
+        if not (1 <= index <= len(segments)):
+            continue
+        rows = _markdown_table_rows(segments[index - 1].content or "")
+        if len(rows) < 2:
+            continue
+        lines = ["- " + "：".join(cells) for cells in rows[:6]]
+        return f"\n\n依据 [{index}] 原文：\n" + "\n".join(lines)
+    return ""
+
+
+def _markdown_table_rows(content: str) -> list[list[str]]:
+    """取 markdown 表格的数据行；没有表头分隔行就不算表格。
+
+    `| 累计工龄 | 年假天数 |` 这种表头本身不是答案，
+    所以只在看到 `|---|---|` 之后才收行；单元格里的粗体/反引号去掉，
+    免得补出来的文字带着 markdown 记号。
+    """
+    rows: list[list[str]] = []
+    in_body = False
+    for raw in content.splitlines():
+        line = raw.strip()
+        if not line.startswith("|") or not line.endswith("|"):
+            continue
+        cells = [_clean_cell(cell) for cell in line.strip("|").split("|")]
+        if all(re.fullmatch(r":?-{3,}:?", cell) for cell in cells if cell):
+            in_body = True
+            continue
+        if in_body and any(cells):
+            rows.append(cells)
+    return rows
+
+
+def _clean_cell(cell: str) -> str:
+    return re.sub(r"[*_`]", "", cell).strip()
 
 
 def fallback_message_id() -> str:

@@ -67,7 +67,7 @@ app/
   chat/             pipeline.py：产出 (事件名, payload) 二元组，**不碰字节**（帧化归 sse.py）
   api/              ingest.py / retrieve.py / chat.py / purge.py / segment.py 五个 router
   main.py           create_app()：日志、traceId 中间件、建表、挂路由、/health
-tests/              179 条单测（见「测试」）+ llm_stub.py / embedding_stub.py（薄壳与桩）
+tests/              185 条单测（见「测试」）+ llm_stub.py / embedding_stub.py（薄壳与桩）
 tools/              mutate_purge.py / mutate_segment.py / mutate_embedding.py：变异脚本
 ```
 
@@ -414,7 +414,7 @@ export KB_AI_EMBEDDING_BASE_URL=http://127.0.0.1:11434/v1
 ## 测试
 
 ```bash
-# 单测（136 条，走真实 FastAPI TestClient + 本地桩 Java + 本地 OpenAI 兼容桩，不 mock 被测代码）
+# 单测（185 条，走真实 FastAPI TestClient + 本地桩 Java + 本地 OpenAI 兼容桩，不 mock 被测代码）
 C:\Users\ASUS\.workbuddy\binaries\python\envs\default\Scripts\python.exe -m pytest -q
 # 注意：pytest.ini 里已经有 -q，命令行再加一个 -q 就是 -qq，**汇总行会被吞掉**
 # （表现是"只有一排点、不知道过了几条"）。要计数就别再传 -q。

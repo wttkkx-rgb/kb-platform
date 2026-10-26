@@ -79,6 +79,8 @@ def test_request_shape_is_openai_compatible(llm_stub):
     messages = body["messages"]
     assert messages[0]["role"] == "system"
     assert "未找到相关依据" in messages[0]["content"], "系统提示要与拒答文案同一句"
+    # 2026-10-26：qwen2.5:3b 曾把年假 5/7/10 天折叠成一句概括。表格要逐行展开。
+    assert "表格" in messages[0]["content"] and "逐行" in messages[0]["content"]
     user = messages[-1]
     assert user["role"] == "user"
     assert "[1] 员工手册" in user["content"]
