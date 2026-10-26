@@ -604,22 +604,23 @@ python tools/verify/reconcile_index.py --apply
 
 
 
-### `ui_check.cjs` —— 未实现接口的页面提示
+### `ui_check.cjs` —— 已上线的问答页不再显示「尚未实现」
 
-登录 → 打开一个**依赖未实现接口**的页面 → 断言它被显示成「尚未实现」，
-而不是 axios 的英文原话（`Request failed with status code 500`）或「系统繁忙」。
-这个场景来自一个真实 bug（2026-10-11）。除了页面文案，它还**拿页面自己那条路径打一发**
-（`POST /api/ai/chat`）取网络层证据：HTTP 404 + `code=10004`。
+登录 → 打开 `/chat` → 断言「尚未实现」占位、axios 英文原话、「系统繁忙」都已消失；
+再用**空 question** 打一发 `POST /api/ai/chat`，断言 HTTP 400 + `code=10001`（参数校验），
+而不是 404 + `code=10004`。空问题不会新建会话、不写消息，适合反复跑。
 
-★ 观察对象换过一次：原先是「知识库」页 + `GET /api/kb`，等 #23 把 `/api/kb` 实现掉之后，
-那三条断言就"如期"变红了。**红得对 —— 是里程碑推进了，脚本该跟着换，不是删掉它。**
-现在盯的是 `/chat` + `POST /api/ai/chat`（`modules/chat` 与 `kb-ai` 都还没建）。
-哪天 AI 问答也上线，这个脚本还会再红一次，继续换观察对象。
+这个场景来自一个真实 bug（2026-10-11）：后端把 4xx 兜底成 500，前端把
+`Request failed with status code 500` 直接显示给用户。
+
+★ 观察对象已经换过两次，**红了先想"是不是里程碑又推进了"**：
+- 2026-10-13：`/api/kb` 上线，从「知识库」页换到「智能问答」页；
+- 2026-10-26：SSE 问答上线（`/api/ai/chat` 不再是 404），断言整体反过来 ——
+  现在守的是回归：谁把占位块加回来、或把路由弄丢，这里就红。
 
 ```bash
 node tools/verify/ui_check.cjs
 KB_APP=http://localhost:5173 node tools/verify/ui_check.cjs      # 打 Vite 开发服务器
-KB_ROUTE=/chat KB_ENDPOINT=/api/ai/chat node tools/verify/ui_check.cjs   # 换观察对象（两个要一起换）
 ```
 
 ### `ui_401.cjs` —— 登录态失效当场跳登录页
@@ -1083,11 +1084,10 @@ git checkout HEAD -- kb-web/src/api/http.js kb-web/src/router/index.js
   > 一直留到 2026-10-14 才发现（`sys_user.updated_at` 也停在那一晚，是这次查
   > `updated_at` 缺陷时顺带看出来的）。现在的 `ui_users.cjs` 加了"第一行必须是自己刚建的
   > 用户"这道闸，但**历史污染不会自己消失**，只能靠 `PUT /api/users/3/password` 改回来。
-- `ui_check.cjs` 的断言在 `★ 断言集中在下面这一块` 那一段，要跟着里程碑改。
-  **注意 `KB_ROUTE` 和 `KB_ENDPOINT` 必须一起换**：前者是"打开哪一页"，
-  后者是"这一页依赖的、目前还没实现的接口"。只换一个会出现"页面里根本没有这个接口
-  的提示、但脚本还在拿它当证据"的四不像。
-  2026-10-13 就是这一次：`/kb` + `GET /api/kb` → `/chat` + `POST /api/ai/chat`。
+- `ui_check.cjs` 早先的断言在“未实现占位”上，靠 `KB_ROUTE` / `KB_ENDPOINT` 换观察对象。
+  2026-10-26 SSE 问答上线后，占位已经消失，脚本改为**回归断言**（不再需要成对换这两个变量）：
+  占位必须没有、`POST /api/ai/chat` 空 question 必须是 400 + 10001。
+  以后如果又出现“页面写好了、后端还没有”的新模块，再把它改回占位观察模式。
 - `ui_users.cjs` 依赖四件事：
   ①V3 种子里的 `admin`（`KB_ADMIN`）、`zhangsan` 还在且密码是 `admin123456`；
   ②V2 种子的部门树里有 `1001 技术部`（脚本内写死了要点这个节点）；

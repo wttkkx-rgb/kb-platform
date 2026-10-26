@@ -62,7 +62,22 @@ kb-platform/
 
 ## 快速开始
 
-### 一键启动（推荐）
+### 带日志的启动（推荐日常使用）
+
+四个服务（Ollama / kb-ai / Java / nginx）以前各开一个黑窗口，关掉就没日志。现在用
+[`tools/ops/kb-services.ps1`](tools/ops/README.md) 一条命令拉起，输出全部落到 `logs\`：
+
+```powershell
+powershell -NoProfile -ExecutionPolicy Bypass -File tools\ops\kb-services.ps1 start
+powershell -NoProfile -ExecutionPolicy Bypass -File tools\ops\kb-services.ps1 status
+powershell -NoProfile -ExecutionPolicy Bypass -File tools\ops\kb-services.ps1 logs -Name java -Tail 100
+powershell -NoProfile -ExecutionPolicy Bypass -File tools\ops\kb-services.ps1 stop
+```
+
+还可以 `install-autostart` 写进当前用户的启动文件夹（登录自动起），或 `watch` 每 30 秒
+巡检、掉线自动拉起。细节见 **[tools/ops/README.md](tools/ops/README.md)**。
+
+### 一键启动（老办法，双击）
 
 按顺序双击（都在仓库根目录）：
 
@@ -73,7 +88,7 @@ kb-platform/
 首次启动 Java 要编译，**等 20~40 秒**再刷新。
 
 > 详细步骤、自检清单、关机与常见毛病对照表见 **[启动知识库平台.md](启动知识库平台.md)**。
-> MySQL 与 Ollama 平日是开机自启的，不用手动管。
+> MySQL84 是 Windows 服务（开机自启）；Ollama / Java / nginx 由上面的脚本拉起。
 
 ### 分步启动（排错用）
 

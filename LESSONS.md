@@ -26,11 +26,11 @@
 `AiClient` 契约），全部走 H2 内存库，不依赖本机 MySQL。**出站契约、会话、AI 配置探测与 SSE 问答那几组会真起 HTTP 桩**
 （`com.sun.net.httpserver`，只监听回环地址、端口由系统分配），跑完即关。
 
-真机部分在 `tools/verify/` 下，二十个零依赖脚本（HTTP 状态码矩阵、改密流程、知识库 CRUD、
+真机部分在 `tools/verify/` 下，二十四个零依赖脚本（HTTP 状态码矩阵、改密流程、知识库 CRUD、
 知识库授权、内部回调闸门、文档元数据接口、**文档上传与下载（真 kb-ai 串起来跑）**、会话与检索调试、统计看板、每用户 AI 配置、
 **kb-ai 的解析/切片/检索/回调/SSE 问答**、**Java 那条 `/api/ai/chat` 的 SSE 透传与落库**、
-用户/部门管理页、知识库页、未实现接口的页面提示、
-401 即时跳转、反向回退用的静态站+反代），用法见 `tools/verify/README.md`。
+用户/部门管理页、知识库页、**已上线问答页不再显示「尚未实现」占位**、
+401 即时跳转、反向回退用的静态站+反代、**kb-ai 索引对账**），用法见 `tools/verify/README.md`。
 有四个脚本要外部服务在线：`kb_ai_live.py` 要 kb-ai 已起、`chat_stream.py` / `doc_upload.py` /
 `doc_multipart.py` 要 **kb-ai 与后端都起**。
 它们缺依赖时**打印 SKIP 而不是 FAIL**，因为那不是被测对象的问题。
@@ -133,6 +133,30 @@ python tools/verify/static_proxy.py --root kb-web/dist   # 反向回退用的静
 > 它需要真库是因为两组证据 H2 给不出：状态机的版本 / 幂等行为要真的写进 MySQL 才看得见，
 > 以及上面那条 `ON UPDATE` 与 JSON 列。拿不到 mysql 客户端时 E 组整组打 `SKIP`。
 
+## 服务守护与日志（2026-10-26）
+
+以前四个服务（Ollama 11434 / kb-ai 8000 / Java 8081 / nginx 80）各开一个黑窗口，
+重启机器全停、窗口一关日志也没了。现在统一用 `tools/ops/kb-services.ps1`：
+
+- `start` 幂等（端口在监听就跳过）、`stop` 用 `taskkill /T` 杀整棵 `cmd -> mvn -> java` 树、
+  `status` 有 DOWN 时退出码 1、`logs -Name java -Tail 100` 直接看；
+- 日志在 `logs\`（已 gitignore），单文件 10MB 轮转成 `.log.1`；nginx 仍写自己的 `nginx\logs\`；
+- 登录自启写当前用户的 Startup 文件夹（**不需要管理员**，也不是 Windows 服务）；
+  MySQL84 是系统服务（Automatic），守护脚本只等 3306，不负责启停它；
+- `watch` 只按“端口是否在监听”判死，不拿健康检查判 —— Maven 冷启动要几十秒，
+  健康检查暂时 503 是正常的，按它判会反复重启。
+
+两个踩过的坑，改脚本前先看：
+
+- **`Start-Process -Wait` 会等整棵进程树**。`nginx.cmd start` 拉起的 nginx 是常驻 daemon，
+  用 `-Wait` 会永远不返回；改成 `-PassThru` + `WaitForExit(10s)`，再 `Wait-Port`。
+  同理，nginx 启动器的 stdout/stderr 必须重定向到文件，否则 daemon 继承调用方的管道句柄，
+  `script start | Out-String` 这种写法会一直等 EOF（脚本本身早退出了）。看日志用 `logs` 子命令。
+- **`.cmd` 里 `chcp 65001` + 中文注释会被 cmd 当命令执行**。`run-dev.cmd` 原来就是
+  UTF-8 + 中文 REM，重定向后 `java.err.log` 里出现 `'系统属性兜底，' 不是内部或外部命令`。
+  **`.cmd` 一律 ASCII、CRLF**；中文说明放 README。Git 的 `eol=crlf` 只在重新 checkout 时生效，
+  老工作区可能还是 LF（`git ls-files --eol` 能看到 `w/lf`），要手动转。
+
 ## 已知环境注意事项
 
 - `spring-boot-starter-web` 在 Spring Boot 4 中**已改名**为 `spring-boot-starter-webmvc`，不要照抄 Boot 3 的依赖。
@@ -229,8 +253,10 @@ python tools/verify/static_proxy.py --root kb-web/dist   # 反向回退用的静
   `document.elementFromPoint(x, y)` 看看那一点上到底是谁。
 - **验证脚本"如期变红"不一定是坏事，要分清是代码退化还是里程碑推进**：
   `ui_check.cjs` 原本盯的是「知识库」页 + `GET /api/kb`，等 #23 把 `/api/kb` 实现掉之后
-  它必然失败（3 条断言挂在"页面里不该有真数据"上）。这种时候**换观察对象**（改盯
-  `/chat` + `POST /api/ai/chat`），别把脚本删了 —— 它防的那个 bug（后端把 4xx 兜底成 500、
+  它必然失败（3 条断言挂在"页面里不该有真数据"上）。2026-10-13 换到 `/chat` +
+  `POST /api/ai/chat`；2026-10-26 SSE 问答也上线，它第二次变红 —— 这次把断言整体反过来：
+  占位必须消失、空 question 必须返回 400 + 10001（不是 404 + 10004），不再需要成对换
+  `KB_ROUTE` / `KB_ENDPOINT`。别把脚本删了，它防的那个 bug（后端把 4xx 兜底成 500、
   前端把 axios 英文原话显示出来）依然存在，只是换了个地方发生。同一件事在
   `http_matrix.py` 上也发生过一次，脚本头部都留了记录。
 - **`20003` / `20004` 是 HTTP 200 + 业务码，不是 4xx**：它们表示"这一条不行"，

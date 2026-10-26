@@ -1,25 +1,23 @@
 /**
- * 浏览器真机验证：未实现的接口在页面上被正确显示为「尚未实现」。
+ * 浏览器真机验证：**已经上线的接口，页面不再显示「尚未实现」占位**。
  *
- * 场景（**里程碑相关，接口长起来之后要同步改**）：
- *   登录 → 打开一个"依赖未实现接口"的页面 → 断言提示是对的，
- *   而不是 axios 的英文原话（`Request failed with status code 500`）或「系统繁忙」。
+ * 历史（这个脚本已经换过两次观察对象，别删）：
+ *   2026-10-11 的真实 bug —— 后端把 4xx 兜底成 500，前端把 axios 英文原话
+ *   （`Request failed with status code 500`）直接怼给用户。
+ *   2026-10-13 `/api/kb` 上线，观察对象从「知识库」页换到「智能问答」页
+ *   （`/chat` + `POST /api/ai/chat`），当时 chat 模块与 kb-ai 都还没建。
+ *   2026-10-26 AI 问答（SSE）也上线了，脚本"如期"第二次变红；这次不换页面，
+ *   而是把断言反过来：**该占位必须消失，接口必须不再是 404**。
  *
- * 这个场景是从一个真实 bug 来的（2026-10-11）：后端把 Spring 自带状态码的 4xx
- * 兜底成了 500，前端又把 axios 的英文原话直接显示出来，用户看到一条
- * 「Request failed with status code 500」，完全定位不到原因。
+ * 所以现在它守的是回归：谁把 `ChatView` 的「尚未实现」块加回来，或者把
+ * `/api/ai/chat` 的路由弄丢，这里会红。
  *
- * ★ 2026-10-13 换过观察对象：原来打的是「知识库」页（`/kb` + `GET /api/kb`），
- * 但 #23 已经把 `/api/kb` 实现了，那一页现在是真数据 —— 脚本于是"如期"变红
- * （3 条断言挂掉），而且**这正是它该有的表现**：里程碑推进了，观察对象就得跟着走。
- * 现在指向「智能问答」页（`/chat` + `POST /api/ai/chat`），那是目前唯一
- * 仍然"页面写好了、后端一行没有"的地方（`modules/chat`、`kb-ai` 都还没建）。
- * 等哪天 AI 问答也上线了，**这个脚本还会再红一次** —— 到时候继续换，别把它删了。
+ * 为什么用空 question 探网络层：空问题会在参数校验处返回 400 + 10001，
+ * 既证明路由存在，又不会新建会话、不往库里写消息（用真问题会造数据）。
  *
  * 跑法：
  *   node tools/verify/ui_check.cjs
  *   KB_APP=http://localhost:5173 node tools/verify/ui_check.cjs
- *   KB_ROUTE=/chat KB_ENDPOINT=/api/ai/chat node tools/verify/ui_check.cjs
  *
  * 环境变量见 tools/verify/README.md。
  */
@@ -64,14 +62,12 @@ async function main() {
     const p = await cdp.eval('location.pathname')
     check(`停在 ${ROUTE} 而不是被踢回 /login`, p === ROUTE, p)
 
-    // ================= ★ 断言集中在下面这一块 =================
     const probe = await cdp.eval(`(() => {
       const body = document.body.innerText
       return {
         hasNotImplemented: !!document.querySelector('.not-implemented'),
         hasErrorAlert: !!document.querySelector('.el-alert--error'),
         saysNotImplemented: body.includes('尚未实现'),
-        namesEndpoint: body.includes(${JSON.stringify(ENDPOINT)}),
         mentionsRawAxios: body.includes('Request failed with status code'),
         mentionsBusy: body.includes('系统繁忙'),
         alertText: (document.querySelector('.el-alert--error')?.innerText || '')
@@ -80,26 +76,28 @@ async function main() {
     })()`)
     log('\n页面探针: ' + JSON.stringify(probe, null, 2))
 
-    check('显示了「接口尚未实现」块', probe.hasNotImplemented === true)
-    check('文案里说「尚未实现」', probe.saysNotImplemented === true)
-    check(`文案里点名了是哪个接口（${ENDPOINT}）`, probe.namesEndpoint === true)
+    check('不再显示「接口尚未实现」块', probe.hasNotImplemented === false)
+    check('文案里不再出现「尚未实现」', probe.saysNotImplemented === false)
     check('没有红色错误条', probe.hasErrorAlert === false, probe.alertText)
     check('不再出现 axios 英文原话', probe.mentionsRawAxios === false,
       probe.mentionsRawAxios ? '实际红字：' + probe.alertText : '')
     check('不再出现「系统繁忙」', probe.mentionsBusy === false, probe.alertText)
 
-    // 网络层证据：页面文案说得再对，也要有证据说明"这个接口现在真的是 404"。
-    //
-    // 用页面自己那条路径打一发（同一个 token、同一个入口），而不是另起一个请求 ——
-    // 否则测的就不是"这一页依赖的接口"了。
+    // 网络层证据：空 question -> 参数校验 400 + 10001；绝不能还是 404 + 10004。
+    // 这样既证明路由在，又不会新建会话/写消息。
     const resp = await cdp.eval(`fetch(${JSON.stringify(ENDPOINT)}, {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
+        Accept: 'application/json',
         Authorization: 'Bearer ' + (sessionStorage.getItem('kb_token') || ''),
       },
-      body: JSON.stringify({ question: 'probe', topK: 1 }),
-    }).then(async (r) => ({ status: r.status, text: await r.text() }))`)
+      body: JSON.stringify({ question: '' }),
+    }).then(async (r) => ({
+      status: r.status,
+      contentType: r.headers.get('content-type') || '',
+      text: await r.text(),
+    }))`)
 
     let bodyCode = null
     try {
@@ -107,13 +105,11 @@ async function main() {
     } catch {
       /* 不是统一返回体就算了，下面按 status 判 */
     }
-    log(`\n直接打 ${ENDPOINT}: HTTP ${resp.status} code=${bodyCode}`)
+    log(`\n直接打 ${ENDPOINT}: HTTP ${resp.status} code=${bodyCode} type=${resp.contentType}`)
 
-    check(`${ENDPOINT} 返回 404（不是 500）`, resp.status === 404, String(resp.status))
-    check('业务码是 10004（资源不存在）', bodyCode === 10004, String(bodyCode))
-    // ================= ★ 断言集中块结束 =================
-
-    log('\n截图: ' + (await cdp.screenshot(path.join(SHOT_DIR, `ui-${TAG}.png`))))
+    check(`${ENDPOINT} 返回 400（不是 404）`, resp.status === 400, String(resp.status))
+    check('业务码是 10001（参数错误，不是 10004 资源不存在）',
+      bodyCode === 10001, String(bodyCode))
   } finally {
     await cdp.close()
   }
