@@ -159,6 +159,11 @@ python tools/verify/static_proxy.py --root kb-web/dist   # 反向回退用的静
 
 ## 已知环境注意事项
 
+- **Windows 控制台是 GBK，验收脚本的 `print` 不要用 ✅ / ✗ / ⚠️ 这类符号**：
+  `reconcile_index.py` 就因此在默认控制台抛 `UnicodeEncodeError: 'gbk' codec can't encode
+  character '\u2705'`，对账本身成功了却以退出码 1 结束。用 `[OK]` / `[FAIL]` / `[WARN]`
+  这类纯 ASCII 前缀；中文本身 GBK 能编码，不受影响。
+
 - `spring-boot-starter-web` 在 Spring Boot 4 中**已改名**为 `spring-boot-starter-webmvc`，不要照抄 Boot 3 的依赖。
 - MyBatis-Plus 在 Boot 4 下必须使用专用 starter：`mybatis-plus-spring-boot4-starter`。
 - JDBC URL 的 `characterEncoding` 参数要写 Java 字符集名 `UTF-8`，**不能**写 `utf8mb4`（会抛

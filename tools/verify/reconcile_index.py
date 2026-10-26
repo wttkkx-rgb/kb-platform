@@ -194,22 +194,22 @@ def report(mysql: dict, state: dict, chunks_total: int) -> bool:
               % (h["store"].get("kbs"), h["store"].get("docs"), h["store"].get("chunks")))
 
     if orphan_kb:
-        print("\n✗ 整库孤儿（库已删，切片还在）：")
+        print("\n[ORPHAN] 整库孤儿（库已删，切片还在）：")
         for kb_id, bucket in sorted(orphan_kb.items()):
             print("  - %s：%d 条切片 / %d 篇文档，%s"
                   % (kb_id, bucket["chunks"], len(bucket["docs"]), describe_kb(mysql, kb_id)))
     if orphan_doc:
-        print("\n✗ 文档孤儿（库还在，文档已删）：")
+        print("\n[ORPHAN] 文档孤儿（库还在，文档已删）：")
         for kb_id, docs in sorted(orphan_doc.items()):
             print("  - 库 %s（%s）：%d 篇"
                   % (kb_id, describe_kb(mysql, kb_id), len(docs)))
             for doc_id, count in sorted(docs.items()):
                 print("      · %d 条切片 ← %s" % (count, describe_doc(mysql, doc_id)))
     if clean:
-        print("\n✅ 一致：chunk 表里没有已删库 / 已删文档的残留。")
+        print("\n[OK] 一致：chunk 表里没有已删库 / 已删文档的残留。")
 
     if state["missing"]:
-        print("\n⚠️ 活文档没有切片（可能还在解析，也可能是空文档；不自动处理）：")
+        print("\n[WARN] 活文档没有切片（可能还在解析，也可能是空文档；不自动处理）：")
         for doc_id, kb_id, title in state["missing"][:20]:
             print("  - 《%s》%s 库 %s" % (title, doc_id, kb_id))
         if len(state["missing"]) > 20:
@@ -242,11 +242,11 @@ def apply(mysql: dict, state: dict) -> int:
     for kb_id in sorted(state["orphanKb"]):
         try:
             resp = post_purge({"kbId": kb_id})
-            print("  ✓ 清整库 %s：matchedDocs=%s deletedChunks=%s"
+            print("  [OK] 清整库 %s：matchedDocs=%s deletedChunks=%s"
                   % (kb_id, resp.get("matchedDocs"), resp.get("deletedChunks")))
         except (urllib.error.URLError, urllib.error.HTTPError, ValueError, OSError) as exc:
             failed += 1
-            print("  ✗ 清整库 %s 失败：%s" % (kb_id, exc))
+            print("  [FAIL] 清整库 %s 失败：%s" % (kb_id, exc))
 
     for kb_id, docs in sorted(state["orphanDoc"].items()):
         if kb_id in state["orphanKb"]:
@@ -254,11 +254,11 @@ def apply(mysql: dict, state: dict) -> int:
         doc_ids = sorted(docs)
         try:
             resp = post_purge({"kbId": kb_id, "docIds": doc_ids})
-            print("  ✓ 清库 %s 的 %d 篇孤儿文档：matchedDocs=%s deletedChunks=%s"
+            print("  [OK] 清库 %s 的 %d 篇孤儿文档：matchedDocs=%s deletedChunks=%s"
                   % (kb_id, len(doc_ids), resp.get("matchedDocs"), resp.get("deletedChunks")))
         except (urllib.error.URLError, urllib.error.HTTPError, ValueError, OSError) as exc:
             failed += 1
-            print("  ✗ 清库 %s 的孤儿文档失败：%s" % (kb_id, exc))
+            print("  [FAIL] 清库 %s 的孤儿文档失败：%s" % (kb_id, exc))
 
     return failed
 
@@ -297,7 +297,7 @@ def main() -> int:
         print("\n开始清理（/ai/purge）…")
         failed = apply(mysql, state)
         if failed:
-            print("\n✗ %d 次清理失败，看 kb-ai 日志后重跑本脚本（幂等）。" % failed)
+            print("\n[FAIL] %d 次清理失败，看 kb-ai 日志后重跑本脚本（幂等）。" % failed)
             return 1
 
         # 清完再读一次，用同一套分类证明真的干净了
@@ -307,7 +307,7 @@ def main() -> int:
         clean_after = report(mysql, after, sum(n for _, _, n in after_chunks))
         return 0 if clean_after else 1
     except EnvError as exc:
-        print("✗ %s" % exc)
+        print("[FAIL] %s" % exc)
         return 2
 
 
