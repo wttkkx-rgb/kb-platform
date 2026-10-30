@@ -232,6 +232,8 @@ def _deltas(response: httpx.Response) -> Iterator[str]:
       - `: ping` 之类的注释行（有些网关用来保活）；
       - `event: xxx` / `id: xxx` 等非 `data:` 字段 —— 忽略；
       - `data: [DONE]` 终止符；
+      - 显式 `finish_reason=stop` 也可正常结束；没有结束信号的 EOF 不能算成功；
+      - 长度截断、内容审核或不支持的工具调用终止必须报错，保留此前输出、不重试；
       - **一拍里塞两个事件、或者一个事件跨两次 TCP 读**（由 `iter_lines()` 负责按行切开，
         所以跨块的问题在它那一层就解决了 —— 但仍然要有一条测试钉住，因为它取决于
         httpx 的实现，而那是我们可以换掉的东西）；
@@ -239,6 +241,7 @@ def _deltas(response: httpx.Response) -> Iterator[str]:
         为一条坏帧把一次可用的回答变成失败，代价太大。
     """
     skipped = 0
+    stopped = False
     for raw in response.iter_lines():
         line = raw.strip()
         if not line or line.startswith(":"):
@@ -261,11 +264,29 @@ def _deltas(response: httpx.Response) -> Iterator[str]:
         if error:
             raise ApiError(502, "llm_upstream_error", f"上游在流内返回了错误：{str(error)[:_ERROR_SNIPPET_MAX]}")
 
+        # 某些兼容服务不发 [DONE]，但会显式发 stop；两种正常收尾均支持。
+        # length 等终止原因不能被后续的 [DONE] 掩盖，否则半句话也会记成成功。
+        choices = event.get("choices") if isinstance(event, dict) else None
+        first = choices[0] if isinstance(choices, list) and choices else None
+        reason = first.get("finish_reason") if isinstance(first, dict) else None
+        if reason is not None:
+            if reason == "stop":
+                stopped = True
+            elif reason == "length":
+                raise ApiError(502, "llm_answer_truncated", "模型回答达到输出长度限制，答案可能不完整，已保留部分内容")
+            elif reason == "content_filter":
+                raise ApiError(502, "llm_output_blocked", "模型服务因内容审核终止回答，已保留此前输出")
+            else:
+                # 不把上游任意字符串原样写进前端错误信息，也不执行模型返回的工具调用。
+                raise ApiError(502, "llm_unsupported_finish_reason", "模型返回了当前问答不支持的结束类型")
+
         for content in _contents(event):
             yield content
 
     if skipped:
         logger.warning("模型流里有 %d 个非 JSON 的 data 帧被跳过（不影响已产出的正文）", skipped)
+    if not stopped:
+        raise ApiError(502, "llm_stream_incomplete", "模型连接在正常结束标记前断开，答案可能不完整，已保留部分内容")
 
 
 def _contents(event: Any) -> Iterator[str]:
