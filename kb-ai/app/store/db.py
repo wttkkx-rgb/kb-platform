@@ -34,9 +34,10 @@ from __future__ import annotations
 import json
 import sqlite3
 import time
+from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, Sequence
+from typing import Any, Iterator, Sequence
 
 
 def segment_id_for(doc_id: str, index_version: int, chunk_index: int) -> str:
@@ -81,7 +82,8 @@ CREATE INDEX IF NOT EXISTS idx_chunk_doc   ON chunk (doc_id, index_version);
 """
 
 
-def connect(db_path: Path) -> sqlite3.Connection:
+@contextmanager
+def connect(db_path: Path) -> Iterator[sqlite3.Connection]:
     """开一个连接。
 
     每次调用开新连接、用完就关（本项目的数据量下开销可忽略），
@@ -90,12 +92,18 @@ def connect(db_path: Path) -> sqlite3.Connection:
     """
     db_path.parent.mkdir(parents=True, exist_ok=True)
     conn = sqlite3.connect(db_path, timeout=10.0)
-    conn.row_factory = sqlite3.Row
-    # WAL：**这是本模块最要紧的一行**。ingest 写库时检索仍能读，
-    # 否则每篇文档处理好的一瞬间，并发的检索请求会撞 SQLITE_BUSY。
-    conn.execute("PRAGMA journal_mode=WAL")
-    conn.execute("PRAGMA synchronous=NORMAL")
-    return conn
+    try:
+        conn.row_factory = sqlite3.Row
+        # WAL：**这是本模块最要紧的一行**。ingest 写库时检索仍能读，
+        # 否则每篇文档处理好的一瞬间，并发的检索请求会撞 SQLITE_BUSY。
+        conn.execute("PRAGMA journal_mode=WAL")
+        conn.execute("PRAGMA synchronous=NORMAL")
+        # SQLite's context manager commits/rolls back, but does not close.
+        # Keep transaction semantics and release the handle on every exit path.
+        with conn:
+            yield conn
+    finally:
+        conn.close()
 
 
 def init_schema(db_path: Path) -> None:
