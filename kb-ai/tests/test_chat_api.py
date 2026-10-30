@@ -387,11 +387,13 @@ def test_answer_that_mentions_no_context_but_cites_a_segment_is_not_a_rejection(
 
 
 def test_out_of_range_citation_marker_is_dropped(client, db_path, stub_llm):
-    """模型会编编号。为它抛错会把一次可用的回答变成失败，而少一条引用只是少一个跳转。"""
+    """不存在的引用不生成跳转，也不能把无法溯源的回答记成成功。"""
     insert_chunk(db_path, "seg-1", kb_id="5001", dept_id="1001", content="年假按工龄计算。")
     stub_llm(_StubProvider(chunks=["依据[9]是这样。"]))
     resp = client.post(_ENDPOINT, json=_payload(deptIds=["1001"]))
     assert _payload_of(resp, "citation")["citations"] == []
+    assert event_names(resp.text)[-1] == "error"
+    assert "done" not in event_names(resp.text)
 
 
 def test_provider_failure_after_deltas_emits_error_event(client, db_path, stub_llm):

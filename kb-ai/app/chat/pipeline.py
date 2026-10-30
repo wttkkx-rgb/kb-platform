@@ -84,6 +84,8 @@ SNIPPET_MAX_CHARS = 200
 
 #: 答案里引用标记的形态：`[1]`、`[12]`。
 _CITATION_MARKER = re.compile(r"\[(\d{1,3})\]")
+_NUMERIC_CITATION = re.compile(r"\[(\d+)\]")
+_PLACEHOLDER_CITATION = re.compile(r"\[\s*n\s*\]", re.IGNORECASE)
 
 #: 生成阶段的过程提示文案。写成常量以便测试直接引用（免得测试里再抄一遍字面量）。
 STAGE_TEXTS = {
@@ -179,18 +181,26 @@ def stream_events(
     # 引用在 delta **之后**发（§3.6.5 写明理由：编号要等生成完才确定）。
     answer = "".join(buffered)
     citations = _citations(answer, search_result.segments)
+    citation_error = _citation_error(answer, citations, len(search_result.segments))
 
     # 2026-10-26：qwen2.5:3b 会把"按工龄分档"的表格折叠成一句"按累计工龄计算"，
     # 用户看不到 5/7/10 天。检索和引用没有丢，丢的是**生成阶段的完整性**。
     # 与其再赌一次模型改写，不如把已引用片段里的表格行原样补在答案后：
     # 来源仍可核对，且只在"问题在问数量/标准、答案里却一个数字都没有"时触发。
-    supplement = _table_completion(answer, question, citations, search_result.segments)
+    supplement = "" if citation_error else _table_completion(answer, question, citations, search_result.segments)
     if supplement:
         answer += supplement
         yield "delta", {"text": supplement}
         citations = _citations(answer, search_result.segments)
 
     yield "citation", {"citations": citations}
+
+    if citation_error:
+        # 已输出的正文照常保留；结构不合格不能再发 done 或自动猜一个引用补上。
+        # 这里只验证编号格式与范围，不能证明原文在语义上支持结论。
+        yield "error", {"code": UPSTREAM_UNAVAILABLE_CODE, "message": citation_error}
+        logger.warning("chat 引用结构校验失败 traceId=%s", trace_id)
+        return
 
     if _is_semantic_rejection(answer, citations):
         # 臂二：召回到了东西、模型也说话了，但说的是「未找到相关依据」且没引用任何片段。
@@ -221,6 +231,21 @@ def stream_events(
         trace_id, search_result.candidates, len(search_result.segments),
         len(citations), len(answer), _elapsed_ms(started),
     )
+
+
+def _citation_error(answer: str, citations: Sequence[dict[str, Any]], segment_count: int) -> str | None:
+    """验证模型输出的引用结构；真正的无依据拒答不要求引用。"""
+    if _PLACEHOLDER_CITATION.search(answer):
+        return "模型回答含未替换的引用占位符，无法核验来源，已保留回答内容"
+    # 与引用解析共用 Unicode 数字及长度规则。先做 fullmatch，再转换有界短编号，
+    # 避免超长编号触发 int() 限制、打断整个 SSE。
+    if any(not _CITATION_MARKER.fullmatch(match.group(0))
+           or not 1 <= int(match.group(1)) <= segment_count
+           for match in _NUMERIC_CITATION.finditer(answer)):
+        return "模型回答引用了不存在的资料编号，已保留回答内容"
+    if not citations and not _is_semantic_rejection(answer, citations):
+        return "模型回答缺少可核验的引用，已保留回答内容"
+    return None
 
 
 def _is_semantic_rejection(answer: str, citations: Sequence[dict[str, Any]]) -> bool:
@@ -276,8 +301,8 @@ def _citations(answer: str, segments: Sequence[Segment]) -> list[dict[str, Any]]
     把 5 个召回片段全列成引用，会让"答案到底依据了哪一条"这件事消失；
     而引用列表的用途恰恰是让人去核对答案有没有编。
 
-    越界的编号（`[9]` 但只召回了 5 条）**安静丢弃** —— 模型偶尔会编编号，
-    为它抛错会把一次可用的回答变成失败，而少一条引用只是少一个跳转。
+    本函数不为越界编号生成跳转；生成流程另由 `_citation_error` 检查完整正文，
+    将越界引用报告为错误，避免把引用列表过滤后的结果误当成有效回答。
     """
     order: list[int] = []
     for marker in _CITATION_MARKER.finditer(answer):
