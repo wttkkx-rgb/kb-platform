@@ -299,8 +299,8 @@ onMounted(async () => {
 .title {
   margin: 0;
   color: var(--ink);
-  font-family: var(--font-display);
-  font-size: 30px;
+  font-family: var(--font-ui);
+  font-size: 28px;
   font-weight: 600;
   line-height: 1.25;
   letter-spacing: -0.01em;
@@ -314,7 +314,7 @@ onMounted(async () => {
   max-width: 66ch;
   margin: 0 0 18px;
   color: var(--ink-3);
-  font-size: 12px;
+  font-size: 13px;
   line-height: 1.8;
 }
 
@@ -322,14 +322,14 @@ onMounted(async () => {
   min-height: 240px;
 }
 
-/* 四个指标不是四张独立卡片，而是一条连续的账目 */
+/* 同一统计范围内的指标共享一个表面。 */
 .cards {
   display: grid;
   grid-template-columns: repeat(4, minmax(0, 1fr));
   overflow: hidden;
   margin-bottom: 18px;
   border: 1px solid var(--line);
-  border-radius: var(--radius);
+  border-radius: var(--radius-surface);
   background: var(--surface);
 }
 
@@ -344,7 +344,7 @@ onMounted(async () => {
 
 .card-label {
   color: var(--ink-3);
-  font-size: 11px;
+  font-size: 12px;
   font-weight: 500;
   letter-spacing: 0.04em;
 }
@@ -352,8 +352,8 @@ onMounted(async () => {
 .card-value {
   margin: 8px 0 7px;
   color: var(--ink);
-  font-family: var(--font-display);
-  font-size: 36px;
+  font-family: var(--font-ui);
+  font-size: 32px;
   font-weight: 600;
   font-variant-numeric: tabular-nums lining-nums;
   line-height: 1.1;
@@ -383,7 +383,7 @@ onMounted(async () => {
   margin-bottom: 16px;
   padding: 20px 22px;
   border: 1px solid var(--line);
-  border-radius: var(--radius);
+  border-radius: var(--radius-surface);
   background: var(--surface);
 }
 
@@ -436,13 +436,13 @@ onMounted(async () => {
 .bar {
   width: 62%;
   max-width: 22px;
-  border-radius: 1px 1px 0 0;
+  border-radius: 4px 4px 0 0;
   background: var(--pine);
   transition: background-color 0.16s ease;
 }
 
 .bar:hover {
-  background: var(--cinnabar);
+  background: var(--pine-dark);
 }
 
 .bar-day {
@@ -509,12 +509,18 @@ onMounted(async () => {
   }
 
   .cards {
-    grid-template-columns: 1fr;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
   }
 
-  .card,
-  .card:nth-child(2) {
-    border-right: 0;
+  .card {
+    padding: 18px 16px;
+  }
+
+  .card:nth-child(odd) {
+    border-right: 1px solid var(--line-soft);
+  }
+
+  .card:nth-child(-n + 2) {
     border-bottom: 1px solid var(--line-soft);
   }
 
@@ -532,7 +538,7 @@ onMounted(async () => {
   }
 
   .bar-day {
-    font-size: 8px;
+    font-size: 10px;
   }
 }
 </style>

@@ -33,6 +33,7 @@ const preview = ref(null)
 const pdfUrl = ref('')
 /** Markdown 默认渲染；切成源码看原始标记（表格/标题在源码下才看得出写错没有） */
 const showSource = ref(false)
+let previewVersion = 0
 
 /**
  * Markdown 渲染。
@@ -81,27 +82,34 @@ function sizeText(bytes) {
 }
 
 async function load() {
+  const version = ++previewVersion
+  const docId = props.doc?.id
+  const isCurrent = () => version === previewVersion && props.modelValue
+    && String(props.doc?.id) === String(docId)
   revokePdf()
   preview.value = null
   errorMessage.value = ''
   showSource.value = false
-  if (!props.doc) return
+  if (docId == null) return
 
   loading.value = true
   try {
-    const data = await docApi.preview(props.doc.id)
+    const data = await docApi.preview(docId)
+    // 用户可能已关闭预览或切到另一份引用，旧响应不能覆盖当前文档。
+    if (!isCurrent()) return
     preview.value = data
     if (data?.mode === 'pdf') {
       // 下载接口要 `responseType: 'blob'` + 手动造 URL：window.open 带不上 JWT。
-      const blob = await docApi.download(props.doc.id)
+      const blob = await docApi.download(docId)
+      if (!isCurrent()) return
       pdfUrl.value = URL.createObjectURL(blob)
     }
   } catch (e) {
     // HTTP 错误由 http.js 弹过 toast（并把后端原文补进 displayMessage），
     // 这里只把同样的文案留在弹窗里，方便用户对照着点「下载原文」。
-    errorMessage.value = e?.displayMessage || e?.message || '预览失败，请下载查看'
+    if (isCurrent()) errorMessage.value = e?.displayMessage || e?.message || '预览失败，请下载查看'
   } finally {
-    loading.value = false
+    if (isCurrent()) loading.value = false
   }
 }
 
@@ -112,21 +120,30 @@ watch(
   () => [props.modelValue, props.doc?.id],
   ([open]) => {
     if (open) load()
-    else revokePdf()
+    else {
+      ++previewVersion
+      revokePdf()
+    }
   },
 )
 
-onBeforeUnmount(revokePdf)
+onBeforeUnmount(() => {
+  ++previewVersion
+  revokePdf()
+})
 
 async function onDownload() {
   if (!props.doc || downloading.value) return
+  // 下载期间可能已切换引用；文件内容与名称都固定为点击时的文档。
+  const docId = props.doc.id
+  const fileName = preview.value?.fileName || props.doc.fileName || props.doc.title || 'download'
   downloading.value = true
   try {
-    const blob = await docApi.download(props.doc.id)
+    const blob = await docApi.download(docId)
     const url = URL.createObjectURL(blob)
     const a = document.createElement('a')
     a.href = url
-    a.download = props.doc.fileName || props.doc.title || 'download'
+    a.download = fileName
     document.body.appendChild(a)
     a.click()
     a.remove()
@@ -317,10 +334,13 @@ function openPdf() {
   align-items: center;
   gap: 8px;
   min-width: 0;
+  flex-wrap: wrap;
   padding-right: 24px;
 }
 
 .preview-title {
+  min-width: 0;
+  max-width: 100%;
   font-size: 16px;
   font-weight: 600;
   overflow: hidden;
@@ -347,6 +367,7 @@ function openPdf() {
   display: flex;
   align-items: center;
   gap: 10px;
+  flex-wrap: wrap;
   margin-bottom: 10px;
   min-height: 24px;
 }
@@ -483,6 +504,7 @@ function openPdf() {
 
 .preview-markdown :deep(pre code) {
   padding: 0;
+  border: 0;
   background: transparent;
 }
 
@@ -512,5 +534,21 @@ function openPdf() {
   border: 1px solid var(--line-soft);
   border-radius: var(--radius);
   background: var(--surface-strong);
+}
+
+@media (max-width: 640px) {
+  .preview-text,
+  .preview-markdown {
+    padding: 14px;
+    height: 54dvh;
+  }
+
+  .preview-pdf {
+    height: 58dvh;
+  }
+
+  .preview-meta {
+    width: 100%;
+  }
 }
 </style>

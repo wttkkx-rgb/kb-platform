@@ -505,11 +505,60 @@ watch(
 }
 
 .mono {
-  font-family: Consolas, Monaco, monospace;
+  font-family: var(--font-mono);
 }
 
 .foot {
   margin-top: 12px;
   line-height: 1.8;
+}
+
+@media (max-width: 640px) {
+  .grant-row {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+    gap: 10px;
+    padding-bottom: 14px;
+    margin-bottom: 14px;
+    border-bottom: 1px solid var(--line-soft);
+  }
+
+  .col-type,
+  .col-subject,
+  .col-level {
+    min-width: 0;
+    width: 100%;
+  }
+
+  .col-subject {
+    grid-column: 1 / -1;
+    grid-row: 2;
+  }
+
+  .col-type {
+    grid-column: 1;
+    grid-row: 1;
+  }
+
+  .col-level {
+    grid-column: 2;
+    grid-row: 1;
+  }
+
+  .btn-del-row {
+    grid-column: 2;
+    grid-row: 3;
+    justify-self: end;
+    margin-left: 0;
+  }
+
+  .filter-type {
+    width: 100%;
+  }
+
+  .pager {
+    justify-content: flex-start;
+    overflow-x: auto;
+  }
 }
 </style>

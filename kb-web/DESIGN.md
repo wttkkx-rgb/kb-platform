@@ -1,141 +1,239 @@
-# 视觉系统（DESIGN）
+---
+name: 企业知识库
+description: 白色工作表面、浅灰画布与绿色行动色的现代知识工作台
+colors:
+  pine: "#16734c"
+  pine-dark: "#105b3b"
+  pine-soft: "#eaf5ee"
+  paper: "#f5f7fa"
+  paper-soft: "#f7f9fb"
+  surface: "#ffffff"
+  sunken: "#e9eef2"
+  ink: "#1f2937"
+  ink-2: "#475467"
+  ink-3: "#637083"
+  line: "#e1e6ec"
+  line-soft: "#edf0f4"
+  line-strong: "#bcc6d1"
+  gold: "#8a5a12"
+  gold-soft: "#fff7e7"
+  danger: "#b73737"
+  danger-soft: "#fff1f1"
+typography:
+  headline:
+    fontFamily: "-apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC', 'Microsoft YaHei', 'Noto Sans SC', sans-serif"
+    fontSize: "32px"
+    fontWeight: 600
+    lineHeight: 1.24
+    letterSpacing: "-0.015em"
+  title:
+    fontFamily: "-apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC', 'Microsoft YaHei', 'Noto Sans SC', sans-serif"
+    fontSize: "28px"
+    fontWeight: 600
+    lineHeight: 1.25
+    letterSpacing: "-0.01em"
+  body:
+    fontFamily: "-apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC', 'Microsoft YaHei', 'Noto Sans SC', sans-serif"
+    fontSize: "14px"
+    lineHeight: 1.6
+  answer:
+    fontFamily: "-apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC', 'Microsoft YaHei', 'Noto Sans SC', sans-serif"
+    fontSize: "15px"
+    lineHeight: 1.85
+  label:
+    fontFamily: "-apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC', 'Microsoft YaHei', 'Noto Sans SC', sans-serif"
+    fontSize: "12px"
+    fontWeight: 500
+  score:
+    fontFamily: "'Cascadia Mono', 'Cascadia Code', 'SFMono-Regular', Consolas, monospace"
+    fontSize: "11px"
+rounded:
+  inline-code: "4px"
+  tag: "6px"
+  control: "8px"
+  surface: "12px"
+spacing:
+  xs: "4px"
+  sm: "8px"
+  md: "12px"
+  base: "16px"
+  lg: "24px"
+  xl: "32px"
+components:
+  button-primary:
+    backgroundColor: "{colors.pine}"
+    textColor: "{colors.surface}"
+    rounded: "{rounded.control}"
+    padding: "8px 16px"
+    height: "36px"
+  button-primary-hover:
+    backgroundColor: "{colors.pine-dark}"
+    textColor: "{colors.surface}"
+  button-secondary:
+    backgroundColor: "transparent"
+    textColor: "{colors.ink-2}"
+    rounded: "{rounded.control}"
+    padding: "8px 16px"
+    height: "36px"
+  input:
+    backgroundColor: "{colors.surface}"
+    textColor: "{colors.ink}"
+    rounded: "{rounded.control}"
+    height: "36px"
+  nav-active:
+    backgroundColor: "{colors.pine-soft}"
+    textColor: "{colors.pine}"
+    rounded: "{rounded.control}"
+    padding: "0 12px"
+    height: "42px"
+  tag-primary:
+    backgroundColor: "{colors.pine-soft}"
+    textColor: "{colors.pine}"
+    typography: "{typography.label}"
+    rounded: "{rounded.tag}"
+    padding: "0 8px"
+    height: "24px"
+  card:
+    backgroundColor: "{colors.surface}"
+    rounded: "{rounded.surface}"
+  citation:
+    backgroundColor: "{colors.surface}"
+    textColor: "{colors.pine}"
+    rounded: "{rounded.control}"
+    padding: "10px 12px"
+---
 
-> 方向：**纸本档案馆**。档案纸、墨字、深松绿、朱砂记号；用细线与排版建立层次，
-> 而不是靠阴影、渐变和圆角卡片堆“高级感”。2026-10-26 落地。
+# Design System: 企业知识库
 
-## 为什么是它
+## Overview
 
-这是一个每天要用的内部工具，不是营销页。之前的默认 Element Plus 蓝白灰
-没有错误，但也没有记忆点：换掉 logo 就像任何一个后台模板。纸本档案馆把
-“公司知识”这件事翻译成可感知的界面：像一套认真编过目的档案，安静、可查、
-有边界。它同时满足两个约束：足够克制，适合长时间阅读与表格操作；足够有
-性格，不会被一眼认成生成式模板。
+**Creative North Star: "现代知识工作台"**
 
-## 三条原则
+白色导航与工作表面放在浅灰画布上，绿色标记可执行的操作、当前位置与引用入口。界面保持明亮、清楚、克制，适合日常提问、阅读原文和表格管理。
 
-1. **纸面优先，不做仪表盘。** 背景是带一点灰绿的档案纸色，面板是更亮的纸；深度只来自
-   1px 细线与底色差，不用投影堆叠。阴影只留给真正浮起的弹层。
-2. **排版承担层级。** 页面标题用衬线（Noto Serif SC / 宋体回退），正文与
-   控件用无衬线（MiSans / Noto Sans SC / 微软雅黑回退）。数字用衬线 +
-   等宽数字。标题大、正文小，中间不靠彩色条和图标撑场。
-3. **一个行动色，一个记号色。** 深松绿 `#2d5843` 只给主操作、链接与选中；
-   朱砂 `#a8462c` 只做“记号”（品牌印、当前导航点、极少数提示），不当
-   大面积按钮色。其余全部是纸、墨、灰。
+标题与正文都使用系统无衬线字体，靠字号、字重、留白和细边框组织信息。用户已确认用这一方向替换纸本档案风；不再沿用纸色背景、深色档案栏、朱砂装饰与衬线大标题。
 
-## Token
+**Key Characteristics:**
 
-| 用途 | 值 | 说明 |
-|---|---|---|
-| 纸底 | `#e8e9e0` | 全局背景，偏灰绿的档案纸 |
-| 浅纸 | `#eff0e8` | 表头、提示带、表尾说明 |
-| 面板 | `#f7f6ee` | 表格、卡片、对话框 |
-| 亮纸 | `#fcfbf4` | 输入框、需要更亮的表面 |
-| 墨 | `#1b211d` | 标题与正文（对比 13.4:1） |
-| 次级墨 | `#495047` | 表格正文、说明（6.8:1） |
-| 弱化墨 | `#65695f` | 辅助字（4.6:1，仍过 AA） |
-| 线 | `#cbd0c2` / `#dde1d6` | 结构线 / 软分隔 |
-| 主色 | `#2d5843` | 深松绿；hover `#21422f` |
-| 记号色 | `#a8462c` | 朱砂；只做小面积 |
-| 警示 | `#7e5922` | 赭黄，不刺眼 |
-| 危险 | `#a33a2b` | 砖红，与朱砂区分 |
+- 白色工作表面与浅灰画布形成稳定层次。
+- 绿色用于行动、选中与来源入口，语义状态另有明确颜色。
+- 控件与内容表面采用两级圆角，常驻面板保持平实。
+- 回答正文优先，来源紧随其后，检索细节按需展开。
 
-形状只有一种：**2px 圆角**。按钮、输入、标签、弹窗、表格容器统一。
-没有胶囊、没有 12px 大圆角。
+本文于 2026-10-31 按 `src/styles/index.css`、`MainLayout.vue`、`ChatView.vue`、`AnswerMarkdown.vue` 与公共弹窗整理。frontmatter 是提取的 token；CSS 保留的 `paper`、`pine` 等名称不代表旧视觉方向。
 
-## 字体与级差
+## Colors
 
-```css
---font-ui: 'MiSans', 'Noto Sans SC', 'Segoe UI Variable', 'Segoe UI',
-  'Microsoft YaHei', 'PingFang SC', sans-serif;
---font-display: 'Noto Serif SC', 'STSong', 'Songti SC', 'SimSun', Georgia, serif;
---font-mono: 'Cascadia Mono', 'Cascadia Code', 'SFMono-Regular', Consolas, monospace;
-```
+调色由冷静的灰白中性色和深绿色组成，警告与危险色只表达状态。
 
-| 角色 | 字号 | 字体 |
-|---|---|---|
-| 登录主张 | 44px（≤900 32，≤560 28） | display 600 |
-| 首页问候 | 42px（≤700 32） | display 600 |
-| 页面标题 | 30px（≤700 26） | display 600 |
-| 指标数字 | 36px | display 600，tabular |
-| 区块标题 | 18–23px | display 600 |
-| 正文 | 14px / 1.6 | ui |
-| 表格正文 | 13px | ui |
-| 辅助 | 11–12px | ui |
-| 坐标/分数 | 11px | mono |
+sidecar 的 `tonalRamp` 是生成的调色板预览色阶，不是新增的运行时颜色 token。
 
-中文正文不做字距；英文与数字的微标签用 `0.12–0.18em` 字距。不使用
-`clamp()` 做随视口缩放的标题；只在断点处换字号，保证版心稳定。
+### Primary
 
-## 布局
+- **行动绿**（`pine`）：主按钮、链接、当前导航、回答标签与引用入口。
+- **深行动绿**（`pine-dark`）：主按钮和回答链接的悬停状态。
+- **浅选中绿**（`pine-soft`）：选中的导航、会话和轻量绿色状态标签。
 
-- 左侧 244px 深墨绿档案栏：品牌印 + 分组导航 + 账号。桌面常驻；
-  ≤1080px 变抽屉，顶栏出现菜单按钮。
-- 右侧 56px 细顶栏：`知识档案 / 当前页` + 日期 + 管理员标签。
-- 内容区：`max-width 1320px`，左右 40px（≤1080 22px，≤640 16px）；
-  自己滚动，路由切换回顶部。
-- 页面节奏：标题 → 一句说明 → 工具条 → 内容。说明最多两行，不写产品宣言。
-- 表格在 1366×768 的可用宽度内不横向滚动；更窄时表内滚动，不撑破页面。
+### Neutral
 
-## 组件规则
+- **画布灰**（`paper`）：内容区与全局页面背景。
+- **浅区块灰**（`paper-soft`）：表头、问题气泡、代码与说明区。
+- **工作白**（`surface`）：侧栏、顶栏、输入、正文面板与对话框。
+- **凹槽灰**（`sunken`）：进度轨道等内层底色。
+- **正文墨色**（`ink`）：标题与阅读正文；**次级文字**（`ink-2`）用于表格和说明；**辅助文字**（`ink-3`）用于元信息与占位。
+- **结构线**（`line`）、**软分隔**（`line-soft`）和**强调边框**（`line-strong`）：分别界定容器、内部行与悬停边界。
 
-- **按钮**：高 34/28/40；主按钮深松绿；次按钮透明底 + 细边；危险按钮
-  只在文字和 hover 上用砖红。链接按钮 12px，间距由容器 gap 控制。
-- **输入**：亮纸底 + 1px 线；hover 加深，focus 变松绿并带 3px 低透明度
-  外环。标签 12px/600，放在字段上方或固定宽度左列。
-- **表格**：表头浅纸、12px/600、0.03em 字距；行高靠 11px 上下 padding；
-  只保留横向分隔线；行 hover 是浅纸色；固定操作列右侧带极轻阴影。
-- **标签**：22px 高、2px 圆角、11px；语义色只用淡底 + 同色边，不用深色块。
-- **弹窗**：2px 圆角、1px 边、大而软的阴影；标题衬线 21px；body 可滚动，
-  最大高度 `calc(100vh - 96px)`；移动端最大宽度 `calc(100vw - 32px)`。
-- **空状态**：一句事实 + 一个下一步；聊天空状态给三个可点击的示例问题，
-  不画插画。
-- **加载**：遮罩是纸色半透明；不出现骨架屏假内容。
-- **消息**：toast 是纸面 + 细边，不用纯黑底。
+### 语义色
 
-## 页面备忘
+- **警告赭色**（`gold` / `gold-soft`）：警告、内容截断与依据不足的提示。
+- **危险红**（`danger` / `danger-soft`）：错误、删除操作及其交互状态。
+- 成功状态复用行动绿；信息状态复用辅助灰，不引入新的品牌强调色。
 
-| 页面 | 设计要点 |
-|---|---|
-| 登录 | 左侧深墨绿“档案封面” + 右侧纸面表单；演示账号折叠在表单下方，不抢主任务 |
-| 概览 | 问候 + 提问入口 + “我的档案”账目 + 最近知识库；没有三张等宽数字卡 |
-| 知识库 | 工具条筛选；表格无 UUID 列；表尾是权限说明，不是开发注释 |
-| 文档 | 标题即预览入口；状态标签；上传按钮按目标库写权限禁用 |
-| 统计 | 四个指标连成一条账目；柱状图深松绿，hover 朱砂；统计口径收敛成三条脚注 |
-| 问答 | 纸面输出区；问题右对齐浅纸块，回答无气泡、限 76ch；引用与召回是细线区块 |
-| AI 设置 | 一块设置纸，两段（接口/模型、Key），不是两张卡；保存条在纸外 |
-| 用户/部门 | 标题 + 一句说明；筛选条在面板内；树节点 hover 才露出“新建子部门” |
-| 系统自检 | 管理员调试页，保留 trace/JSON，但用纸面代码块和细标签收敛噪音 |
+**The Action Color Rule.** 绿色优先说明“可以做什么、当前在哪里、从哪里核对”，不铺成大面积背景。
 
-## 动效与可达性
+## Typography
 
-- 只做状态动效：hover / focus / 展开 150–220ms；不做入场动画、不做数字滚动。
-- `:focus-visible` 统一 2px 松绿外环；导航、树、链接都可键盘到达。
-- 文字对比度过 AA；弱化字不低于 4.5:1（`#65695f`）。
-- 选中文字是暖沙底 + 墨色；滚动条是细的灰绿。
-- 尊重 `prefers-reduced-motion`，全部动效降到 0.01ms。
-- 移动端：导航抽屉、表单标签改为上下、表格横向滚动，页面本身不横向溢出。
+**Display Font:** 与正文相同的系统无衬线字体。
 
-## 禁止
+**Body Font:** `font-ui`，按 frontmatter 中的系统字体栈回退，无需下载字体。
 
-- 渐变文字、玻璃拟态、装饰性模糊、彩色左边条、硬偏移阴影。
-- 标题上方的英文 eyebrow / kicker；没有信息量的章节编号。
-- 同尺寸“图标 + 标题 + 说明”卡片网格；把每个区块都装进卡片。
-- 用等宽字体当装饰；等宽只给 ID、分数、trace、代码。
-- 把后端类名、业务码、接口路径写进普通用户文案。
+**Label/Mono Font:** 普通标签仍用 `font-ui`；分数、代码与排障信息使用 `font-mono`。
 
-## 验证
+**Character:** 中文阅读与控件文字保持一致，层级来自字号与字重，不依赖宋体标题或装饰性英文标签。
 
-```powershell
-cd kb-web
-npm.cmd run build
+### Hierarchy
 
-$env:KB_APP='http://127.0.0.1/login'
-node tools/verify/ui_check.cjs   # 10
-node tools/verify/ui_401.cjs     # 10
-node tools/verify/ui_users.cjs   # 49
-node tools/verify/ui_doc.cjs     # 45
-node tools/verify/ui_ai.cjs      # 14
-```
+- **Headline**：概览问候，使用 `headline`；窄屏在页面断点处收小。
+- **Title**：共享页面标题使用 `title`；问答标题是局部变体（26px / 600 / 1.4），小屏降至 23px、22px。
+- **Body**：普通界面使用 `body`；表格正文为 13px，辅助说明多为 12–13px。
+- **Answer**：长回答使用 `answer`，阅读宽度不超过 74ch；Markdown 标题按 23 / 20 / 17 / 15px 分级。
+- **Label**：标签使用 `label`，表单标签为 13px / 600；不把低对比细字当作主要信息。
+- **Score**：检索分数使用 `score` 与等宽数字。登录主张是局部大标题（38px / 600 / 1.5），随断点降至 32px、26px。
 
-截图与 DOM 审计（临时脚本，不入库）：`.tmp/shoot.cjs`、`.tmp/audit.cjs`、
-`.tmp/check-ui.cjs`。验证尺寸：1440×1000、1366×900、390×844。
+## Layout
+
+桌面采用左导航、顶栏和独立滚动的内容区：侧栏宽 232px，顶栏高 64px，内容最大宽度 1320px。桌面内容留白为上 30px、左右 32px、下 48px；标题、说明、工具条、主体依次排列，筛选与操作允许换行。
+
+不超过 1080px 时，侧栏变为带遮罩的抽屉，顶栏出现菜单按钮，内容左右留白改为 22px。不超过 640px 时，顶栏高 60px、内容左右留白 16px，日期隐藏，表单标签改为上下排列。问答在 740px 以下让标题和操作分行；登录与概览另有局部断点，具体值见 sidecar 的断点说明。
+
+问答由顶部工具区、名称选库区、可滚动的回答面板和底部输入区组成。桌面回答面板内边距为 26px 34px 32px，小屏改为 20px 16px 26px。问题右对齐，回答左对齐；引用在正文之后，检索详情默认折叠。会话历史保留为按需弹出的面板。
+
+表格和代码在自己的容器内横向滚动，不把页面撑宽。回答流在用户靠近底部时跟随，上翻阅读时保留位置，并提供“回到最新回答”。窗口过矮时允许外层内容滚动，避免隐藏必要操作。
+
+## Elevation & Depth
+
+常驻表面主要靠白底、灰底和细线建立层次，卡片无投影。下拉、提示与对话框使用柔和阴影；“回到最新回答”按钮使用较浅的浮层阴影，以表明它悬浮于内容上。准确阴影值保存在 `.impeccable/design.json` 的 `extensions.shadows`，与 CSS 对应。
+
+**The Quiet Surface Rule.** 常驻内容面板用底色与边框分层，明显阴影留给浮层。
+
+状态过渡通常为 160ms，导航抽屉为 220ms。尊重 `prefers-reduced-motion`：停用平滑滚动，并把过渡与动画缩短到 0.01ms。
+
+## Shapes
+
+控件、导航、引用入口采用 `control` 圆角，卡片、问答面板与对话框采用 `surface` 圆角。标签使用 `tag`，回答内联代码使用 `inline-code`。边框通常为 1px；圆点仅用于导航和流式状态标记，不把所有按钮改成胶囊形。
+
+## Components
+
+### Buttons
+
+主按钮实心绿，次按钮透明底配结构线；危险按钮以红字和浅红边起步，悬停后转为实心红。默认最小高度 36px，小号 30px，大号 40px。链接按钮保留轻量文字形态，悬停增加下划线。禁用状态使用灰色，并保留禁用语义。
+
+所有可聚焦控件共享可见焦点（2px 行动绿外框，偏移 2px）；输入框同时有专属的边框反馈。
+
+### Chips
+
+状态标签高 24px，浅底、同语义文字与细边。绿色表达可读或成功，赭色表达警告，红色表达错误，灰色表达普通状态；文字必须能独立说明状态。
+
+### Cards / Containers
+
+白底、结构线和 `surface` 圆角是共同基底。Element Plus 卡片 body 默认内边距 18px；列表容器可以让表格铺满内部，不重复套盒。表头用浅区块灰，行之间只保留轻量横线，行悬停轻微变色。
+
+### Inputs / Fields
+
+输入和选择器白底，使用内描边表达边界，最小高度 36px。悬停加深边线；聚焦用行动绿内描边与浅绿阴影。错误信息贴近字段；问答输入区在容器获得焦点时变绿边，不让输入行为触发页面跳动。
+
+### Navigation
+
+白色侧栏按工作台、知识资产、管理、个人分组。导航项高 42px，默认灰字，悬停浅灰底，当前项浅绿底、绿字与右侧绿点，配合 `aria-current`。移动端通过顶栏按钮打开抽屉，遮罩可关闭导航。
+
+### 回答与引用
+
+回答使用安全 Markdown 排版，标题、列表、引用、代码和表格保持各自层级。原始 HTML 不执行，外链带独立窗口安全属性；代码和表格各自滚动。
+
+引用入口是完整可点击的白色细边按钮，含序号、文档标题，以及可用的章节和页码；悬停变为浅绿底。桌面显示“查看原文”，手机隐藏这一尾部文字以给标题留空间，整行仍可点击。缺少文档标识时禁用入口。预览复用公共对话框，加载、失败重试、文本/Markdown/PDF 与不支持类型均有对应呈现。
+
+## Do's and Don'ts
+
+### Do:
+
+- Do 使用白色工作表面、浅灰画布与绿色行动色，并复用现有 CSS token。
+- Do 让回答正文、来源入口和按需展开的检索详情保持清楚的阅读顺序。
+- Do 让键盘焦点可见，状态同时有文字反馈，小屏内容在容器内换行或滚动。
+- Do 在空状态说明当前情况并给出下一步，保留真实的加载、错误与权限反馈。
+
+### Don't:
+
+- Don't 恢复纸色背景、深色档案导航、朱砂装饰或衬线大标题。
+- Don't 用大面积强调色、常驻重阴影或多层嵌套卡片挤占阅读空间。
+- Don't 让流式增量把正在上翻阅读的用户强制带回底部。
+- Don't 把示例数据、测试截图中的耗时或模型内容当作真实业务结论。

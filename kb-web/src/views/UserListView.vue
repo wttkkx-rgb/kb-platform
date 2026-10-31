@@ -656,8 +656,8 @@ onMounted(async () => {
 .title {
   margin: 0;
   color: var(--ink);
-  font-family: var(--font-display);
-  font-size: 30px;
+  font-family: var(--font-ui);
+  font-size: 28px;
   font-weight: 600;
   line-height: 1.25;
   letter-spacing: -0.01em;
@@ -667,7 +667,7 @@ onMounted(async () => {
   max-width: 66ch;
   margin: 0 0 18px;
   color: var(--ink-3);
-  font-size: 12px;
+  font-size: 13px;
   line-height: 1.8;
 }
 
@@ -711,14 +711,14 @@ onMounted(async () => {
 .row-action-wrap:focus-visible {
   outline: 2px solid var(--pine);
   outline-offset: 2px;
-  border-radius: 2px;
+  border-radius: var(--radius);
 }
 
 .no-perm {
   max-width: 760px;
   padding: 22px 24px;
   border: 1px solid var(--line);
-  border-radius: var(--radius);
+  border-radius: var(--radius-surface);
   background: var(--surface);
   line-height: 1.9;
 }
@@ -759,7 +759,7 @@ onMounted(async () => {
   }
 
   .pager {
-    justify-content: center;
+    justify-content: flex-start;
     overflow-x: auto;
   }
 }

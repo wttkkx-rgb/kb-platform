@@ -9,11 +9,10 @@ import { useUserStore } from '@/stores/user'
  * 这一页只做员工真正用得上的三件事：
  *   1. 一行欢迎语（名字 + 角色 + 今天日期）；
  *   2. 能直接开始提问的入口；
- *   3. 我的知识档案（可访问库 / 历史会话 / AI 状态）与最近的知识库。
+ *   3. 我的知识空间（可访问库 / 历史会话 / AI 状态）与最近的知识库。
  *
  * 数据全部来自对当前登录人已经做过权限过滤的只读接口，不暴露任何管理数据。
- * 2026-10-26 视觉改版：去掉三张等宽数字卡 + 卡片式快捷入口，改成档案式的
- * 横向账目与最近清单 —— 数字仍然清楚，但不再是“模板首页”的长相。
+ * 个人内容与最近清单使用相同的白色工作表面，快捷入口保持紧凑。
  */
 const user = useUserStore()
 
@@ -79,7 +78,7 @@ onMounted(async () => {
     </header>
 
     <router-link v-if="loaded && !aiConfigured" to="/settings/ai" class="notice">
-      <span class="notice-mark" aria-hidden="true">!</span>
+      <el-icon class="notice-mark" aria-hidden="true"><InfoFilled /></el-icon>
       <span class="notice-text">
         <strong>问答模型还没有配置</strong>
         <small>配置一次即可，每个账号独立保存。</small>
@@ -101,7 +100,7 @@ onMounted(async () => {
     <div class="home-grid">
       <section class="ledger">
         <div class="section-head">
-          <h2>我的档案</h2>
+          <h2>我的知识空间</h2>
           <span class="section-note">只统计你有权访问的内容</span>
         </div>
 
@@ -205,16 +204,15 @@ onMounted(async () => {
   display: flex;
   align-items: flex-end;
   justify-content: space-between;
-  gap: 40px;
-  padding-bottom: 28px;
-  border-bottom: 1px solid var(--line);
+  gap: 32px;
+  padding-bottom: 4px;
 }
 
 .hero-copy h1 {
   margin: 0;
   color: var(--ink);
   font-family: var(--font-display);
-  font-size: 42px;
+  font-size: 32px;
   font-weight: 600;
   line-height: 1.24;
   letter-spacing: -0.015em;
@@ -222,7 +220,7 @@ onMounted(async () => {
 
 .hero-copy p {
   max-width: 56ch;
-  margin: 14px 0 0;
+  margin: 12px 0 0;
   color: var(--ink-2);
   font-size: 14px;
   line-height: 1.9;
@@ -252,7 +250,7 @@ onMounted(async () => {
 }
 
 /* ------------------------------------------------------------------ */
-/* 模型未配置的提示：一条纸带，不是警告横幅                            */
+/* 模型配置提示 */
 /* ------------------------------------------------------------------ */
 
 .notice {
@@ -262,7 +260,7 @@ onMounted(async () => {
   margin-top: 20px;
   padding: 13px 16px;
   border: 1px solid var(--line);
-  border-radius: var(--radius);
+  border-radius: var(--radius-surface);
   background: var(--surface);
   transition: border-color 0.16s ease, background-color 0.16s ease;
 }
@@ -279,12 +277,8 @@ onMounted(async () => {
   flex: none;
   width: 20px;
   height: 20px;
-  border: 1px solid #d8c39d;
-  border-radius: 50%;
   color: var(--gold);
-  font-family: var(--font-mono);
-  font-size: 11px;
-  font-weight: 600;
+  font-size: 18px;
 }
 
 .notice-text {
@@ -296,13 +290,13 @@ onMounted(async () => {
 
 .notice-text strong {
   color: var(--ink);
-  font-size: 12px;
+  font-size: 13px;
   font-weight: 600;
 }
 
 .notice-text small {
   color: var(--ink-3);
-  font-size: 11px;
+  font-size: 12px;
 }
 
 .notice-action {
@@ -325,10 +319,10 @@ onMounted(async () => {
   align-items: center;
   justify-content: space-between;
   gap: 32px;
-  margin-top: 28px;
+  margin-top: 24px;
   padding: 26px 28px;
-  border: 1px solid var(--line);
-  border-radius: var(--radius);
+  border: 1px solid #d6e7dd;
+  border-radius: var(--radius-surface);
   background: var(--surface);
 }
 
@@ -336,7 +330,7 @@ onMounted(async () => {
   margin: 0;
   color: var(--ink);
   font-family: var(--font-display);
-  font-size: 23px;
+  font-size: 22px;
   font-weight: 600;
   line-height: 1.4;
 }
@@ -344,7 +338,7 @@ onMounted(async () => {
 .ask-copy p {
   margin: 5px 0 0;
   color: var(--ink-3);
-  font-size: 12px;
+  font-size: 13px;
   line-height: 1.7;
 }
 
@@ -353,12 +347,12 @@ onMounted(async () => {
   align-items: center;
   gap: 7px;
   flex: none;
-  height: 38px;
+  height: 40px;
   padding: 0 18px;
   border: 1px solid var(--pine);
   border-radius: var(--radius);
   background: var(--pine);
-  color: #fcfbf4;
+  color: #ffffff;
   font-size: 13px;
   font-weight: 500;
   letter-spacing: 0.02em;
@@ -368,26 +362,36 @@ onMounted(async () => {
 .ask-action:hover {
   border-color: var(--pine-dark);
   background: var(--pine-dark);
-  color: #fcfbf4;
+  color: #ffffff;
 }
 
 /* ------------------------------------------------------------------ */
-/* 两栏：账目 + 最近知识库                                             */
+/* 个人内容与最近知识库 */
 /* ------------------------------------------------------------------ */
 
 .home-grid {
   display: grid;
   grid-template-columns: minmax(0, 0.9fr) minmax(0, 1.1fr);
-  gap: 48px;
-  margin-top: 40px;
+  gap: 24px;
+  margin-top: 24px;
+}
+
+.ledger,
+.recent {
+  min-width: 0;
+  padding: 22px 24px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-surface);
+  background: var(--surface);
 }
 
 .section-head {
   display: flex;
-  align-items: baseline;
+  align-items: center;
   justify-content: space-between;
-  gap: 16px;
-  padding-bottom: 10px;
+  gap: 12px;
+  flex-wrap: wrap;
+  padding-bottom: 14px;
   border-bottom: 1px solid var(--line);
 }
 
@@ -402,13 +406,13 @@ onMounted(async () => {
 
 .section-note {
   color: var(--ink-3);
-  font-size: 11px;
+  font-size: 12px;
   letter-spacing: 0.02em;
 }
 
 .section-link {
   color: var(--pine);
-  font-size: 11px;
+  font-size: 12px;
   text-underline-offset: 3px;
 }
 
@@ -448,7 +452,7 @@ onMounted(async () => {
   margin-left: 3px;
   color: var(--ink-3);
   font-family: var(--font-ui);
-  font-size: 11px;
+  font-size: 12px;
   font-weight: 400;
 }
 
@@ -521,7 +525,7 @@ onMounted(async () => {
 .recent-meta {
   grid-area: meta;
   color: var(--ink-3);
-  font-size: 11px;
+  font-size: 12px;
   letter-spacing: 0.01em;
 }
 
@@ -550,7 +554,7 @@ onMounted(async () => {
 /* ------------------------------------------------------------------ */
 
 .quick {
-  margin-top: 42px;
+  margin-top: 28px;
 }
 
 .quick-row {
@@ -579,8 +583,8 @@ onMounted(async () => {
 .quick-item .el-icon {
   flex: none;
   margin-top: 2px;
-  color: var(--ink-3);
-  font-size: 16px;
+  color: var(--pine);
+  font-size: 18px;
 }
 
 .quick-item span {
@@ -592,13 +596,13 @@ onMounted(async () => {
 
 .quick-item strong {
   color: var(--ink);
-  font-size: 12px;
+  font-size: 13px;
   font-weight: 600;
 }
 
 .quick-item small {
   color: var(--ink-3);
-  font-size: 11px;
+  font-size: 12px;
   line-height: 1.6;
 }
 
@@ -614,7 +618,7 @@ onMounted(async () => {
 @media (max-width: 1080px) {
   .home-grid {
     grid-template-columns: 1fr;
-    gap: 34px;
+    gap: 20px;
   }
 
   .quick-row {
@@ -639,7 +643,12 @@ onMounted(async () => {
   }
 
   .hero-copy h1 {
-    font-size: 32px;
+    font-size: 28px;
+  }
+
+  .ledger,
+  .recent {
+    padding: 20px;
   }
 
   .hero-meta {

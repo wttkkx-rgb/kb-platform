@@ -476,7 +476,7 @@ onMounted(async () => {
             <span :class="{ muted: !row.kbName }">{{ row.kbName || '（库已删除）' }}</span>
           </template>
         </el-table-column>
-        <el-table-column label="类型" width="60">
+        <el-table-column label="类型" width="76">
           <template #default="{ row }">
             <el-tag size="small" effect="plain">{{ row.fileType || '—' }}</el-tag>
           </template>
@@ -500,7 +500,7 @@ onMounted(async () => {
             </el-tag>
           </template>
         </el-table-column>
-        <el-table-column prop="chunkCount" label="切片" width="52" />
+        <el-table-column prop="chunkCount" label="切片" width="68" />
         <el-table-column label="上传人" width="104" show-overflow-tooltip>
           <template #default="{ row }">
             <span :class="{ muted: !row.uploadedByName }">
@@ -593,8 +593,8 @@ onMounted(async () => {
 .title {
   margin: 0;
   color: var(--ink);
-  font-family: var(--font-display);
-  font-size: 30px;
+  font-family: var(--font-ui);
+  font-size: 28px;
   font-weight: 600;
   line-height: 1.25;
   letter-spacing: -0.01em;
@@ -608,7 +608,7 @@ onMounted(async () => {
   max-width: 66ch;
   margin: 0 0 18px;
   color: var(--ink-3);
-  font-size: 12px;
+  font-size: 13px;
   line-height: 1.8;
 }
 
@@ -642,7 +642,7 @@ onMounted(async () => {
 .doc-file {
   overflow: hidden;
   margin-top: 2px;
-  font-size: 11px;
+  font-size: 12px;
   line-height: 1.5;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -691,7 +691,7 @@ onMounted(async () => {
   }
 
   .pager {
-    justify-content: center;
+    justify-content: flex-start;
     overflow-x: auto;
   }
 }

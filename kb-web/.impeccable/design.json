@@ -1,0 +1,431 @@
+{
+  "schemaVersion": 2,
+  "generatedAt": "2026-10-31T04:03:58.358Z",
+  "title": "Design System: 企业知识库",
+  "extensions": {
+    "colorMeta": {
+      "pine": {
+        "role": "primary",
+        "displayName": "行动绿",
+        "tonalRamp": [
+          "oklch(15% 0.0321 159.7)",
+          "oklch(25% 0.0759 159.7)",
+          "oklch(35% 0.1043 159.7)",
+          "oklch(45% 0.1043 159.7)",
+          "oklch(60% 0.1043 159.7)",
+          "oklch(75% 0.1043 159.7)",
+          "oklch(85% 0.0759 159.7)",
+          "oklch(95% 0.0321 159.7)"
+        ]
+      },
+      "pine-dark": {
+        "role": "primary",
+        "displayName": "深行动绿",
+        "tonalRamp": [
+          "oklch(15% 0.0321 159.4)",
+          "oklch(25% 0.0759 159.4)",
+          "oklch(35% 0.0885 159.4)",
+          "oklch(45% 0.0885 159.4)",
+          "oklch(60% 0.0885 159.4)",
+          "oklch(75% 0.0885 159.4)",
+          "oklch(85% 0.0759 159.4)",
+          "oklch(95% 0.0321 159.4)"
+        ]
+      },
+      "pine-soft": {
+        "role": "primary",
+        "displayName": "浅选中绿",
+        "tonalRamp": [
+          "oklch(15% 0.0149 158.2)",
+          "oklch(25% 0.0149 158.2)",
+          "oklch(35% 0.0149 158.2)",
+          "oklch(45% 0.0149 158.2)",
+          "oklch(60% 0.0149 158.2)",
+          "oklch(75% 0.0149 158.2)",
+          "oklch(85% 0.0149 158.2)",
+          "oklch(95% 0.0149 158.2)"
+        ]
+      },
+      "paper": {
+        "role": "neutral",
+        "displayName": "画布灰",
+        "tonalRamp": [
+          "oklch(15% 0.0045 258.3)",
+          "oklch(25% 0.0045 258.3)",
+          "oklch(35% 0.0045 258.3)",
+          "oklch(45% 0.0045 258.3)",
+          "oklch(60% 0.0045 258.3)",
+          "oklch(75% 0.0045 258.3)",
+          "oklch(85% 0.0045 258.3)",
+          "oklch(95% 0.0045 258.3)"
+        ]
+      },
+      "paper-soft": {
+        "role": "neutral",
+        "displayName": "浅区块灰",
+        "tonalRamp": [
+          "oklch(15% 0.0034 247.9)",
+          "oklch(25% 0.0034 247.9)",
+          "oklch(35% 0.0034 247.9)",
+          "oklch(45% 0.0034 247.9)",
+          "oklch(60% 0.0034 247.9)",
+          "oklch(75% 0.0034 247.9)",
+          "oklch(85% 0.0034 247.9)",
+          "oklch(95% 0.0034 247.9)"
+        ]
+      },
+      "surface": {
+        "role": "neutral",
+        "displayName": "工作白",
+        "tonalRamp": [
+          "oklch(15% 0.0000 89.9)",
+          "oklch(25% 0.0000 89.9)",
+          "oklch(35% 0.0000 89.9)",
+          "oklch(45% 0.0000 89.9)",
+          "oklch(60% 0.0000 89.9)",
+          "oklch(75% 0.0000 89.9)",
+          "oklch(85% 0.0000 89.9)",
+          "oklch(95% 0.0000 89.9)"
+        ]
+      },
+      "sunken": {
+        "role": "neutral",
+        "displayName": "凹槽灰",
+        "tonalRamp": [
+          "oklch(15% 0.0076 241.7)",
+          "oklch(25% 0.0076 241.7)",
+          "oklch(35% 0.0076 241.7)",
+          "oklch(45% 0.0076 241.7)",
+          "oklch(60% 0.0076 241.7)",
+          "oklch(75% 0.0076 241.7)",
+          "oklch(85% 0.0076 241.7)",
+          "oklch(95% 0.0076 241.7)"
+        ]
+      },
+      "ink": {
+        "role": "neutral",
+        "displayName": "正文墨色",
+        "tonalRamp": [
+          "oklch(15% 0.0296 256.8)",
+          "oklch(25% 0.0296 256.8)",
+          "oklch(35% 0.0296 256.8)",
+          "oklch(45% 0.0296 256.8)",
+          "oklch(60% 0.0296 256.8)",
+          "oklch(75% 0.0296 256.8)",
+          "oklch(85% 0.0296 256.8)",
+          "oklch(95% 0.0296 256.8)"
+        ]
+      },
+      "ink-2": {
+        "role": "neutral",
+        "displayName": "次级文字",
+        "tonalRamp": [
+          "oklch(15% 0.0321 257.8)",
+          "oklch(25% 0.0355 257.8)",
+          "oklch(35% 0.0355 257.8)",
+          "oklch(45% 0.0355 257.8)",
+          "oklch(60% 0.0355 257.8)",
+          "oklch(75% 0.0355 257.8)",
+          "oklch(85% 0.0355 257.8)",
+          "oklch(95% 0.0321 257.8)"
+        ]
+      },
+      "ink-3": {
+        "role": "neutral",
+        "displayName": "辅助文字",
+        "tonalRamp": [
+          "oklch(15% 0.0321 257.8)",
+          "oklch(25% 0.0337 257.8)",
+          "oklch(35% 0.0337 257.8)",
+          "oklch(45% 0.0337 257.8)",
+          "oklch(60% 0.0337 257.8)",
+          "oklch(75% 0.0337 257.8)",
+          "oklch(85% 0.0337 257.8)",
+          "oklch(95% 0.0321 257.8)"
+        ]
+      },
+      "line": {
+        "role": "neutral",
+        "displayName": "结构线",
+        "tonalRamp": [
+          "oklch(15% 0.0098 252.8)",
+          "oklch(25% 0.0098 252.8)",
+          "oklch(35% 0.0098 252.8)",
+          "oklch(45% 0.0098 252.8)",
+          "oklch(60% 0.0098 252.8)",
+          "oklch(75% 0.0098 252.8)",
+          "oklch(85% 0.0098 252.8)",
+          "oklch(95% 0.0098 252.8)"
+        ]
+      },
+      "line-soft": {
+        "role": "neutral",
+        "displayName": "软分隔",
+        "tonalRamp": [
+          "oklch(15% 0.0063 255.5)",
+          "oklch(25% 0.0063 255.5)",
+          "oklch(35% 0.0063 255.5)",
+          "oklch(45% 0.0063 255.5)",
+          "oklch(60% 0.0063 255.5)",
+          "oklch(75% 0.0063 255.5)",
+          "oklch(85% 0.0063 255.5)",
+          "oklch(95% 0.0063 255.5)"
+        ]
+      },
+      "line-strong": {
+        "role": "neutral",
+        "displayName": "强调边框",
+        "tonalRamp": [
+          "oklch(15% 0.0190 250.6)",
+          "oklch(25% 0.0190 250.6)",
+          "oklch(35% 0.0190 250.6)",
+          "oklch(45% 0.0190 250.6)",
+          "oklch(60% 0.0190 250.6)",
+          "oklch(75% 0.0190 250.6)",
+          "oklch(85% 0.0190 250.6)",
+          "oklch(95% 0.0190 250.6)"
+        ]
+      },
+      "gold": {
+        "role": "semantic",
+        "displayName": "警告赭色",
+        "tonalRamp": [
+          "oklch(15% 0.0321 70.8)",
+          "oklch(25% 0.0759 70.8)",
+          "oklch(35% 0.1025 70.8)",
+          "oklch(45% 0.1025 70.8)",
+          "oklch(60% 0.1025 70.8)",
+          "oklch(75% 0.1025 70.8)",
+          "oklch(85% 0.0759 70.8)",
+          "oklch(95% 0.0321 70.8)"
+        ]
+      },
+      "gold-soft": {
+        "role": "semantic",
+        "displayName": "浅警告底色",
+        "tonalRamp": [
+          "oklch(15% 0.0227 84.6)",
+          "oklch(25% 0.0227 84.6)",
+          "oklch(35% 0.0227 84.6)",
+          "oklch(45% 0.0227 84.6)",
+          "oklch(60% 0.0227 84.6)",
+          "oklch(75% 0.0227 84.6)",
+          "oklch(85% 0.0227 84.6)",
+          "oklch(95% 0.0227 84.6)"
+        ]
+      },
+      "danger": {
+        "role": "semantic",
+        "displayName": "危险红",
+        "tonalRamp": [
+          "oklch(15% 0.0321 24.8)",
+          "oklch(25% 0.0759 24.8)",
+          "oklch(35% 0.1167 24.8)",
+          "oklch(45% 0.1449 24.8)",
+          "oklch(60% 0.1525 24.8)",
+          "oklch(75% 0.1167 24.8)",
+          "oklch(85% 0.0759 24.8)",
+          "oklch(95% 0.0321 24.8)"
+        ]
+      },
+      "danger-soft": {
+        "role": "semantic",
+        "displayName": "浅危险底色",
+        "tonalRamp": [
+          "oklch(15% 0.0151 17.4)",
+          "oklch(25% 0.0151 17.4)",
+          "oklch(35% 0.0151 17.4)",
+          "oklch(45% 0.0151 17.4)",
+          "oklch(60% 0.0151 17.4)",
+          "oklch(75% 0.0151 17.4)",
+          "oklch(85% 0.0151 17.4)",
+          "oklch(95% 0.0151 17.4)"
+        ]
+      }
+    },
+    "typographyMeta": {
+      "headline": {
+        "displayName": "概览标题",
+        "purpose": "概览问候。"
+      },
+      "title": {
+        "displayName": "页面标题",
+        "purpose": "共享页面标题；问答标题保留局部响应式变体。"
+      },
+      "body": {
+        "displayName": "界面正文",
+        "purpose": "日常界面与控件。"
+      },
+      "answer": {
+        "displayName": "回答正文",
+        "purpose": "长回答及其 Markdown 内容。"
+      },
+      "label": {
+        "displayName": "标签",
+        "purpose": "轻量状态与标签。"
+      },
+      "score": {
+        "displayName": "检索分数",
+        "purpose": "检索详情中的等宽相关度。"
+      }
+    },
+    "shadows": [
+      {
+        "name": "pop",
+        "value": "0 10px 32px rgba(31, 41, 55, 0.1)",
+        "purpose": "下拉菜单、提示与弹出面板。"
+      },
+      {
+        "name": "dialog",
+        "value": "0 24px 64px rgba(31, 41, 55, 0.18)",
+        "purpose": "对话框与确认框。"
+      },
+      {
+        "name": "scroll-latest",
+        "value": "0 4px 16px rgba(31, 41, 55, 0.1)",
+        "purpose": "回答面板内的回到最新回答按钮。"
+      }
+    ],
+    "motion": [
+      {
+        "name": "state",
+        "value": "160ms ease",
+        "purpose": "按钮、输入和导航颜色状态切换。"
+      },
+      {
+        "name": "navigation-drawer",
+        "value": "220ms cubic-bezier(0.2, 0.8, 0.2, 1)",
+        "purpose": "平板和手机侧栏抽屉。"
+      },
+      {
+        "name": "reduced-motion",
+        "value": "0.01ms",
+        "purpose": "prefers-reduced-motion 下的动画与过渡；平滑滚动改为 auto。"
+      }
+    ],
+    "breakpoints": [
+      {
+        "name": "navigation",
+        "value": "1080px",
+        "purpose": "主导航变为抽屉，收紧内容留白。"
+      },
+      {
+        "name": "chat-toolbar",
+        "value": "740px",
+        "purpose": "问答标题与操作分行。"
+      },
+      {
+        "name": "mobile",
+        "value": "640px",
+        "purpose": "手机顶栏、内容留白、表单与引用布局。"
+      },
+      {
+        "name": "home",
+        "value": "700px",
+        "purpose": "概览局部布局与标题尺寸。"
+      },
+      {
+        "name": "login-tablet",
+        "value": "900px",
+        "purpose": "登录页局部布局与标题尺寸。"
+      },
+      {
+        "name": "login-mobile",
+        "value": "560px",
+        "purpose": "登录页手机布局与标题尺寸。"
+      }
+    ]
+  },
+  "components": [
+    {
+      "name": "主按钮",
+      "kind": "button",
+      "refersTo": "button-primary",
+      "description": "发送、新会话等主要行动。",
+      "html": "<button class=\"ds-primary\" type=\"button\">新会话</button>",
+      "css": ".ds-primary{min-height:36px;padding:8px 16px;border:1px solid var(--pine,#16734c);border-radius:var(--radius,8px);background:var(--pine,#16734c);color:var(--surface,#fff);font:500 14px -apple-system,BlinkMacSystemFont,'Segoe UI','PingFang SC','Microsoft YaHei','Noto Sans SC',sans-serif;letter-spacing:.01em;cursor:pointer;transition:background-color .16s ease,border-color .16s ease}.ds-primary:hover{border-color:var(--pine-dark,#105b3b);background:var(--pine-dark,#105b3b)}.ds-primary:active{background:#0c492f;border-color:#0c492f}.ds-primary:focus-visible{outline:2px solid var(--pine,#16734c);outline-offset:2px}.ds-primary:disabled{background:#f3f5f7;border-color:var(--line,#e1e6ec);color:#929baa;cursor:not-allowed}"
+    },
+    {
+      "name": "次按钮",
+      "kind": "button",
+      "refersTo": "button-secondary",
+      "description": "会话历史等次级操作。",
+      "html": "<button class=\"ds-secondary\" type=\"button\">会话历史</button>",
+      "css": ".ds-secondary{min-height:36px;padding:8px 16px;border:1px solid var(--line,#e1e6ec);border-radius:var(--radius,8px);background:transparent;color:var(--ink-2,#475467);font:500 14px -apple-system,BlinkMacSystemFont,'Segoe UI','PingFang SC','Microsoft YaHei','Noto Sans SC',sans-serif;letter-spacing:.01em;cursor:pointer;transition:color .16s ease,background-color .16s ease,border-color .16s ease}.ds-secondary:hover{background:var(--pine-soft,#eaf5ee);border-color:var(--pine,#16734c);color:var(--pine,#16734c)}.ds-secondary:active{background:var(--paper-soft,#f7f9fb);border-color:var(--pine-dark,#105b3b)}.ds-secondary:focus-visible{outline:2px solid var(--pine,#16734c);outline-offset:2px}.ds-secondary:disabled{background:#f3f5f7;border-color:var(--line,#e1e6ec);color:#929baa;cursor:not-allowed}"
+    },
+    {
+      "name": "文本输入",
+      "kind": "input",
+      "refersTo": "input",
+      "description": "白色内描边输入，与现有 Element Plus 输入框状态一致。",
+      "html": "<input class=\"ds-input\" aria-label=\"知识库名称\" placeholder=\"输入知识库名称\">",
+      "css": ".ds-input{min-height:36px;max-width:100%;padding:0 11px;border:0;border-radius:var(--radius,8px);background:var(--surface-strong,#fff);color:var(--ink,#1f2937);box-shadow:inset 0 0 0 1px var(--line,#e1e6ec);font:14px -apple-system,BlinkMacSystemFont,'Segoe UI','PingFang SC','Microsoft YaHei','Noto Sans SC',sans-serif;transition:box-shadow .16s ease,background-color .16s ease}.ds-input::placeholder{color:var(--ink-3,#637083)}.ds-input:hover{box-shadow:inset 0 0 0 1px var(--line-strong,#bcc6d1)}.ds-input:focus{box-shadow:inset 0 0 0 1px var(--pine,#16734c),0 2px 6px rgba(22,115,76,.12)}.ds-input:focus-visible{outline:2px solid var(--pine,#16734c);outline-offset:2px}.ds-input:disabled{color:#929baa;background:#f3f5f7}"
+    },
+    {
+      "name": "当前导航",
+      "kind": "nav",
+      "refersTo": "nav-active",
+      "description": "浅绿底、绿字与右侧圆点标记当前位置。",
+      "html": "<a class=\"ds-nav\" href=\"#chat\" aria-current=\"page\"><svg class=\"ds-nav-icon\" viewBox=\"0 0 24 24\" width=\"18\" height=\"18\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.6\" aria-hidden=\"true\"><path d=\"M20 11.5a7.5 7.5 0 0 1-7.5 7.5H5l-3 3V11.5A7.5 7.5 0 0 1 9.5 4h3A7.5 7.5 0 0 1 20 11.5Z\"/><path d=\"M7 10h8M7 14h5\"/></svg><span>智能问答</span><i class=\"ds-nav-dot\"></i></a>",
+      "css": ".ds-nav{display:flex;align-items:center;gap:10px;height:42px;padding:0 12px;border-radius:var(--radius,8px);background:var(--pine-soft,#eaf5ee);color:var(--pine,#16734c);font:600 14px -apple-system,BlinkMacSystemFont,'Segoe UI','PingFang SC','Microsoft YaHei','Noto Sans SC',sans-serif;text-decoration:none;transition:color .16s ease,background-color .16s ease}.ds-nav:hover{color:var(--pine,#16734c)}.ds-nav:focus-visible{outline:2px solid var(--pine,#16734c);outline-offset:2px}.ds-nav-icon{flex:none}.ds-nav-dot{width:4px;height:4px;margin-left:auto;border-radius:50%;background:var(--pine,#16734c)}"
+    },
+    {
+      "name": "绿色状态标签",
+      "kind": "chip",
+      "refersTo": "tag-primary",
+      "description": "浅绿标签表达可读或成功；示例为非交互状态文本。",
+      "html": "<span class=\"ds-tag\">全员可读</span>",
+      "css": ".ds-tag{display:inline-flex;align-items:center;height:24px;padding:0 8px;border:1px solid #c1dfce;border-radius:6px;background:var(--pine-soft,#eaf5ee);color:var(--pine,#16734c);font:500 12px -apple-system,BlinkMacSystemFont,'Segoe UI','PingFang SC','Microsoft YaHei','Noto Sans SC',sans-serif;letter-spacing:.02em}"
+    },
+    {
+      "name": "内容容器",
+      "kind": "card",
+      "refersTo": "card",
+      "description": "白色细边面板，用于列表或设置；常驻不投影。",
+      "html": "<section class=\"ds-card\"><header class=\"ds-card-head\">知识库</header><div class=\"ds-card-body\">内容与操作使用清楚的分组和留白。</div></section>",
+      "css": ".ds-card{overflow:hidden;border:1px solid var(--line,#e1e6ec);border-radius:var(--radius-surface,12px);background:var(--surface,#fff);color:var(--ink,#1f2937);font:14px/1.6 -apple-system,BlinkMacSystemFont,'Segoe UI','PingFang SC','Microsoft YaHei','Noto Sans SC',sans-serif;box-shadow:none}.ds-card-head{padding:15px 18px;border-bottom:1px solid var(--line-soft,#edf0f4);font-weight:600}.ds-card-body{padding:18px;color:var(--ink-2,#475467)}"
+    },
+    {
+      "name": "引用来源",
+      "kind": "custom",
+      "refersTo": "citation",
+      "description": "整行点击查看原文，显示标题及可用的章节、页码。",
+      "html": "<button class=\"ds-citation\" type=\"button\"><svg class=\"ds-source-icon\" viewBox=\"0 0 24 24\" width=\"16\" height=\"16\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.5\" aria-hidden=\"true\"><path d=\"M6 3h8l4 4v14H6Z\"/><path d=\"M14 3v5h4M9 12h6M9 16h6\"/></svg><span class=\"ds-source-body\"><span class=\"ds-source-title\">[1] 文档标题</span><span class=\"ds-source-meta\">章节 · 第 3 页</span></span><span class=\"ds-source-action\">查看原文</span></button>",
+      "css": ".ds-citation{display:flex;gap:9px;align-items:flex-start;width:100%;padding:10px 12px;border:1px solid var(--line,#e1e6ec);border-radius:var(--radius,8px);background:var(--surface,#fff);color:var(--pine,#16734c);font:13px/1.6 -apple-system,BlinkMacSystemFont,'Segoe UI','PingFang SC','Microsoft YaHei','Noto Sans SC',sans-serif;text-align:left;cursor:pointer}.ds-citation:hover{border-color:var(--pine,#16734c);background:var(--pine-soft,#eaf5ee)}.ds-citation:focus-visible{outline:2px solid var(--pine,#16734c);outline-offset:2px}.ds-citation:disabled{opacity:.55;cursor:not-allowed}.ds-source-icon{flex:none;margin-top:2px}.ds-source-body{flex:1;min-width:0}.ds-source-title{display:block;overflow-wrap:anywhere}.ds-source-meta{display:block;margin-top:3px;color:var(--ink-3,#637083);font-size:12px}.ds-source-action{flex:none;padding-top:1px;font-size:12px}@media(max-width:640px){.ds-citation{padding:9px;gap:7px}.ds-source-action{display:none}}"
+    }
+  ],
+  "narrative": {
+    "northStar": "现代知识工作台",
+    "overview": "白色导航与工作表面放在浅灰画布上，绿色标记可执行的操作、当前位置与引用入口。界面保持明亮、清楚、克制，适合日常提问、阅读原文和表格管理。\n\n标题与正文都使用系统无衬线字体，靠字号、字重、留白和细边框组织信息。用户已确认用这一方向替换纸本档案风；不再沿用纸色背景、深色档案栏、朱砂装饰与衬线大标题。",
+    "keyCharacteristics": [
+      "白色工作表面与浅灰画布形成稳定层次。",
+      "绿色用于行动、选中与来源入口，语义状态另有明确颜色。",
+      "控件与内容表面采用两级圆角，常驻面板保持平实。",
+      "回答正文优先，来源紧随其后，检索细节按需展开。"
+    ],
+    "rules": [
+      {
+        "name": "The Action Color Rule",
+        "body": "绿色优先说明“可以做什么、当前在哪里、从哪里核对”，不铺成大面积背景。",
+        "section": "colors"
+      },
+      {
+        "name": "The Quiet Surface Rule",
+        "body": "常驻内容面板用底色与边框分层，明显阴影留给浮层。",
+        "section": "elevation"
+      }
+    ],
+    "dos": [
+      "Do 使用白色工作表面、浅灰画布与绿色行动色，并复用现有 CSS token。",
+      "Do 让回答正文、来源入口和按需展开的检索详情保持清楚的阅读顺序。",
+      "Do 让键盘焦点可见，状态同时有文字反馈，小屏内容在容器内换行或滚动。",
+      "Do 在空状态说明当前情况并给出下一步，保留真实的加载、错误与权限反馈。"
+    ],
+    "donts": [
+      "Don't 恢复纸色背景、深色档案导航、朱砂装饰或衬线大标题。",
+      "Don't 用大面积强调色、常驻重阴影或多层嵌套卡片挤占阅读空间。",
+      "Don't 让流式增量把正在上翻阅读的用户强制带回底部。",
+      "Don't 把示例数据、测试截图中的耗时或模型内容当作真实业务结论。"
+    ]
+  }
+}

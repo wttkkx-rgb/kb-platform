@@ -222,8 +222,8 @@ const capabilityRows = computed(() => [
 .title {
   margin: 0;
   color: var(--ink);
-  font-family: var(--font-display);
-  font-size: 30px;
+  font-family: var(--font-ui);
+  font-size: 28px;
   font-weight: 600;
   line-height: 1.25;
   letter-spacing: -0.01em;
@@ -233,7 +233,7 @@ const capabilityRows = computed(() => [
   max-width: 70ch;
   margin: 0 0 18px;
   color: var(--ink-3);
-  font-size: 12px;
+  font-size: 13px;
   line-height: 1.8;
 }
 
@@ -339,7 +339,7 @@ const capabilityRows = computed(() => [
   max-width: 760px;
   padding: 22px 24px;
   border: 1px solid var(--line);
-  border-radius: var(--radius);
+  border-radius: var(--radius-surface);
   background: var(--surface);
   line-height: 1.9;
 }

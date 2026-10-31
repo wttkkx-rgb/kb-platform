@@ -455,8 +455,8 @@ const hintText = computed(() => saved.value.apiKeyHint || '')
 .title {
   margin: 0;
   color: var(--ink);
-  font-family: var(--font-display);
-  font-size: 30px;
+  font-family: var(--font-ui);
+  font-size: 28px;
   font-weight: 600;
   line-height: 1.25;
   letter-spacing: -0.01em;
@@ -466,7 +466,7 @@ const hintText = computed(() => saved.value.apiKeyHint || '')
   max-width: 66ch;
   margin: 0 0 18px;
   color: var(--ink-3);
-  font-size: 12px;
+  font-size: 13px;
   line-height: 1.8;
 }
 
@@ -477,7 +477,7 @@ const hintText = computed(() => saved.value.apiKeyHint || '')
 .settings-panel {
   overflow: hidden;
   border: 1px solid var(--line);
-  border-radius: var(--radius);
+  border-radius: var(--radius-surface);
   background: var(--surface);
 }
 
@@ -496,8 +496,8 @@ const hintText = computed(() => saved.value.apiKeyHint || '')
 .section-head h3 {
   margin: 0;
   color: var(--ink);
-  font-family: var(--font-display);
-  font-size: 19px;
+  font-family: var(--font-ui);
+  font-size: 18px;
   font-weight: 600;
   letter-spacing: 0.01em;
 }
@@ -531,7 +531,7 @@ const hintText = computed(() => saved.value.apiKeyHint || '')
   max-width: 66ch;
   margin: 4px 0 0;
   color: var(--ink-3);
-  font-size: 11px;
+  font-size: 12px;
   line-height: 1.75;
 }
 
@@ -575,7 +575,7 @@ const hintText = computed(() => saved.value.apiKeyHint || '')
 }
 
 .save-bar .muted {
-  font-size: 11px;
+  font-size: 12px;
 }
 
 .save-bar code {

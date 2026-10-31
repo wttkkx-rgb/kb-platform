@@ -98,7 +98,7 @@ async function onLogout() {
         <span class="brand-mark" aria-hidden="true">知</span>
         <span class="brand-copy">
           <strong>企业知识库</strong>
-          <small>知识档案 · 内部</small>
+          <small>内部知识工作台</small>
         </span>
       </div>
 
@@ -111,6 +111,7 @@ async function onLogout() {
             :to="item.to"
             class="nav-item"
             :class="[item.cls, { active: isActive(item.to) }]"
+            :aria-current="isActive(item.to) ? 'page' : undefined"
           >
             <el-icon class="nav-icon"><component :is="item.icon" /></el-icon>
             <span>{{ item.name }}</span>
@@ -182,7 +183,7 @@ async function onLogout() {
         </button>
 
         <div class="crumb">
-          <span class="crumb-root">知识档案</span>
+          <span class="crumb-root">企业知识库</span>
           <span class="crumb-sep" aria-hidden="true">/</span>
           <strong>{{ route.meta.title || '概览' }}</strong>
         </div>
@@ -193,7 +194,7 @@ async function onLogout() {
         <el-tag v-if="!requireAuth" size="small" type="info" effect="plain">
           未开启登录校验
         </el-tag>
-        <el-tag v-if="isAdmin" size="small" type="warning" effect="plain">KB_ADMIN</el-tag>
+        <el-tag v-if="isAdmin" size="small" type="success" effect="plain">管理员</el-tag>
       </header>
 
       <main ref="mainRef" class="layout-main">
@@ -225,21 +226,22 @@ async function onLogout() {
   display: flex;
   flex-direction: column;
   flex: none;
-  width: 244px;
+  width: 232px;
   height: 100%;
   overflow: hidden;
-  color: #cbd1c5;
-  background: #1f2a24;
-  border-right: 1px solid #2c3a30;
+  color: var(--ink-2);
+  background: var(--surface);
+  border-right: 1px solid var(--line);
 }
 
 .brand {
   display: flex;
   align-items: center;
   gap: 12px;
-  height: 88px;
-  padding: 0 22px;
-  border-bottom: 1px solid #2c3a30;
+  height: 80px;
+  flex: none;
+  padding: 0 20px;
+  border-bottom: 1px solid var(--line-soft);
 }
 
 .brand-mark {
@@ -247,12 +249,12 @@ async function onLogout() {
   align-items: center;
   justify-content: center;
   flex: none;
-  width: 34px;
-  height: 34px;
+  width: 36px;
+  height: 36px;
   border-radius: var(--radius);
-  background: var(--cinnabar);
-  color: #f8f2e6;
-  font-family: var(--font-display);
+  background: var(--pine);
+  color: #ffffff;
+  font-family: var(--font-ui);
   font-size: 19px;
   font-weight: 600;
   line-height: 1;
@@ -266,39 +268,36 @@ async function onLogout() {
 }
 
 .brand-copy strong {
-  color: #f4efe3;
-  font-family: var(--font-display);
+  color: var(--ink);
+  font-family: var(--font-ui);
   font-size: 16px;
   font-weight: 600;
-  letter-spacing: 0.02em;
   white-space: nowrap;
 }
 
 .brand-copy small {
-  color: #8f9b8e;
-  font-size: 11px;
-  letter-spacing: 0.14em;
+  color: var(--ink-3);
+  font-size: 12px;
   white-space: nowrap;
 }
 
 .rail-nav {
   flex: 1;
   min-height: 0;
-  padding: 10px 12px 20px;
+  padding: 22px 12px 20px;
   overflow-y: auto;
 }
 
 .nav-group + .nav-group {
-  margin-top: 20px;
+  margin-top: 24px;
 }
 
 .nav-label {
-  margin: 0 0 6px;
+  margin: 0 0 8px;
   padding: 0 10px;
-  color: #9faa9c;
-  font-size: 11px;
+  color: var(--ink-3);
+  font-size: 12px;
   font-weight: 500;
-  letter-spacing: 0.18em;
   line-height: 1.8;
 }
 
@@ -306,35 +305,36 @@ async function onLogout() {
   display: flex;
   align-items: center;
   gap: 10px;
-  height: 38px;
-  padding: 0 10px;
+  height: 42px;
+  margin-top: 3px;
+  padding: 0 12px;
   border-radius: var(--radius);
-  color: #c9d0c4;
-  font-size: 13px;
-  letter-spacing: 0.01em;
+  color: var(--ink-2);
+  font-size: 14px;
   transition:
     color 0.16s ease,
     background-color 0.16s ease;
 }
 
 .nav-item:hover {
-  color: #f4efe3;
-  background: #26342b;
+  color: var(--pine);
+  background: var(--paper-soft);
 }
 
 .nav-item.active {
-  color: #fcfbf4;
-  background: #2a3a2f;
+  color: var(--pine);
+  background: var(--pine-soft);
+  font-weight: 600;
 }
 
 .nav-icon {
   flex: none;
-  font-size: 16px;
-  color: #93a091;
+  font-size: 18px;
+  color: var(--ink-3);
 }
 
 .nav-item.active .nav-icon {
-  color: #d7b47e;
+  color: var(--pine);
 }
 
 .nav-dot {
@@ -346,13 +346,13 @@ async function onLogout() {
 }
 
 .nav-item.active .nav-dot {
-  background: var(--cinnabar);
+  background: var(--pine);
 }
 
 .rail-foot {
   flex: none;
   padding: 12px;
-  border-top: 1px solid #2c3a30;
+  border-top: 1px solid var(--line-soft);
 }
 
 .user {
@@ -364,14 +364,14 @@ async function onLogout() {
   border: 0;
   border-radius: var(--radius);
   background: transparent;
-  color: #d7dccf;
+  color: var(--ink-2);
   font: inherit;
   text-align: left;
   cursor: pointer;
 }
 
 .user:hover {
-  background: #26342b;
+  background: var(--paper-soft);
 }
 
 .avatar {
@@ -379,13 +379,13 @@ async function onLogout() {
   align-items: center;
   justify-content: center;
   flex: none;
-  width: 30px;
-  height: 30px;
-  border: 1px solid #465449;
+  width: 34px;
+  height: 34px;
+  border: 1px solid #d9e9df;
   border-radius: var(--radius);
-  background: #2a382f;
-  color: #e8ddc4;
-  font-family: var(--font-display);
+  background: var(--pine-soft);
+  color: var(--pine);
+  font-family: var(--font-ui);
   font-size: 15px;
   line-height: 1;
 }
@@ -400,8 +400,8 @@ async function onLogout() {
 
 .user-copy strong {
   overflow: hidden;
-  color: #f1ecdf;
-  font-size: 12px;
+  color: var(--ink);
+  font-size: 13px;
   font-weight: 500;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -409,9 +409,8 @@ async function onLogout() {
 
 .user-copy small {
   overflow: hidden;
-  color: #8f9b8e;
-  font-size: 11px;
-  letter-spacing: 0.02em;
+  color: var(--ink-3);
+  font-size: 12px;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
@@ -419,7 +418,7 @@ async function onLogout() {
 .user-caret {
   flex: none;
   font-size: 11px;
-  color: #9faa9c;
+  color: var(--ink-3);
 }
 
 .account-menu {
@@ -460,7 +459,7 @@ async function onLogout() {
 }
 
 /* ------------------------------------------------------------------ */
-/* 右侧：细顶栏 + 内容                                                 */
+/* 顶部导航与内容区 */
 /* ------------------------------------------------------------------ */
 
 .content {
@@ -477,18 +476,19 @@ async function onLogout() {
   align-items: center;
   gap: 12px;
   flex: none;
-  height: 56px;
-  padding: 0 40px;
+  height: 64px;
+  padding: 0 32px;
   border-bottom: 1px solid var(--line);
-  background: rgba(241, 236, 225, 0.92);
+  background: var(--surface);
 }
 
 .nav-toggle {
   display: none;
   align-items: center;
   justify-content: center;
-  width: 32px;
-  height: 32px;
+  width: 36px;
+  height: 36px;
+  flex: none;
   padding: 0;
   border: 1px solid var(--line);
   border-radius: var(--radius);
@@ -502,7 +502,7 @@ async function onLogout() {
   align-items: baseline;
   gap: 8px;
   min-width: 0;
-  font-size: 12px;
+  font-size: 13px;
   color: var(--ink-3);
 }
 
@@ -517,7 +517,7 @@ async function onLogout() {
 .crumb strong {
   overflow: hidden;
   color: var(--ink);
-  font-family: var(--font-display);
+  font-family: var(--font-ui);
   font-size: 14px;
   font-weight: 600;
   letter-spacing: 0.01em;
@@ -531,15 +531,14 @@ async function onLogout() {
 
 .header-date {
   color: var(--ink-3);
-  font-family: var(--font-mono);
-  font-size: 11px;
-  letter-spacing: 0.05em;
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
 }
 
 .layout-main {
   flex: 1;
   min-height: 0;
-  padding: 36px 40px 56px;
+  padding: 30px 32px 48px;
   overflow: auto;
 }
 
@@ -577,7 +576,7 @@ async function onLogout() {
     z-index: 19;
     display: block;
     border: 0;
-    background: rgba(24, 28, 24, 0.42);
+    background: var(--el-mask-color);
   }
 
   .nav-toggle {
@@ -595,7 +594,7 @@ async function onLogout() {
 
 @media (max-width: 640px) {
   .layout-header {
-    height: 52px;
+    height: 60px;
     padding: 0 16px;
     gap: 8px;
   }

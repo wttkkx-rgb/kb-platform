@@ -305,4 +305,12 @@ async function onSubmit() {
   margin-left: 10px;
   font-size: 12px;
 }
+
+@media (max-width: 640px) {
+  .hint-inline {
+    display: block;
+    width: 100%;
+    margin: 6px 0 0;
+  }
+}
 </style>

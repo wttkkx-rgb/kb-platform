@@ -352,8 +352,8 @@ onMounted(load)
 .title {
   margin: 0;
   color: var(--ink);
-  font-family: var(--font-display);
-  font-size: 30px;
+  font-family: var(--font-ui);
+  font-size: 28px;
   font-weight: 600;
   line-height: 1.25;
   letter-spacing: -0.01em;
@@ -367,7 +367,7 @@ onMounted(load)
   max-width: 66ch;
   margin: 0 0 18px;
   color: var(--ink-3);
-  font-size: 12px;
+  font-size: 13px;
   line-height: 1.8;
 }
 
@@ -428,7 +428,7 @@ onMounted(load)
   }
 
   .pager {
-    justify-content: center;
+    justify-content: flex-start;
     overflow-x: auto;
   }
 }

@@ -42,7 +42,7 @@ async function onSubmit() {
         <span class="brand-mark" aria-hidden="true">知</span>
         <div>
           <strong>企业知识库</strong>
-          <small>知识档案 · 内部系统</small>
+          <small>内部知识工作台</small>
         </div>
       </div>
 
@@ -149,21 +149,22 @@ async function onSubmit() {
 <style scoped>
 .login-page {
   display: grid;
-  grid-template-columns: minmax(420px, 1.04fr) minmax(420px, 0.96fr);
-  min-height: 100vh;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  min-height: 100dvh;
   background: var(--paper);
 }
 
 /* ------------------------------------------------------------------ */
-/* 左：档案封面                                                       */
+/* 产品说明与品牌 */
 /* ------------------------------------------------------------------ */
 
 .login-aside {
   display: flex;
   flex-direction: column;
-  padding: 44px 52px 38px;
-  color: #d6dbcf;
-  background: #1f2a24;
+  padding: 48px 56px 40px;
+  color: var(--ink-2);
+  background: var(--surface);
+  border-right: 1px solid var(--line);
 }
 
 .aside-brand {
@@ -176,12 +177,12 @@ async function onSubmit() {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: 36px;
-  height: 36px;
+  width: 40px;
+  height: 40px;
   border-radius: var(--radius);
-  background: var(--cinnabar);
-  color: #f8f2e6;
-  font-family: var(--font-display);
+  background: var(--pine);
+  color: #ffffff;
+  font-family: var(--font-ui);
   font-size: 20px;
   font-weight: 600;
   line-height: 1;
@@ -194,17 +195,15 @@ async function onSubmit() {
 }
 
 .aside-brand strong {
-  color: #f4efe3;
-  font-family: var(--font-display);
-  font-size: 16px;
+  color: var(--ink);
+  font-family: var(--font-ui);
+  font-size: 18px;
   font-weight: 600;
-  letter-spacing: 0.02em;
 }
 
 .aside-brand small {
-  color: #8f9b8e;
-  font-size: 11px;
-  letter-spacing: 0.14em;
+  color: var(--ink-3);
+  font-size: 12px;
 }
 
 .aside-main {
@@ -215,19 +214,19 @@ async function onSubmit() {
 .aside-main h1 {
   max-width: 13em;
   margin: 0;
-  color: #f4efe3;
-  font-family: var(--font-display);
-  font-size: 44px;
+  color: var(--ink);
+  font-family: var(--font-ui);
+  font-size: 38px;
   font-weight: 600;
-  line-height: 1.34;
+  line-height: 1.5;
   letter-spacing: -0.01em;
 }
 
 .aside-main p {
   max-width: 30em;
   margin: 22px 0 0;
-  color: #a9b2a5;
-  font-size: 13px;
+  color: var(--ink-3);
+  font-size: 14px;
   line-height: 1.95;
 }
 
@@ -237,7 +236,7 @@ async function onSubmit() {
   gap: 0;
   margin: 0;
   padding: 0;
-  border-top: 1px solid #35443a;
+  border-top: 1px solid var(--line);
 }
 
 .aside-index > div {
@@ -246,28 +245,27 @@ async function onSubmit() {
 
 .aside-index > div + div {
   padding-left: 18px;
-  border-left: 1px solid #35443a;
+  border-left: 1px solid var(--line);
 }
 
 .aside-index dt {
-  color: #e6dfd0;
-  font-family: var(--font-display);
-  font-size: 13px;
+  color: var(--ink);
+  font-family: var(--font-ui);
+  font-size: 14px;
   font-weight: 600;
 }
 
 .aside-index dd {
   margin: 4px 0 0;
-  color: #8f9b8e;
-  font-size: 11px;
+  color: var(--ink-3);
+  font-size: 12px;
   line-height: 1.7;
 }
 
 .aside-foot {
   margin: 26px 0 0;
-  color: #9faa9c;
-  font-size: 11px;
-  letter-spacing: 0.08em;
+  color: var(--ink-3);
+  font-size: 12px;
 }
 
 /* ------------------------------------------------------------------ */
@@ -284,7 +282,11 @@ async function onSubmit() {
 
 .login-inner {
   width: 100%;
-  max-width: 368px;
+  max-width: 440px;
+  padding: 36px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-surface);
+  background: var(--surface);
 }
 
 .panel-head {
@@ -294,8 +296,8 @@ async function onSubmit() {
 .panel-head h2 {
   margin: 0;
   color: var(--ink);
-  font-family: var(--font-display);
-  font-size: 30px;
+  font-family: var(--font-ui);
+  font-size: 28px;
   font-weight: 600;
   letter-spacing: -0.01em;
 }
@@ -341,7 +343,7 @@ async function onSubmit() {
   gap: 8px;
   margin: -4px 0 16px;
   padding: 10px 12px;
-  border: 1px solid #d5b1a9;
+  border: 1px solid #edc6c6;
   border-radius: var(--radius);
   background: var(--danger-soft);
   color: var(--danger);
@@ -367,7 +369,7 @@ async function onSubmit() {
   gap: 12px;
   margin-bottom: 0;
   color: var(--ink-3);
-  font-size: 11px;
+  font-size: 12px;
   letter-spacing: 0.02em;
   cursor: pointer;
   list-style: none;
@@ -379,8 +381,7 @@ async function onSubmit() {
 
 .demo-toggle {
   color: var(--ink-3);
-  font-size: 11px;
-  letter-spacing: 0.06em;
+  font-size: 12px;
 }
 
 .demo[open] .demo-toggle {
@@ -414,13 +415,13 @@ async function onSubmit() {
   background: transparent;
   padding: 0;
   color: var(--ink-2);
-  font-size: 11px;
+  font-size: 12px;
 }
 
 .panel-foot {
   margin: 24px 0 0;
   color: var(--ink-3);
-  font-size: 11px;
+  font-size: 12px;
   line-height: 1.7;
 }
 
@@ -435,6 +436,8 @@ async function onSubmit() {
 
   .login-aside {
     padding: 30px 28px 26px;
+    border-right: 0;
+    border-bottom: 1px solid var(--line);
   }
 
   .aside-main {
@@ -458,6 +461,8 @@ async function onSubmit() {
 @media (max-width: 560px) {
   .login-aside {
     padding: 22px 20px 20px;
+    background: var(--paper);
+    border-bottom: 0;
   }
 
   .aside-main {
@@ -465,7 +470,7 @@ async function onSubmit() {
   }
 
   .aside-main h1 {
-    font-size: 28px;
+    font-size: 26px;
     line-height: 1.4;
   }
 
@@ -475,7 +480,11 @@ async function onSubmit() {
 
   .login-panel {
     align-items: flex-start;
-    padding: 28px 20px 40px;
+    padding: 16px 16px 32px;
+  }
+
+  .login-inner {
+    padding: 24px;
   }
 
   .panel-head h2 {
