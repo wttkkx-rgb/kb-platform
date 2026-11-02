@@ -137,12 +137,15 @@ def _process_inner(req: dict, settings: Settings, trace_id: str | None) -> None:
                 doc_id, provider.name, provider.dimension, len(embedded),
             )
 
-        # 先丢掉旧切片的分词缓存，再覆盖写库 —— 顺序不能反：
-        # 反了的话，新切片（相同 segment_id，内容已变）会用上旧的分词结果。
-        bm25.invalidate(row["segment_id"] for row in rows)
         chunk_count = db.replace_document(settings.db_path, doc_id, index_version, rows)
+        # 提交成功才失效；拒绝的旧任务不能驱逐新版本缓存。
+        bm25.invalidate(row["segment_id"] for row in rows)
         logger.info("ingest 落库完成 docId=%s indexVersion=%s chunks=%d", doc_id, index_version, chunk_count)
 
+    except db.StaleIndexVersion as exc:
+        status = "FAILED"
+        error_message = "索引版本已过期，本次任务未写入"
+        logger.info("ingest 跳过旧版本 docId=%s indexVersion=%s：%s", doc_id, index_version, exc)
     except ApiError as exc:
         status = "FAILED"
         error_message = exc.message

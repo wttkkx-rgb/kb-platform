@@ -58,6 +58,7 @@ from __future__ import annotations
 import logging
 import math
 from collections import Counter, OrderedDict
+from threading import Lock
 from typing import Any, Iterable, Sequence
 
 import jieba
@@ -68,31 +69,40 @@ logger = logging.getLogger(__name__)
 
 
 class _TokenCache:
-    """segment_id → 分词结果 的 LRU 缓存。"""
+    """segment_id → (正文, 分词结果) 的 LRU 缓存，命中时核对正文快照。"""
 
     def __init__(self, max_entries: int) -> None:
         self._max = max(1, max_entries)
-        self._data: OrderedDict[str, list[str]] = OrderedDict()
+        self._data: OrderedDict[str, tuple[str, list[str]]] = OrderedDict()
+        self._lock = Lock()
 
     def get_or_compute(self, segment_id: str, text: str) -> list[str]:
-        cached = self._data.get(segment_id)
-        if cached is not None:
-            self._data.move_to_end(segment_id)
-            return cached
+        with self._lock:
+            cached = self._data.get(segment_id)
+            if cached is not None and cached[0] == text:
+                self._data.move_to_end(segment_id)
+                return cached[1]
         tokens = tokenize(text)
-        self._data[segment_id] = tokens
-        if len(self._data) > self._max:
-            self._data.popitem(last=False)
+        # 旧读快照可能在写库/失效之后才完成分词。保留正文并在命中时比较，
+        # 即使它晚到覆盖缓存，新读也不会复用旧 token；分词本身不占用缓存锁。
+        with self._lock:
+            self._data[segment_id] = (text, tokens)
+            self._data.move_to_end(segment_id)
+            if len(self._data) > self._max:
+                self._data.popitem(last=False)
         return tokens
 
     def invalidate(self, segment_id: str) -> None:
-        self._data.pop(segment_id, None)
+        with self._lock:
+            self._data.pop(segment_id, None)
 
     def clear(self) -> None:
-        self._data.clear()
+        with self._lock:
+            self._data.clear()
 
     def __len__(self) -> int:
-        return len(self._data)
+        with self._lock:
+            return len(self._data)
 
 
 # 词项缓存条数上限。按平均每片 500 字 ≈ 350 个 token 估，20000 条约几十 MB。

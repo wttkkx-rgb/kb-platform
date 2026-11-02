@@ -79,6 +79,10 @@ CREATE TABLE IF NOT EXISTS chunk (
 );
 CREATE INDEX IF NOT EXISTS idx_chunk_scope ON chunk (kb_id, dept_id);
 CREATE INDEX IF NOT EXISTS idx_chunk_doc   ON chunk (doc_id, index_version);
+CREATE TABLE IF NOT EXISTS document_index (
+    doc_id        TEXT PRIMARY KEY,
+    index_version INTEGER NOT NULL
+);
 """
 
 
@@ -109,7 +113,15 @@ def connect(db_path: Path) -> Iterator[sqlite3.Connection]:
 def init_schema(db_path: Path) -> None:
     with connect(db_path) as conn:
         conn.executescript(_SCHEMA)
+        conn.execute("BEGIN IMMEDIATE")
         _ensure_vector_column(conn)
+        # 老库从现存切片补水位；空切片/清理后仍保留已有水位，重复启动不能降级。
+        conn.execute("""
+            INSERT INTO document_index (doc_id, index_version)
+            SELECT doc_id, MAX(index_version) FROM chunk GROUP BY doc_id
+            ON CONFLICT(doc_id) DO UPDATE SET
+                index_version = MAX(document_index.index_version, excluded.index_version)
+        """)
 
 
 def _ensure_vector_column(conn: sqlite3.Connection) -> None:
@@ -122,6 +134,10 @@ def _ensure_vector_column(conn: sqlite3.Connection) -> None:
     columns = {row["name"] for row in conn.execute("PRAGMA table_info(chunk)")}
     if "vector" not in columns:
         conn.execute("ALTER TABLE chunk ADD COLUMN vector BLOB")
+
+
+class StaleIndexVersion(ValueError):
+    """旧任务不能覆盖已提交的新版本；调用方必须如实报告未写入。"""
 
 
 def replace_document(
@@ -137,9 +153,27 @@ def replace_document(
     看起来像"检索结果有重复"。删除是幂等的（先删后插，不是追加）。
 
     整个过程在一个事务里：中途失败就整体回滚，不会留下"删了旧的但新的没进去"的空档。
+    版本比较和写入持有同一个 SQLite 写锁，多 worker 不会先查到旧水位再覆盖。
+    同版本仍允许幂等重跑；空切片也推进水位，purge 不删除水位。
     """
     now = time.strftime("%Y-%m-%d %H:%M:%S")
     with connect(db_path) as conn:
+        conn.execute("BEGIN IMMEDIATE")
+        current = conn.execute(
+            "SELECT MAX(index_version) FROM ("
+            "SELECT index_version FROM document_index WHERE doc_id = ? UNION ALL "
+            "SELECT index_version FROM chunk WHERE doc_id = ?)",
+            (doc_id, doc_id),
+        ).fetchone()[0]
+        if current is not None and index_version < current:
+            raise StaleIndexVersion(
+                f"stale index version: docId={doc_id}, requested={index_version}, current={current}"
+            )
+        conn.execute(
+            "INSERT INTO document_index (doc_id, index_version) VALUES (?, ?) "
+            "ON CONFLICT(doc_id) DO UPDATE SET index_version = excluded.index_version",
+            (doc_id, index_version),
+        )
         conn.execute("DELETE FROM chunk WHERE doc_id = ?", (doc_id,))
         conn.executemany(
             """

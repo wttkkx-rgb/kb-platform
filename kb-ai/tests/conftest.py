@@ -56,6 +56,7 @@ def clean_store():
     db.init_schema(settings.db_path)
     with db.connect(settings.db_path) as conn:
         conn.execute("DELETE FROM chunk")
+        conn.execute("DELETE FROM document_index")
     bm25.clear()
     yield
 
