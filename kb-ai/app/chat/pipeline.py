@@ -233,15 +233,30 @@ def stream_events(
     )
 
 
+def _citation_prose(answer: str) -> str:
+    """按与前端同类的 Markdown 语法读取正文，代码节点不参与引用协议。"""
+    from markdown_it import MarkdownIt
+
+    blocks = []
+    for token in MarkdownIt("js-default").parse(answer):
+        if token.type != "inline":
+            continue
+        # 不拼接跨格式节点的碎片，避免将强调、代码或链接内容误组成新引用。
+        blocks.append("".join(child.content if child.type == "text" else " "
+                              for child in token.children or []))
+    return "\n".join(blocks)
+
+
 def _citation_error(answer: str, citations: Sequence[dict[str, Any]], segment_count: int) -> str | None:
     """验证模型输出的引用结构；真正的无依据拒答不要求引用。"""
-    if _PLACEHOLDER_CITATION.search(answer):
+    prose = _citation_prose(answer)
+    if _PLACEHOLDER_CITATION.search(prose):
         return "模型回答含未替换的引用占位符，无法核验来源，已保留回答内容"
     # 与引用解析共用 Unicode 数字及长度规则。先做 fullmatch，再转换有界短编号，
     # 避免超长编号触发 int() 限制、打断整个 SSE。
     if any(not _CITATION_MARKER.fullmatch(match.group(0))
            or not 1 <= int(match.group(1)) <= segment_count
-           for match in _NUMERIC_CITATION.finditer(answer)):
+           for match in _NUMERIC_CITATION.finditer(prose)):
         return "模型回答引用了不存在的资料编号，已保留回答内容"
     if not citations and not _is_semantic_rejection(answer, citations):
         return "模型回答缺少可核验的引用，已保留回答内容"
@@ -305,7 +320,7 @@ def _citations(answer: str, segments: Sequence[Segment]) -> list[dict[str, Any]]
     将越界引用报告为错误，避免把引用列表过滤后的结果误当成有效回答。
     """
     order: list[int] = []
-    for marker in _CITATION_MARKER.finditer(answer):
+    for marker in _CITATION_MARKER.finditer(_citation_prose(answer)):
         index = int(marker.group(1))
         if 1 <= index <= len(segments) and index not in order:
             order.append(index)
@@ -363,7 +378,7 @@ def _table_completion(
         return ""
     if not any(hint in question for hint in _QUANTITY_HINTS):
         return ""
-    if re.search(r"\d", _CITATION_MARKER.sub("", answer)):
+    if re.search(r"\d", _CITATION_MARKER.sub("", _citation_prose(answer))):
         return ""
 
     for citation in citations:

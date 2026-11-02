@@ -21,3 +21,6 @@ jieba>=0.42.1        # 中文分词（BM25 用）
 pymupdf>=1.24        # PDF 解析（venv 里已有）
 python-docx>=1.1     # docx 解析
 pytest>=8.0          # 测试
+
+# 与前端 Markdown 语法对齐，引用校验排除代码节点。
+markdown-it-py>=3.0,<5
