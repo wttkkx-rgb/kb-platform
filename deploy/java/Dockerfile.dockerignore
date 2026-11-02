@@ -1,0 +1,23 @@
+# 构建 context 是仓库根目录。默认拒绝全部文件，再只放行构建必需项。
+**
+!kb-java/pom.xml
+!kb-java/src/main/java/**/*.java
+!kb-java/src/main/resources/application.yml
+!kb-java/src/main/resources/mapper/**/*.xml
+!kb-java/src/main/resources/db/migration/**/*.sql
+
+# 纵深防御：即使以后扩展白名单，也不应把私有配置或运行数据送给构建器。
+**/application-local*
+**/application-secret*
+**/application-dev*
+**/.env
+**/.env.*
+**/*.pem
+**/*.key
+**/*.p12
+**/*.jks
+**/*.db
+**/*.sqlite*
+**/*.log
+**/src/test
+**/target

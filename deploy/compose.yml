@@ -1,0 +1,129 @@
+name: kb-platform
+
+x-logging: &logging
+  driver: json-file
+  options:
+    max-size: "10m"
+    max-file: "3"
+
+services:
+  volume-init:
+    image: alpine:3.22
+    user: "0:0"
+    command: ["sh", "-c", "chown 10001:10001 /var/lib/kb/storage /var/lib/kb/uploads /var/lib/kb/ai"]
+    volumes:
+      - documents:/var/lib/kb/storage
+      - uploads:/var/lib/kb/uploads
+      - ai-data:/var/lib/kb/ai
+    logging: *logging
+
+  mysql:
+    image: mysql:8.4
+    restart: unless-stopped
+    environment:
+      MYSQL_DATABASE: kb_platform
+      MYSQL_USER: kb
+      MYSQL_PASSWORD: ${MYSQL_PASSWORD:?Run python deploy/init_env.py first}
+      MYSQL_ROOT_PASSWORD: ${MYSQL_ROOT_PASSWORD:?Run python deploy/init_env.py first}
+    command: ["--character-set-server=utf8mb4", "--collation-server=utf8mb4_0900_ai_ci"]
+    volumes:
+      - mysql-data:/var/lib/mysql
+    healthcheck:
+      test: ["CMD-SHELL", "MYSQL_PWD=\"$$MYSQL_PASSWORD\" mysql --protocol=TCP -h 127.0.0.1 -u kb -D kb_platform -Nse 'SELECT 1' >/dev/null"]
+      interval: 10s
+      timeout: 5s
+      retries: 20
+      start_period: 60s
+    logging: *logging
+
+  ai:
+    build:
+      context: ..
+      dockerfile: deploy/ai/Dockerfile
+    restart: unless-stopped
+    environment:
+      KB_AI_DATA_DIR: /var/lib/kb/ai
+      KB_AI_JAVA_BASE_URL: http://java:8081
+      KB_AI_INTERNAL_TOKEN: ${KB_INTERNAL_TOKEN:?Run python deploy/init_env.py first}
+      KB_AI_EMBEDDING_PROVIDER: ${KB_AI_EMBEDDING_PROVIDER:-none}
+      KB_AI_EMBEDDING_MODEL: ${KB_AI_EMBEDDING_MODEL:-}
+      KB_AI_EMBEDDING_BASE_URL: ${KB_AI_EMBEDDING_BASE_URL:-}
+      KB_AI_EMBEDDING_API_KEY: ${KB_AI_EMBEDDING_API_KEY:-}
+      KB_AI_LLM_PROVIDER: ${KB_AI_LLM_PROVIDER:-none}
+      KB_AI_LLM_MODEL: ${KB_AI_LLM_MODEL:-}
+      KB_AI_LLM_BASE_URL: ${KB_AI_LLM_BASE_URL:-}
+      KB_AI_LLM_API_KEY: ${KB_AI_LLM_API_KEY:-}
+    volumes:
+      - documents:/var/lib/kb/storage:ro
+      - ai-data:/var/lib/kb/ai
+    depends_on:
+      volume-init:
+        condition: service_completed_successfully
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/health', timeout=3).close()"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+      start_period: 30s
+    read_only: true
+    tmpfs: [/tmp]
+    security_opt: ["no-new-privileges:true"]
+    logging: *logging
+
+  java:
+    build:
+      context: ..
+      dockerfile: deploy/java/Dockerfile
+    restart: unless-stopped
+    environment:
+      SPRING_PROFILES_ACTIVE: prod
+      SPRING_CONFIG_ADDITIONAL_LOCATION: file:/app/config/
+      MYSQL_PASSWORD: ${MYSQL_PASSWORD:?Run python deploy/init_env.py first}
+      KB_JWT_SECRET: ${KB_JWT_SECRET:?Run python deploy/init_env.py first}
+      KB_INTERNAL_TOKEN: ${KB_INTERNAL_TOKEN:?Run python deploy/init_env.py first}
+      KB_AI_CRYPTO_KEY: ${KB_AI_CRYPTO_KEY:?Run python deploy/init_env.py first}
+      JAVA_TOOL_OPTIONS: -XX:MaxRAMPercentage=65.0
+    volumes:
+      - ./application-prod.yml:/app/config/application-prod.yml:ro
+      - documents:/var/lib/kb/storage
+      - uploads:/var/lib/kb/uploads
+    depends_on:
+      mysql:
+        condition: service_healthy
+      ai:
+        condition: service_healthy
+      volume-init:
+        condition: service_completed_successfully
+    healthcheck:
+      test: ["CMD", "curl", "--fail", "--silent", "--max-time", "4", "http://127.0.0.1:8081/actuator/health"]
+      interval: 15s
+      timeout: 5s
+      retries: 20
+      start_period: 60s
+    read_only: true
+    tmpfs: [/tmp]
+    security_opt: ["no-new-privileges:true"]
+    logging: *logging
+
+  web:
+    build:
+      context: ..
+      dockerfile: deploy/web/Dockerfile
+    restart: unless-stopped
+    ports:
+      - "${KB_BIND_ADDRESS:-127.0.0.1}:${KB_HTTP_PORT:-18080}:8080"
+    depends_on:
+      java:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "wget", "--quiet", "--spider", "http://127.0.0.1:8080/api/health"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+    logging: *logging
+
+volumes:
+  mysql-data:
+  documents:
+  uploads:
+  ai-data:

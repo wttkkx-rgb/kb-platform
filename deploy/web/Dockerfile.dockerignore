@@ -1,0 +1,11 @@
+**
+!kb-web/package.json
+!kb-web/package-lock.json
+!kb-web/index.html
+!kb-web/vite.config.js
+!kb-web/src/**
+!deploy/nginx.conf
+**/.env
+**/.env.*
+**/*.pem
+**/*.key

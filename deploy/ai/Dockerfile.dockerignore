@@ -1,0 +1,18 @@
+# 构建 context 是仓库根目录，只接收依赖清单与 Python 源码。
+**
+!kb-ai/requirements.txt
+!kb-ai/app/**/*.py
+
+**/__pycache__
+**/*.pyc
+**/.env
+**/.env.*
+**/application-local*
+**/application-secret*
+**/*.pem
+**/*.key
+**/*.p12
+**/*.jks
+**/*.db
+**/*.sqlite*
+**/*.log
