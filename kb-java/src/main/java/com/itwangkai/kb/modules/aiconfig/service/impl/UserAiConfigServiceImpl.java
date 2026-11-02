@@ -14,6 +14,7 @@ import com.itwangkai.kb.modules.aiconfig.dto.AiConfigVO;
 import com.itwangkai.kb.modules.aiconfig.entity.UserAiConfig;
 import com.itwangkai.kb.modules.aiconfig.mapper.UserAiConfigMapper;
 import com.itwangkai.kb.modules.aiconfig.probe.AiEndpointProbe;
+import com.itwangkai.kb.modules.aiconfig.policy.AiEndpointPolicy;
 import com.itwangkai.kb.modules.aiconfig.service.UserAiConfigService;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
@@ -47,6 +48,7 @@ public class UserAiConfigServiceImpl implements UserAiConfigService {
     private final UserAiConfigMapper mapper;
     private final ApiKeyCipher cipher;
     private final AiEndpointProbe probe;
+    private final AiEndpointPolicy endpointPolicy;
 
     @Override
     public AiConfigVO get() {
@@ -68,7 +70,7 @@ public class UserAiConfigServiceImpl implements UserAiConfigService {
     @Override
     public void save(AiConfigSaveReq req) {
         long userId = UserContext.currentUserId();
-        String baseUrl = normalizeBaseUrl(req.getBaseUrl());
+        String baseUrl = endpointPolicy.normalizeAndValidate(req.getBaseUrl());
 
         UserAiConfig row = findByUserId(userId);
         boolean insert = row == null;
@@ -126,9 +128,9 @@ public class UserAiConfigServiceImpl implements UserAiConfigService {
         // ---- 地址：请求体优先（支持"还没保存就先测"），否则回落到库里已保存的 ----
         String baseUrl;
         if (StringUtils.hasText(req.getBaseUrl())) {
-            baseUrl = normalizeBaseUrl(req.getBaseUrl());
+            baseUrl = endpointPolicy.normalizeAndValidate(req.getBaseUrl());
         } else if (row != null && StringUtils.hasText(row.getBaseUrl())) {
-            baseUrl = row.getBaseUrl();
+            baseUrl = endpointPolicy.normalizeAndValidate(row.getBaseUrl());
         } else {
             throw new BizException(ResultCode.AI_NOT_CONFIGURED,
                     "还没配置 API 地址，请先填写 baseUrl 再测试");
@@ -161,8 +163,9 @@ public class UserAiConfigServiceImpl implements UserAiConfigService {
         }
         // 解密只在"真有密文"时才做。允许 baseUrl + model 而没 Key（本地推理服务就是这种），
         // 所以不能因为 apiKeyCipher 为空就整份作废
+        String baseUrl = endpointPolicy.normalizeAndValidate(row.getBaseUrl());
         String plainKey = StringUtils.hasText(row.getApiKeyCipher()) ? decryptOrThrow(row, userId) : "";
-        AiCredential credential = AiCredential.of(plainKey, row.getBaseUrl(), row.getChatModel());
+        AiCredential credential = AiCredential.of(plainKey, baseUrl, row.getChatModel());
         // 日志走 AiCredential#toString（只有 baseUrl / model / "有 Key"），不打 Key 的任何片段 ——
         // 连打码值都不打：要认"是哪一把"看 api_key_hint，那是专门为展示生成的
         log.debug("取凭据 userId={} {}", userId, credential);
@@ -195,36 +198,6 @@ public class UserAiConfigServiceImpl implements UserAiConfigService {
                 .set(UserAiConfig::getChatModel, row.getChatModel())
                 .set(UserAiConfig::getApiKeyCipher, row.getApiKeyCipher())
                 .set(UserAiConfig::getApiKeyHint, row.getApiKeyHint()));
-    }
-
-    /**
-     * 规整 baseUrl：去首尾空白、**去掉尾部斜杠**。
-     *
-     * <p>为什么要去尾斜杠：探测时拼的是 {@code baseUrl + "/models"}，
-     * 用户填 {@code https://api.x.com/v1/} 会拼成 {@code .../v1//models}。
-     * 有些网关宽容，有些直接 404 —— 而 404 会被解释成"这个地址没有模型列表接口"，
-     * 用户于是去质疑自己的 Key 或地址，实际只是多了一个斜杠。
-     * 在这里归一，下游（包括将来写给 kb-ai 的地址）就都是同一个形状。
-     *
-     * <p>反复去尾斜杠是刻意的：{@code .../v1//} 也要能收敛到 {@code .../v1}。
-     * 同时校验 scheme 与"去完之后还剩东西"——{@code "http://"} 这种值能过
-     * {@code @Pattern}（它就是 {@code https?://} 后面跟着至少一个字符的斜杠），
-     * 但去完斜杠就只剩 scheme 了，必须拦掉，否则 {@code URI.create("http://")} 会在
-     * 更深的地方抛一个与"你少填了主机名"毫无关系的异常。
-     */
-    private static String normalizeBaseUrl(String raw) {
-        String value = raw.trim();
-        while (value.endsWith("/")) {
-            value = value.substring(0, value.length() - 1);
-        }
-        if (!value.startsWith("http://") && !value.startsWith("https://")) {
-            throw new BizException(ResultCode.PARAM_INVALID, "baseUrl 必须以 http:// 或 https:// 开头");
-        }
-        String afterScheme = value.substring(value.indexOf("://") + 3);
-        if (afterScheme.isBlank()) {
-            throw new BizException(ResultCode.PARAM_INVALID, "baseUrl 缺少主机名，例如 https://api.deepseek.com/v1");
-        }
-        return value;
     }
 
     /**

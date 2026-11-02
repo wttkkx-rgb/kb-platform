@@ -1,6 +1,15 @@
 package com.itwangkai.kb.modules.aiconfig;
 
 import com.itwangkai.kb.security.TestHttp;
+import com.itwangkai.kb.config.properties.AiProperties;
+import com.itwangkai.kb.modules.aiconfig.policy.AiEndpointPolicy;
+import org.springframework.boot.test.context.TestConfiguration;
+import org.springframework.context.annotation.Bean;
+import org.springframework.context.annotation.Primary;
+import org.springframework.context.annotation.Import;
+import java.util.Set;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.function.Function;
 import com.itwangkai.kb.support.StubHttpServer;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
@@ -47,8 +56,38 @@ import static org.assertj.core.api.Assertions.assertThat;
  */
 @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT)
 @ActiveProfiles("kbdemo")
+@Import(UserAiConfigWebTest.FixtureEndpointConfig.class)
 @DisplayName("/api/user/ai-config：归属、凭据回显、不落明文、测试连接")
 class UserAiConfigWebTest {
+
+    // 只在本测试上下文批准夹具地址，生产白名单不会放行任意本地端口。
+    private static final Set<String> APPROVED_FIXTURES = ConcurrentHashMap.newKeySet();
+    static {
+        APPROVED_FIXTURES.addAll(List.of("https://api.zhangsan.example/v1", "https://api.x.example/v1",
+                "https://api.x.example/v2", "https://api.y.example/v1", "https://saved.example/v1"));
+    }
+
+    @TestConfiguration(proxyBeanMethods = false)
+    static class FixtureEndpointConfig {
+        @Bean @Primary
+        AiEndpointPolicy fixtureEndpointPolicy(AiProperties properties) {
+            return new AiEndpointPolicy(properties) {
+                @Override public String normalizeAndValidate(String raw) {
+                    AiProperties fixtures = new AiProperties();
+                    fixtures.setAllowedModelBaseUrls(new ArrayList<>(APPROVED_FIXTURES));
+                    return new AiEndpointPolicy(fixtures).normalizeAndValidate(raw);
+                }
+            };
+        }
+    }
+
+    private static StubHttpServer fixtureStub(Function<StubHttpServer.Request, StubHttpServer.Answer> responder)
+            throws java.io.IOException {
+        StubHttpServer stub = StubHttpServer.start(responder);
+        APPROVED_FIXTURES.add(stub.baseUrl());
+        return stub;
+    }
+
 
     private static final String PASSWORD = "admin123456";
     private static final String PATH = "/api/user/ai-config";
@@ -326,7 +365,7 @@ class UserAiConfigWebTest {
     @Test
     @DisplayName("★ 先测再存：还没保存也能测，且把模型列表带回来（去重保序）")
     void probeWorksBeforeSaving() throws Exception {
-        try (StubHttpServer stub = StubHttpServer.start(request -> StubHttpServer.Answer.json(
+        try (StubHttpServer stub = fixtureStub(request -> StubHttpServer.Answer.json(
                 "{\"data\":[{\"id\":\"b-model\"},{\"id\":\"a-model\"},{\"id\":\"b-model\"}]}"))) {
 
             TestHttp.Resp resp = http.postJson(PATH + "/test",
@@ -353,7 +392,7 @@ class UserAiConfigWebTest {
     @Test
     @DisplayName("★ 不带请求体直接测 → 用库里已保存的那份；密文解出来就是原文")
     void probeFallsBackToSavedConfig() throws Exception {
-        try (StubHttpServer stub = StubHttpServer.start(request -> StubHttpServer.Answer.json(
+        try (StubHttpServer stub = fixtureStub(request -> StubHttpServer.Answer.json(
                 "{\"data\":[{\"id\":\"deepseek-chat\"}]}"))) {
             assertCode(save(url(stub.baseUrl(), KEY_A, "deepseek-chat"), zhangsan), 200, 0);
 
@@ -396,7 +435,7 @@ class UserAiConfigWebTest {
     void fallbackIsPerField() throws Exception {
         // 用户改完 provider、地址早就存好了，只想拿一把新 Key 试一下。这时前端不该
         // （也无法）把地址再拼一遍，"只补 Key、地址沿用库里那份"是必须成立的组合。
-        try (StubHttpServer stub = StubHttpServer.start(request -> StubHttpServer.Answer.json(
+        try (StubHttpServer stub = fixtureStub(request -> StubHttpServer.Answer.json(
                 "{\"data\":[{\"id\":\"m-from-stub\"}]}"))) {
             assertCode(save("{\"provider\":\"custom\",\"baseUrl\":\"" + stub.baseUrl() + "\"}", zhangsan), 200, 0);
 
@@ -415,7 +454,7 @@ class UserAiConfigWebTest {
         // OpenAI 的经典文案就是这种形状：把 Key 的前缀后缀带回来。
         String upstream = "{\"error\":{\"message\":\"Incorrect API key provided: " + KEY_A
                 + ". You can find your API key at ...\"}}";
-        try (StubHttpServer stub = StubHttpServer.start(
+        try (StubHttpServer stub = fixtureStub(
                 request -> new StubHttpServer.Answer(401, "application/json;charset=UTF-8", upstream, 0L))) {
 
             TestHttp.Resp resp = http.postJson(PATH + "/test",
@@ -434,14 +473,14 @@ class UserAiConfigWebTest {
     void missingModelListEndpointIsDistinctFromBadCredential() throws Exception {
         // 这条码是刻意与 40004 分开的：404 说明"地址不对"，用户该去改 baseUrl；
         // 都归到"凭据无效"会让他去换一把本来没问题的 Key。
-        try (StubHttpServer stub = StubHttpServer.start(request -> StubHttpServer.Answer.status(404))) {
+        try (StubHttpServer stub = fixtureStub(request -> StubHttpServer.Answer.status(404))) {
             assertCode(probeStub(stub, zhangsan), 200, 40005);
         }
-        try (StubHttpServer stub = StubHttpServer.start(request -> StubHttpServer.Answer.status(405))) {
+        try (StubHttpServer stub = fixtureStub(request -> StubHttpServer.Answer.status(405))) {
             assertCode(probeStub(stub, zhangsan), 200, 40005);
         }
         // 3xx 也走这条：不跟随重定向（跟随会把 Authorization 头带到另一个主机上）
-        try (StubHttpServer stub = StubHttpServer.start(request -> StubHttpServer.Answer.status(302))) {
+        try (StubHttpServer stub = fixtureStub(request -> StubHttpServer.Answer.status(302))) {
             TestHttp.Resp resp = probeStub(stub, zhangsan);
             assertCode(resp, 200, 40005);
             assertThat(resp.body()).contains("跳转");
@@ -451,12 +490,12 @@ class UserAiConfigWebTest {
     @Test
     @DisplayName("上游 5xx / 429 → 40002（服务暂不可用），文案里带原始状态码")
     void upstreamErrorsBecomeUnavailable() throws Exception {
-        try (StubHttpServer stub = StubHttpServer.start(request -> StubHttpServer.Answer.status(500))) {
+        try (StubHttpServer stub = fixtureStub(request -> StubHttpServer.Answer.status(500))) {
             TestHttp.Resp resp = probeStub(stub, zhangsan);
             assertCode(resp, 200, 40002);
             assertThat(resp.body()).contains("500");
         }
-        try (StubHttpServer stub = StubHttpServer.start(request -> StubHttpServer.Answer.status(429))) {
+        try (StubHttpServer stub = fixtureStub(request -> StubHttpServer.Answer.status(429))) {
             assertCode(probeStub(stub, zhangsan), 200, 40002);
         }
     }
@@ -466,7 +505,7 @@ class UserAiConfigWebTest {
     void connectionRefusedBecomesUnavailable() throws Exception {
         // 起一个桩拿端口，立刻关掉 —— 这个端口此刻确定没人听
         String deadUrl;
-        try (StubHttpServer stub = StubHttpServer.start(request -> StubHttpServer.Answer.json("{}"))) {
+        try (StubHttpServer stub = fixtureStub(request -> StubHttpServer.Answer.json("{}"))) {
             deadUrl = stub.baseUrl();
         }
 
@@ -483,7 +522,7 @@ class UserAiConfigWebTest {
     void successfulProbeWithoutModelListStillSucceeds() throws Exception {
         // HTTP 200 已经证明凭据是对的。这时候因为解析不出模型名就报失败，
         // 会把一个可用的配置说成不可用 —— 用户会去换 Key，越换越远。
-        try (StubHttpServer stub = StubHttpServer.start(
+        try (StubHttpServer stub = fixtureStub(
                 request -> StubHttpServer.Answer.json("{\"unexpected\":\"shape\"}"))) {
 
             TestHttp.Resp resp = probeStub(stub, zhangsan);
@@ -498,7 +537,7 @@ class UserAiConfigWebTest {
     @Test
     @DisplayName("探测只改自己那一行：请求体里的地址不回写数据库")
     void probeDoesNotWriteAnything() throws Exception {
-        try (StubHttpServer stub = StubHttpServer.start(request -> StubHttpServer.Answer.json("{\"data\":[]}"))) {
+        try (StubHttpServer stub = fixtureStub(request -> StubHttpServer.Answer.json("{\"data\":[]}"))) {
             assertCode(save("{\"provider\":\"custom\",\"baseUrl\":\"https://saved.example/v1\","
                     + "\"apiKey\":\"" + KEY_A + "\"}", zhangsan), 200, 0);
 

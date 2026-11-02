@@ -167,6 +167,9 @@ class ChatStreamApiWebTest {
     @DynamicPropertySource
     static void aiBaseUrl(DynamicPropertyRegistry registry) {
         registry.add("kb.ai.base-url", STUB::baseUrl);
+        // 模型地址仅作为代传夹具，不会访问；与本地 Ollama 一起在测试上下文精确批准。
+        registry.add("kb.ai.allowed-model-base-urls[0]", () -> "https://user-a.example.com/v1");
+        registry.add("kb.ai.allowed-model-base-urls[1]", () -> "http://127.0.0.1:11434/v1");
     }
 
     @AfterAll
@@ -661,6 +664,19 @@ class ChatStreamApiWebTest {
         assertPythonNotCalled();
         assertThat(aliveMessagesOf(SESSION_MINE))
                 .as("凭据在写库之前就解不出来，不该留下半轮消息").isEqualTo(messagesBefore);
+    }
+
+    @Test
+    @DisplayName("历史未批准模型地址在开流前拒绝，不发 Python 请求、不写消息")
+    void unapprovedPersistedEndpointFailsBeforeStreaming() throws Exception {
+        jdbc.update("INSERT INTO user_ai_config (id, user_id, provider, base_url, chat_model) "
+                + "VALUES (9872, ?, 'custom', 'http://169.254.169.254/latest/meta-data', 'model')", USER_ZHANGSAN);
+        long messagesBefore = aliveMessagesOf(SESSION_MINE);
+        TestHttp.Resp r = chat(sessionBody(SESSION_MINE, QUESTION), zhangsan);
+        assertThat(r.status()).as(r.body()).isEqualTo(400);
+        assertThat(r.body()).contains("\"code\":10001");
+        assertPythonNotCalled();
+        assertThat(aliveMessagesOf(SESSION_MINE)).isEqualTo(messagesBefore);
     }
 
     // ==================================================================

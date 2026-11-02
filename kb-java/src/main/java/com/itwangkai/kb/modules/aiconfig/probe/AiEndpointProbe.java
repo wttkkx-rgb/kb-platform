@@ -4,6 +4,8 @@ import com.itwangkai.kb.common.exception.BizException;
 import com.itwangkai.kb.common.result.ResultCode;
 import com.itwangkai.kb.config.properties.AiProperties;
 import lombok.extern.slf4j.Slf4j;
+import com.itwangkai.kb.modules.aiconfig.policy.AiEndpointPolicy;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Component;
 import org.springframework.util.StringUtils;
 import tools.jackson.databind.JsonNode;
@@ -36,7 +38,7 @@ import java.util.Set;
  *
  * <h2>为什么不复用 {@code aiRestClient}（RestClientConfig 里那两个 Bean）</h2>
  * <p>那两个 Bean 绑死了 {@code kb.ai.base-url}（即 kb-ai 服务），而这里的目标地址是
- * **用户填的任意第三方**。共用会让"探测地址"变成"改 kb.ai 配置"，两件事的语义完全不同。
+ * **管理员白名单中的模型供应商**。共用会让"探测地址"变成"改 kb.ai 配置"，两件事的语义完全不同。
  * 所以这里自带一个 {@link HttpClient}，超时也单独一套（{@code kb.ai.probe-read-timeout}）。
  *
  * <h2>明文 API Key 只在这里被使用一次</h2>
@@ -58,11 +60,18 @@ public class AiEndpointProbe {
     /** 跳转目标的回显上限。 */
     private static final int MAX_LOCATION_TEXT = 200;
 
+    private final AiEndpointPolicy endpointPolicy;
     private final HttpClient httpClient;
     private final Duration readTimeout;
     private final ObjectMapper objectMapper;
 
     public AiEndpointProbe(AiProperties aiProperties, ObjectMapper objectMapper) {
+        this(aiProperties, objectMapper, new AiEndpointPolicy(aiProperties));
+    }
+
+    @Autowired
+    public AiEndpointProbe(AiProperties aiProperties, ObjectMapper objectMapper, AiEndpointPolicy endpointPolicy) {
+        this.endpointPolicy = endpointPolicy;
         this.httpClient = HttpClient.newBuilder()
                 .connectTimeout(CONNECT_TIMEOUT)
                 // 【刻意不跟随重定向】两种考虑：
@@ -85,7 +94,7 @@ public class AiEndpointProbe {
      * @return 成功时的模型列表与人话结论；**失败一律抛 {@link BizException}**
      */
     public ProbeResult listModels(String baseUrl, String apiKey) {
-        URI uri = URI.create(baseUrl + "/models");
+        URI uri = URI.create(endpointPolicy.normalizeAndValidate(baseUrl) + "/models");
 
         HttpRequest request = HttpRequest.newBuilder(uri)
                 .timeout(readTimeout)

@@ -6,6 +6,7 @@ import org.springframework.boot.context.properties.ConfigurationProperties;
 import org.springframework.util.StringUtils;
 
 import java.time.Duration;
+import java.util.List;
 
 /**
  * Java → Python（{@code kb-ai}）出站调用的配置，绑定 {@code kb.ai.*}。
@@ -40,6 +41,17 @@ public class AiProperties {
      * 否则地址会散落在每个调用点上，改一次要满仓库找。
      */
     private String baseUrl;
+
+    /** 用户模型地址的管理员白名单；精确匹配协议、主机、端口和路径，空列表拒绝全部。 */
+    private List<String> allowedModelBaseUrls = List.of(
+            "https://api.deepseek.com/v1",
+            "https://api.openai.com/v1",
+            "https://dashscope.aliyuncs.com/compatible-mode/v1",
+            "https://api.moonshot.cn/v1",
+            "https://open.bigmodel.cn/api/paas/v4",
+            "https://api.siliconflow.cn/v1",
+            "http://127.0.0.1:11434/v1",
+            "http://localhost:11434/v1");
 
     /** 建立 TCP 连接的上限（文档 §4.4：3s）。 */
     private Duration connectTimeout = Duration.ofSeconds(3);
