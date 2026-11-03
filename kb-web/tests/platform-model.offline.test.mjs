@@ -32,6 +32,7 @@ test('平台模型设置：隔离浏览器权限与表单回归', { timeout: 120
     const origin = `http://127.0.0.1:${server.httpServer.address().port}`
     cdp = await launch({ port: Number(process.env.KB_TEST_CDP_PORT || 9348) })
     let role = 'USER'
+    let homeFixture = false
     let chatErrorMode = 'json'
     let config = { provider: null, baseUrl: null, chatModel: null, hasApiKey: false,
       apiKeyHint: null, updatedAt: null, configured: false, source: 'deployment' }
@@ -59,7 +60,12 @@ test('平台模型设置：隔离浏览器权限与表单回归', { timeout: 120
         let data = null
         let code = 0
         let messageText = 'ok'
-        if (url.pathname === '/api/auth/me') {
+        let responseCode = 200
+        if (url.pathname.startsWith('/api/admin/ai-config') && role !== 'KB_ADMIN') {
+          responseCode = 403
+          code = 10003
+          messageText = '无权访问该资源'
+        } else if (url.pathname === '/api/auth/me') {
           data = { id: 'offline-user', username: 'offline', nickname: '离线测试', roles: [role] }
         } else if (url.pathname === '/api/admin/ai-config') {
           if (request.method === 'PUT') {
@@ -76,9 +82,11 @@ test('平台模型设置：隔离浏览器权限与表单回归', { timeout: 120
           data = { models: ['offline-model', 'embedding-model'], baseUrl: body.baseUrl,
             latencyMs: 1, message: '离线桩连接成功' }
         } else if (url.pathname === '/api/kb') {
-          data = { records: [{ id: 'offline-kb', name: '离线知识库' }], total: 1 }
+          data = { list: [{ id: 'offline-kb', name: '离线知识库' }], total: 1 }
         } else if (url.pathname === '/api/chat/sessions') {
-          data = { records: [], total: 0 }
+          // 首页串行加载会话后曾继续读取管理配置，延迟响应可暴露过早断言。
+          if (homeFixture) await sleep(250)
+          data = { list: [], total: 0 }
         } else if (url.pathname === '/api/ai/chat') {
           code = 40006
           messageText = '旧个人 Key 引导不应显示'
@@ -93,7 +101,7 @@ test('平台模型设置：隔离浏览器权限与表单回归', { timeout: 120
           code = 10004
           messageText = '未声明的离线接口'
         }
-        await cdp.send('Fetch.fulfillRequest', { requestId, responseCode: 200,
+        await cdp.send('Fetch.fulfillRequest', { requestId, responseCode,
           responseHeaders: [{ name: 'Content-Type', value: 'application/json' }],
           body: Buffer.from(JSON.stringify({ code, message: messageText, data })).toString('base64') })
       }
@@ -112,6 +120,7 @@ test('平台模型设置：隔离浏览器权限与表单回归', { timeout: 120
     }
     const open = async (route, userRole) => {
       role = userRole
+      homeFixture = route === '/'
       requests.length = 0
       await cdp.navigate(`${origin}${route}`, 150)
       await waitFor("document.querySelector('.layout-main')", '布局')
@@ -124,6 +133,21 @@ test('平台模型设置：隔离浏览器权限与表单回归', { timeout: 120
     })()`)
     const buttonDisabled = selector => cdp.eval(`document.querySelector(${JSON.stringify(selector)})?.disabled`)
     const managed = () => requests.filter(request => /ai-config/.test(request.path))
+
+    for (const userRole of ['USER', 'KB_ADMIN']) {
+      await t.test(`${userRole} 首页不读取模型管理配置，不显示个人配置提示`, async () => {
+        await open('/', userRole)
+        await waitFor("document.querySelector('.home-hero')", '首页')
+        await waitFor("[...document.querySelectorAll('.ledger-value')].some(el => el.textContent.includes('1'))", '首页统计')
+        await waitFor("document.querySelectorAll('.ledger-value')[1]?.textContent.trim().startsWith('0')", '会话统计加载完成')
+        await cdp.eval('new Promise(resolve => setTimeout(resolve, 0))')
+        assert.deepEqual(managed(), [], '首页只能读取当前用户可见的业务数据')
+        assert.doesNotMatch(await text(), /每个账号独立保存|问答模型还没有配置|待配置/)
+        assert.equal(await cdp.exists('.home a[href="/settings/ai"]'), false)
+        assert.equal(await cdp.exists('.el-message--error'), false)
+        if (artifacts) await cdp.screenshot(path.join(artifacts, `home-${userRole}.png`))
+      })
+    }
 
     await t.test('员工直达显示无权限，隐藏菜单，零配置请求', async () => {
       await open('/settings/ai', 'USER')

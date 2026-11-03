@@ -1,6 +1,6 @@
 <script setup>
 import { computed, onMounted, ref } from 'vue'
-import { kbApi, chatApi, aiConfigApi } from '@/api'
+import { kbApi, chatApi } from '@/api'
 import { useUserStore } from '@/stores/user'
 
 /**
@@ -9,7 +9,7 @@ import { useUserStore } from '@/stores/user'
  * 这一页只做员工真正用得上的三件事：
  *   1. 一行欢迎语（名字 + 角色 + 今天日期）；
  *   2. 能直接开始提问的入口；
- *   3. 我的知识空间（可访问库 / 历史会话 / AI 状态）与最近的知识库。
+ *   3. 我的知识空间（可访问库 / 历史会话 / 平台模型说明）与最近的知识库。
  *
  * 数据全部来自对当前登录人已经做过权限过滤的只读接口，不暴露任何管理数据。
  * 个人内容与最近清单使用相同的白色工作表面，快捷入口保持紧凑。
@@ -25,8 +25,6 @@ const today = (() => {
 const kbTotal = ref(null)
 const kbRecent = ref([])
 const sessionTotal = ref(null)
-const aiConfigured = ref(false)
-const loaded = ref(false)
 
 const displayRoles = computed(() =>
   (user.roles || []).map((r) => (r === 'KB_ADMIN' ? '知识库管理员' : r)).join('、') || '普通用户',
@@ -51,13 +49,6 @@ onMounted(async () => {
   } catch {
     sessionTotal.value = null
   }
-  try {
-    const cfg = await aiConfigApi.get()
-    aiConfigured.value = Boolean(cfg?.chatModel && cfg?.hasApiKey)
-  } catch {
-    aiConfigured.value = false
-  }
-  loaded.value = true
 })
 </script>
 
@@ -76,15 +67,6 @@ onMounted(async () => {
         <span class="hero-role">{{ displayRoles }}</span>
       </div>
     </header>
-
-    <router-link v-if="loaded && !aiConfigured" to="/settings/ai" class="notice">
-      <el-icon class="notice-mark" aria-hidden="true"><InfoFilled /></el-icon>
-      <span class="notice-text">
-        <strong>问答模型还没有配置</strong>
-        <small>配置一次即可，每个账号独立保存。</small>
-      </span>
-      <span class="notice-action">去设置 <el-icon><ArrowRight /></el-icon></span>
-    </router-link>
 
     <section class="ask-band">
       <div class="ask-copy">
@@ -114,14 +96,10 @@ onMounted(async () => {
           <span class="ledger-value">{{ sessionTotal === null ? '—' : sessionTotal }}<small>个</small></span>
           <el-icon class="ledger-arrow"><ArrowRight /></el-icon>
         </router-link>
-        <router-link to="/settings/ai" class="ledger-row">
-          <span class="ledger-label">问答模型</span>
-          <span class="ledger-value ledger-state" :class="{ ready: aiConfigured }">
-            <i aria-hidden="true" />
-            {{ aiConfigured ? '已配置' : '待配置' }}
-          </span>
-          <el-icon class="ledger-arrow"><ArrowRight /></el-icon>
-        </router-link>
+        <div class="ledger-row">
+          <span class="ledger-label">平台聊天模型</span>
+          <span class="ledger-value ledger-state">管理员统一维护</span>
+        </div>
       </section>
 
       <section class="recent">
