@@ -67,6 +67,10 @@ test('平台模型设置：隔离浏览器权限与表单回归', { timeout: 120
           messageText = '无权访问该资源'
         } else if (url.pathname === '/api/auth/me') {
           data = { id: 'offline-user', username: 'offline', nickname: '离线测试', roles: [role] }
+        } else if (url.pathname === '/api/auth/login') {
+          data = { token: 'offline-test-token', user: {
+            id: 'offline-user', username: body.username, nickname: '离线测试', roles: [role],
+          } }
         } else if (url.pathname === '/api/admin/ai-config') {
           if (request.method === 'PUT') {
             const changedAddress = config.baseUrl !== body.baseUrl
@@ -83,6 +87,8 @@ test('平台模型设置：隔离浏览器权限与表单回归', { timeout: 120
             latencyMs: 1, message: '离线桩连接成功' }
         } else if (url.pathname === '/api/kb') {
           data = { list: [{ id: 'offline-kb', name: '离线知识库' }], total: 1 }
+        } else if (url.pathname === '/api/doc') {
+          data = { list: [], total: 0 }
         } else if (url.pathname === '/api/chat/sessions') {
           // 首页串行加载会话后曾继续读取管理配置，延迟响应可暴露过早断言。
           if (homeFixture) await sleep(250)
@@ -109,7 +115,7 @@ test('平台模型设置：隔离浏览器权限与表单回归', { timeout: 120
     })
     await cdp.send('Fetch.enable', { patterns: [{ urlPattern: '*' }] })
     await cdp.send('Page.addScriptToEvaluateOnNewDocument', {
-      source: "sessionStorage.setItem('kb_token', 'offline-test-token')",
+      source: "location.pathname === '/login' ? sessionStorage.removeItem('kb_token') : sessionStorage.setItem('kb_token', 'offline-test-token')",
     })
     const waitFor = async (expression, name) => {
       for (let i = 0; i < 100; i++) {
@@ -123,7 +129,8 @@ test('平台模型设置：隔离浏览器权限与表单回归', { timeout: 120
       homeFixture = route === '/'
       requests.length = 0
       await cdp.navigate(`${origin}${route}`, 150)
-      await waitFor("document.querySelector('.layout-main')", '布局')
+      await waitFor(route.startsWith('/login')
+        ? "document.querySelector('.login-page')" : "document.querySelector('.layout-main')", '页面布局')
       await sleep(100)
     }
     const text = () => cdp.eval('document.body.innerText')
@@ -133,6 +140,42 @@ test('平台模型设置：隔离浏览器权限与表单回归', { timeout: 120
     })()`)
     const buttonDisabled = selector => cdp.eval(`document.querySelector(${JSON.stringify(selector)})?.disabled`)
     const managed = () => requests.filter(request => /ai-config/.test(request.path))
+
+    const loginCases = [
+      ['员工从模型设置登录回概览', 'USER', '/settings/ai', '/'],
+      ['员工从用户管理登录回概览', 'USER', '/users', '/'],
+      ['员工从部门管理登录回概览', 'USER', '/depts', '/'],
+      ['员工从系统自检登录回概览', 'USER', '/system-status', '/'],
+      ['管理员登录后保留模型设置目标', 'KB_ADMIN', '/settings/ai?from=login', '/settings/ai?from=login'],
+      ['员工登录后保留问答目标', 'USER', '/chat?from=login', '/chat?from=login'],
+      ['员工登录后保留文档过滤条件与锚点', 'USER', '/docs?kbId=offline-kb#section', '/docs?kbId=offline-kb#section'],
+      ['无跳转参数时登录到概览', 'USER', null, '/'],
+      ['多值跳转参数登录到概览', 'USER', ['/chat', '/settings/ai'], '/'],
+      ['外部跳转参数登录到概览', 'USER', 'https://example.invalid/', '/'],
+      ['协议相对跳转参数登录到概览', 'USER', '//example.invalid/', '/'],
+      ['含反斜杠的跳转参数登录到概览', 'USER', '/\\example.invalid/', '/'],
+      ['含控制符的跳转参数登录到概览', 'USER', '/chat\n', '/'],
+      ['登录页循环目标回概览', 'USER', '/login?redirect=/settings/ai', '/'],
+      ['未知路由目标回概览', 'USER', '/missing-page', '/'],
+    ]
+    for (const [name, userRole, redirect, expected] of loginCases) {
+      await t.test(name, async () => {
+        const query = new URLSearchParams()
+        for (const value of Array.isArray(redirect) ? redirect : redirect === null ? [] : [redirect]) {
+          query.append('redirect', value)
+        }
+        await open(`/login${query.size ? `?${query}` : ''}`, userRole)
+        await waitFor("document.querySelector('input[autocomplete=username]')", '登录表单')
+        await write('input[autocomplete=username]', userRole === 'KB_ADMIN' ? 'offline-admin' : 'offline-employee')
+        await write('input[autocomplete=current-password]', 'offline-password')
+        await cdp.click('.submit')
+        await waitFor("location.pathname !== '/login'", '登录完成')
+        assert.equal(await cdp.eval('location.pathname + location.search + location.hash'), expected)
+        await waitFor("document.querySelector('.layout-main')", '登录后布局')
+        if (expected === '/') await waitFor("document.querySelector('.home-hero')", '员工概览')
+        if (userRole === 'USER') assert.deepEqual(managed(), [])
+      })
+    }
 
     for (const userRole of ['USER', 'KB_ADMIN']) {
       await t.test(`${userRole} 首页不读取模型管理配置，不显示个人配置提示`, async () => {

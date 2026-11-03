@@ -17,6 +17,18 @@ const rules = {
   password: [{ required: true, message: '请输入密码', trigger: 'blur' }],
 }
 
+function loginDestination() {
+  const redirect = route.query.redirect
+  if (typeof redirect !== 'string' || !redirect.startsWith('/') || redirect.startsWith('//')
+    || /[\\\u0000-\u001f\u007f]/.test(redirect)) return '/'
+
+  const target = router.resolve(redirect)
+  // 返回地址可能来自上一个管理员会话，登录后必须按本次账号的角色重新选择。
+  if (!target.name || target.name === 'login' || target.name === 'not-found'
+    || (target.meta.adminOnly && !user.isAdmin)) return '/'
+  return target.fullPath
+}
+
 async function onSubmit() {
   // validate() 失败时 reject 的是字段校验结果对象（不是 Error），统一压成 false
   const valid = await formRef.value?.validate().catch(() => false)
@@ -26,7 +38,7 @@ async function onSubmit() {
   try {
     await user.login({ username: form.username, password: form.password })
     ElMessage.success('登录成功')
-    router.push(route.query.redirect || '/')
+    await router.replace(loginDestination())
   } catch (e) {
     // 后端对“账号不存在 / 密码错 / 账号被停用”返回同一句文案（防账号枚举），
     // 所以这里原样展示，不要自作聪明地细分原因。

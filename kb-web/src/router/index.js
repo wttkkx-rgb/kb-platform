@@ -17,6 +17,7 @@ import { UNAUTHORIZED_EVENT } from '@/api/unauthorized'
  */
 const REQUIRE_AUTH = import.meta.env.VITE_REQUIRE_AUTH !== 'false'
 
+// adminOnly 用于登录后的返回地址选择；页面与后端继续独立校验实际访问权限。
 const routes = [
   {
     path: '/login',
@@ -74,7 +75,7 @@ const routes = [
         path: 'settings/ai',
         name: 'ai-settings',
         component: () => import('@/views/AiSettingsView.vue'),
-        meta: { title: '平台模型设置' },
+        meta: { title: '平台模型设置', adminOnly: true },
       },
       {
         // 部门管理已收口为管理员专属（2026-10-24）：菜单按 KB_ADMIN 隐藏、
@@ -84,7 +85,7 @@ const routes = [
         path: 'depts',
         name: 'depts',
         component: () => import('@/views/DeptManageView.vue'),
-        meta: { title: '部门管理' },
+        meta: { title: '部门管理', adminOnly: true },
       },
       {
         // 系统自检（2026-10-24 起）：原「概览」里的探针 + 能力清单搬到这里，
@@ -92,7 +93,7 @@ const routes = [
         path: 'system-status',
         name: 'system-status',
         component: () => import('@/views/StatusView.vue'),
-        meta: { title: '系统自检' },
+        meta: { title: '系统自检', adminOnly: true },
       },
       {
         // 反过来，/api/users/** 整块都要 KB_ADMIN，**连列表都读不到**，
@@ -104,7 +105,7 @@ const routes = [
         path: 'users',
         name: 'users',
         component: () => import('@/views/UserListView.vue'),
-        meta: { title: '用户管理' },
+        meta: { title: '用户管理', adminOnly: true },
       },
     ],
   },
