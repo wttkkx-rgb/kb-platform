@@ -42,6 +42,7 @@
 --    这也顺带验证了"实体注解优先于全局配置"这件事确实成立。）
 -- =============================================================================
 
+DROP TABLE IF EXISTS platform_ai_config;
 DROP TABLE IF EXISTS user_ai_config;
 DROP TABLE IF EXISTS chat_message;
 DROP TABLE IF EXISTS chat_session;
@@ -234,6 +235,16 @@ CREATE TABLE user_ai_config (
     created_at     TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
     updated_at     TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3)
 );
+
+-- V8 平台单例；H2 不验证 MySQL ON UPDATE 时间戳。
+CREATE TABLE platform_ai_config (
+    id BIGINT NOT NULL PRIMARY KEY CHECK (id = 1),
+    provider VARCHAR(32), base_url VARCHAR(255), chat_model VARCHAR(128),
+    api_key_cipher VARCHAR(1024), api_key_hint VARCHAR(32), updated_by BIGINT,
+    created_at TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
+    updated_at TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3)
+);
+INSERT INTO platform_ai_config (id) VALUES (1);
 
 -- ===== 种子：部门树 =====
 -- 1000 总公司 ├─ 1001 研发部 ├─ 1003 前端组

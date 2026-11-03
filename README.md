@@ -13,7 +13,7 @@
 | 文档 | 直传 + 分片上传、自动解析切片、状态轮询、下载原文件、**在线预览**（点标题在页内直接看，PDF / Word / Markdown / 纯文本）、**重建索引**（重切重向量化，旧引用作废）、**同库重复提醒**（按内容 MD5，确认后可强传） |
 | 检索 | `bm25`（纯关键词）/ `vector`（余弦）/ `hybrid`（BM25+向量 RRF 融合）/ `auto`（按能力自动选择）；`enableRerank=true` 时粗排 ≥50 → **余弦精排** |
 | 问答 | SSE 流式、多轮会话、引用卡片（可溯源到章节）、无依据**拒答**；会话标题取首问前 20 字 |
-| 平台 | 用户/部门管理（仅 `KB_ADMIN`）、统计看板（命中率/拒答率/趋势）、每用户独立 AI 配置（Key 加密入库） |
+| 平台 | 用户/部门管理（仅 `KB_ADMIN`）、统计看板（命中率/拒答率/趋势）、管理员统一聊天模型配置（平台密钥加密入库，员工直接使用） |
 
 ## 架构
 
@@ -58,7 +58,7 @@ kb-platform/
 | nginx | 1.20+ | 1.30.4 |
 | Ollama | — | `qwen2.5:3b`（对话）、`qwen3-embedding:4b`（向量） |
 
-数据库 `kb_platform`（`utf8mb4` / `utf8mb4_0900_ai_ci`），表结构由 **Flyway** 管理（V1~V5）。
+数据库 `kb_platform`（`utf8mb4` / `utf8mb4_0900_ai_ci`），表结构由 **Flyway** 管理（V1~V8，V8 为平台聊天模型单例）。
 
 ## 快速开始
 
@@ -157,6 +157,8 @@ curl --noproxy '*' http://127.0.0.1/api/health               # 经 nginx 的生�
 - **精排是余弦重排，不是 cross-encoder**：不引入 torch/onnx 级重依赖，扩展点 `kb-ai/app/retrieval.py::_rerank`；
 - **后台解析任务在同一进程**：重启丢在途任务（文档会停在 PARSING），生产前需换持久队列；
 - **`/actuator` 明细仅本机可看**：nginx 已按来源收口。
+
+平台模型管理、旧个人配置退役和部署兜底规则见 [统一聊天模型说明](docs/security/platform-chat-model.md)。
 
 ## 更多文档
 

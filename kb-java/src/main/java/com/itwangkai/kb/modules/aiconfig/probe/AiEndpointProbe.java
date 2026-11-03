@@ -96,12 +96,12 @@ public class AiEndpointProbe {
     public ProbeResult listModels(String baseUrl, String apiKey) {
         URI uri = URI.create(endpointPolicy.normalizeAndValidate(baseUrl) + "/models");
 
-        HttpRequest request = HttpRequest.newBuilder(uri)
+        HttpRequest.Builder builder = HttpRequest.newBuilder(uri)
                 .timeout(readTimeout)
-                .header("Authorization", "Bearer " + apiKey)
-                .header("Accept", "application/json")
-                .GET()
-                .build();
+                .header("Accept", "application/json");
+        // Ollama / vLLM 可免密，不发送空 Bearer 头。
+        if (StringUtils.hasText(apiKey)) builder.header("Authorization", "Bearer " + apiKey);
+        HttpRequest request = builder.GET().build();
 
         long startedAt = System.nanoTime();
         HttpResponse<String> response;

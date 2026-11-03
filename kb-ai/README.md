@@ -6,7 +6,7 @@ Java 出站调 `/ai/ingest`、`/ai/retrieve`、`/ai/chat`；这里回调 Java �
 - 现在能真跑通的是：**解析 → 切片 → 落 SQLite → bm25 检索 → 回调 Java**，
   以及 `/ai/chat` 的**整条链路**（`start`/`stage`/`retrieval`/`delta`/`citation`/`done`，
   含拒答）—— 生成需要模型，接上 `KB_AI_LLM_PROVIDER=openai` 或由 Java 在请求头里
-  代传每用户 Key 就能真答（2026-10-17 起）。
+  代传管理员配置的平台聊天模型就能生成回答；员工无需配置个人 Key。
 - **embedding 已接入（2026-10-23）**：`KB_AI_EMBEDDING_PROVIDER=openai` 走 OpenAI 兼容的
   `/v1/embeddings`（本机 Ollama 的 `qwen3-embedding:4b`，零新依赖），`vector` / `hybrid`
   真正可用、`auto` 自动升级到 `hybrid`；`embedding_provider=none` 时这些模式仍明确报 503（不降级）。
@@ -43,7 +43,7 @@ curl -X POST http://127.0.0.1:8000/ai/retrieve -H 'Content-Type: application/jso
 | `KB_AI_CALLBACK_TIMEOUT` | 10 | 单次回调超时（秒），连接超时固定 3s |
 | `KB_AI_EMBEDDING_PROVIDER` | `none` | 目前只认 `none`；非 `none` 时必须同时给 model / base_url / api_key |
 | `KB_AI_LLM_PROVIDER` | `none` | `none` = 只有请求头带齐 `X-Ai-*` 时才调模型；`openai` = 用系统级 `KB_AI_LLM_*`。两者都没有 → 生成路径 503 |
-| `KB_AI_LLM_MODEL` / `KB_AI_LLM_BASE_URL` / `KB_AI_LLM_API_KEY` | 无 | 系统级 LLM 凭据（全站一把）。`PROVIDER=openai` 时**模型与地址必填、Key 可空**（本地推理服务通常不要 Key）。它与"Java 在请求头里传的每用户凭据"是**两条路**，规则见下 |
+| `KB_AI_LLM_MODEL` / `KB_AI_LLM_BASE_URL` / `KB_AI_LLM_API_KEY` | 无 | 系统级 LLM 凭据（全站一把）。`PROVIDER=openai` 时**模型与地址必填、Key 可空**（本地推理服务通常不要 Key）。它与"Java 在请求头里传的平台凭据"是**两条路**，规则见下 |
 | `KB_AI_LLM_REASONING_EFFORT` | 空（不发这个字段） | 透传给上游的 OpenAI 标准参数，取值 `none` / `minimal` / `low` / `medium` / `high`。**它不是"关思考"的通用开关** —— 本机实测 Ollama + `qwen3:4b` 的六种写法（裸请求、`think:false`、消息里 `/no_think`、`chat_template_kwargs`、`reasoning_effort=none`）**没有一种真的关掉思考**，最后一种只是把思考文本从 `reasoning` 字段搬进 `content`，正文变成"首先，用户的问题是…"。要快就**换一个不思考的模型**（qwen2.5 / llama3.1 这类） |
 | `KB_AI_LLM_TIMEOUT` | 60 | 读超时（秒）。它是"两个增量之间的最长间隔"，不是整段回答的总时长 |
 | `KB_AI_CHUNK_SIZE` / `KB_AI_CHUNK_OVERLAP` | 500 / 80 | 切片默认值，Java 侧每篇文档可以覆盖 |
@@ -289,13 +289,13 @@ export KB_AI_EMBEDDING_BASE_URL=http://127.0.0.1:11434/v1
 
 **现状（2026-10-17）：`KB_AI_LLM_PROVIDER=openai` 是一个能真跑的实现**
 （`app/llm/openai_compat.py`，OpenAI 兼容的 `POST {base_url}/chat/completions` + `stream: true`）。
-一处实现覆盖 OpenAI / DeepSeek / 通义 / 火山 / vLLM / Ollama —— 因为平台上每用户的配置
+一处实现覆盖 OpenAI / DeepSeek / 通义 / 火山 / vLLM / Ollama —— 因为管理员维护的平台共享配置
 本来就是 `base_url` + `model` + `api_key` 那套形状（"测试连接"打的是 `GET /models`）。
 
 | 配置 | 谁在用 | 结果 |
 |-|-|-|
 | `KB_AI_LLM_PROVIDER=openai` + `KB_AI_LLM_MODEL` + `KB_AI_LLM_BASE_URL` | 系统级一把 Key | 所有请求都能生成 |
-| `KB_AI_LLM_PROVIDER=none`（默认）+ 请求头带齐 `X-Ai-*` | 每用户 Key（待定项 ⑬ 方案 A） | **也能生成** —— `none` 的含义是"没有系统级默认"，不是"禁止用模型" |
+| `KB_AI_LLM_PROVIDER=none`（默认）+ 请求头带齐 `X-Ai-*` | Java 传递的管理员平台配置 | **也能生成** —— `none` 的含义是"没有系统级默认"，不是"禁止用模型" |
 | 两者都没有 | —— | 生成路径 `503 + llm_not_configured`，拒答/检索/ingest 不受影响 |
 
 > ⚠️ 第三行那个 503 是**开流之前**抛的（`api/chat.py` 先检查 `configured` 再开流），
@@ -321,12 +321,12 @@ export KB_AI_EMBEDDING_BASE_URL=http://127.0.0.1:11434/v1
 
 | 路 | 来源 | 形态 |
 |-|-|-|
-| ① 每用户（**优先**） | Java 在出站请求头里代传 | `X-Ai-Api-Key` / `X-Ai-Base-Url` / `X-Ai-Model` |
+| ① 平台配置（**优先**） | 管理员统一配置，Java 在出站请求头里代传 | `X-Ai-Api-Key` / `X-Ai-Base-Url` / `X-Ai-Model` |
 | ② 系统级（兜底） | kb-ai 进程环境变量 | `KB_AI_LLM_API_KEY` / `KB_AI_LLM_BASE_URL` / `KB_AI_LLM_MODEL` |
 
 规则在 `app/api/chat.py` 的 `_resolve_credential`：**请求头优先，系统级兜底**。
 请求头只带了一部分（比如给了 Key 没给 base-url）时**整体回落**到系统级，并记一条 WARNING ——
-"用户的 Key + 系统级的 base_url"这种混用会得到一个没人能解释的失败。
+"平台 Key + 系统级的 base_url"这种混用会得到一个没人能解释的失败。
 
 这条规则就是**待定项 ⑬ 的方案 A**，而整个"凭据从哪来"被隔离在 `app/llm/credentials.py`：
 换方案 B（kb-ai 拿 `userId` 反查 Java）**只需要改这一个文件的 `from_headers`**，
@@ -400,8 +400,7 @@ export KB_AI_EMBEDDING_BASE_URL=http://127.0.0.1:11434/v1
 
 **待定**（与 Java 侧一并定，见工作区 `docs/跨服务契约待定项.md`）：
 
-- ⑬ **kb-ai 怎么拿到每用户的 Key** —— Python 侧已按方案 A（Java 出站代传 `X-Ai-*` 头）落地了接缝，
-  等 Java 侧点头。**这条不定，"生成"就一直是 503**。
+- ⑬ **平台模型凭据已接通**：管理员在平台设置维护共享配置，Java 出站代传 `X-Ai-*` 头；没有平台配置时继续使用部署级系统配置，旧个人配置不再参与问答。
 - ⑭ **`§3.6.5` 的 `start.messageId` 没有下来的通道** —— kb-ai 已按"可选 `messageId`"实现
   （传了就回显、不传才自己造一个并记 WARNING），等 `§4.3` 补这个字段。同类的还有 `temperature`。
 - `aclDeptIds` 到底怎么算（现在只存不用于过滤，按 §4.2 原文用 `dept_id in [...]`）。

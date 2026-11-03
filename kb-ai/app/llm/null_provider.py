@@ -31,8 +31,8 @@ def not_configured_message(credential: LlmCredential | None, llm_provider: str =
     分两种情况说，因为排查方向完全不同：
       - **请求头带了一部分**（比如有 `X-Ai-Api-Key` 但没有 `X-Ai-Base-Url`）：
         真实现已经就位（`KB_AI_LLM_PROVIDER=openai`），这条 503 是"凭据不完整"，
-        该去查 Java 的出站是否漏传、或用户的配置是否只存了一半；
-      - **压根没凭据**：系统级没配、请求也没带，该去配环境变量或让用户在界面上填。
+        管理员应检查 Java 传递的平台配置是否完整；
+      - **压根没凭据**：平台配置和部署系统模型均未提供可用凭据，应联系管理员。
 
     混成一句话的后果是：Java 明明把 Key 传下来了，看到 503 的人还在查"是不是没配 Key"。
     """
@@ -47,13 +47,14 @@ def not_configured_message(credential: LlmCredential | None, llm_provider: str =
             "**检索与拒答路径不受影响** —— 只有「有依据、要生成」这一步需要模型。"
         )
 
-    credential_line = credential.masked() if credential is not None else f"source={SOURCE_NONE}"
+    source = credential.source if credential is not None else SOURCE_NONE
     return (
-        f"{head}本次请求的凭据：{credential_line}。"
-        "两条路：① 由 Java 在出站请求里带 X-Ai-Api-Key / X-Ai-Base-Url / X-Ai-Model"
-        "（待定项 ⑬ 的方案 A，每用户配置生效的那条）；"
-        "② 配系统级 KB_AI_LLM_PROVIDER=openai + KB_AI_LLM_MODEL + KB_AI_LLM_BASE_URL"
-        "（+ 可选的 KB_AI_LLM_API_KEY）。详见 kb-ai/README.md 的「接入大模型」一节。"
+        f"{head}配置来源：source={source}。"
+        "请联系平台管理员，在平台模型设置中配置共享聊天模型；"
+        "Java 通过 X-Ai-Api-Key / X-Ai-Base-Url / X-Ai-Model 传递平台配置。"
+        "未保存平台配置时，由管理员检查部署级 KB_AI_LLM_PROVIDER=openai、"
+        "KB_AI_LLM_MODEL、KB_AI_LLM_BASE_URL 和可选 KB_AI_LLM_API_KEY。"
+        "员工无需配置个人密钥。"
     )
 
 
@@ -63,7 +64,7 @@ class NoneLlmProvider(LlmProvider):
     name = "none"
 
     def __init__(self, credential: LlmCredential | None = None) -> None:
-        # 存下来只为让 503 的消息能说清"是没配系统级 Key、还是 Java 没把用户的 Key 传下来" ——
+        # 存下来只为让 503 的消息能说清"是没配系统级 Key、还是 Java 没把平台配置传下来" ——
         # 这两种情况排查方向完全不同。**不打日志、不参与任何序列化。**
         self._credential = credential or LlmCredential()
 

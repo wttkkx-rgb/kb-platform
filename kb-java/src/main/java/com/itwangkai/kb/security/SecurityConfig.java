@@ -106,6 +106,9 @@ public class SecurityConfig {
                         // （排在下面 addFilterBefore 里）。两者对"什么算内部路径"用的是
                         // 同一套 PathPatternRequestMatcher —— 改其中一处必须同时改另一处。
                         .requestMatchers("/internal/**").permitAll()
+                        // 旧个人模型入口退役；平台配置在绑定请求参数前拒绝非管理员。
+                        .requestMatchers("/api/user/ai-config", "/api/user/ai-config/**").denyAll()
+                        .requestMatchers("/api/admin/ai-config", "/api/admin/ai-config/**").hasRole("KB_ADMIN")
                         // 其余业务接口一律要登录
                         .requestMatchers("/api/**").authenticated()
                         // 静态资源、错误页等

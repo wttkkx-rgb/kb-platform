@@ -24,7 +24,7 @@ import com.itwangkai.kb.modules.chat.support.ChatSseWriter;
 import com.itwangkai.kb.modules.chat.support.RetrievalScope;
 import com.itwangkai.kb.modules.chat.support.SseEvents;
 import com.itwangkai.kb.modules.chat.support.VisibleScopeResolver;
-import com.itwangkai.kb.modules.aiconfig.service.UserAiConfigService;
+import com.itwangkai.kb.modules.aiconfig.service.PlatformAiConfigService;
 import com.itwangkai.kb.modules.internal.dto.RetrievalLogReq;
 import com.itwangkai.kb.modules.internal.service.RetrievalLogService;
 import jakarta.servlet.http.HttpServletResponse;
@@ -104,7 +104,7 @@ public class ChatStreamServiceImpl implements ChatStreamService {
     private final ChatJsonCodec jsonCodec;
     private final ChatSseWriter sseWriter;
     private final RetrievalLogService retrievalLogService;
-    private final UserAiConfigService userAiConfigService;
+    private final PlatformAiConfigService platformAiConfigService;
 
     /** Jackson 3（{@code tools.jackson.databind}，Boot 4 的默认 JSON 库） */
     private final ObjectMapper objectMapper;
@@ -119,14 +119,9 @@ public class ChatStreamServiceImpl implements ChatStreamService {
         // ---- 0. 纯参数校验：在任何写库之前做掉，免得为一个非法参数留下一个空会话 ----
         String mode = normalizeMode(req.getRetrievalMode());
 
-        // ---- 0.5 每用户的模型凭据（待定项 ⑬ 方案 A）----
-        // 位置是刻意的，两个理由：
-        // ① 它只读"我自己那一行"，与会话/权限无关，所以可以最早做；
-        // ② 它的唯一失败形态是"密文解不开"（主密钥换过）—— 那是**每条消息都会失败**的
-        //    状态故障，必须在开流前变成一个可读的 JSON。放进 relayFromPython 的话，
-        //    用户看到的是流里冒出一个 error 帧，而这一轮还白建了一个会话、写了一行占位消息。
-        // 代价：可见范围为空、本轮注定拒答时也会先查一次这张表。一条主键查询，接受。
-        AiCredential credential = userAiConfigService.credential();
+        // 平台统一凭据在开流、建会话和写消息之前读取；密文或地址无效时不留下半轮消息。
+        // 无平台覆盖时由 Python 沿用部署模型；绝不读取个人模型配置。
+        AiCredential credential = platformAiConfigService.credential();
 
         // ---- 1. 会话：不传就新建；传了就验归属（10004 / 10003）----
         ChatSession session = resolveSession(req);

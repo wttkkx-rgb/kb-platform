@@ -221,7 +221,8 @@ def test_upstream_401_is_502_and_never_echoes_the_plaintext_key(llm_stub):
     assert info.value.status_code == 502
     assert "401" in message
     assert _KEY not in message, "明文 Key 不许进任何响应/日志"
-    assert "sk-…abcd" in message, "打码值与 Java §3.8.4 同口径（前 3 后 4）"
+    assert "sk-…abcd" not in message, "共享密钥的打码提示仅向管理员回显"
+    assert "管理员" in message
 
 
 def test_404_hint_points_at_base_url(llm_stub):
@@ -248,7 +249,8 @@ def test_error_frame_inside_a_200_stream_is_a_failure(llm_stub):
     with pytest.raises(ApiError) as info:
         list(_provider(llm_stub).stream_answer(question="q", segments=SEGMENTS, history=[]))
     assert info.value.error == "llm_upstream_error"
-    assert "content filter" in info.value.message
+    assert "content filter" not in info.value.message, "员工错误不转述上游原文"
+    assert "管理员" in info.value.message
 
 
 def test_no_authorization_header_when_key_is_empty(llm_stub):

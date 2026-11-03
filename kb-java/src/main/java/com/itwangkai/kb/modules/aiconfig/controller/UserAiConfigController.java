@@ -16,34 +16,8 @@ import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
 
-/**
- * 「我的 AI 设置」：在界面上填自己的 API Key、选模型（2026-10-16 新增，文档里没有这块，
- * 属于对 §3.6 用户域的补充）。
- *
- * <h2>路由为什么是 {@code /api/user/ai-config}（单数 user）</h2>
- * <p>因为它操作的是"当前登录人自己那一份"，而 {@code /api/users/**} 是
- * <b>管理员</b>管别人的入口（那个 Controller 上有类级 {@code @PreAuthorize("hasRole('KB_ADMIN')")}）。
- * 两者放在同一个前缀下会非常容易误伤：哪天有人图省事把本类挪进
- * {@code UserController} 同一个包、或者给它加一条 {@code /api/users/**} 的路径规则，
- * 普通用户就会突然打不开自己的设置了。用不同前缀，这类错误从"靠人记住"
- * 变成"路径上就看得出来"。
- *
- * <h2>权限：登录即可，且<b>只</b>能改自己</h2>
- * <p>本类<b>刻意不加 {@code @PreAuthorize}</b>，也<b>不接受任何 userId 入参</b>：
- * <ul>
- *   <li>谁登录谁改自己 —— 归属取自 {@code UserContext}，客户端连表达的入口都没有，
- *       所以不需要写"你不能改别人"这种判断（写了也容易在重构里丢掉）。</li>
- *   <li><b>管理员在这里没有特权</b>。他能重置别人的密码，但不需要、也不应该能看到别人的
- *       API Key：那是别人的钱和别人的配额。所以没有"管理员代改"接口，这是刻意的缺口，
- *       不是待办。</li>
- *   <li>安全层那边不用改：{@code SecurityConfig} 里 {@code /api/**} 本来就是
- *       {@code authenticated()}，本类落在那条规则里。</li>
- * </ul>
- *
- * <h2>响应里不会出现明文 Key</h2>
- * <p>{@code GET} 只回打码提示（{@code apiKeyHint}）。这条有测试钉着 ——
- * 断言的是"响应体里不含刚存进去的那把 Key"，而不是"看起来像是打码了"。
- */
+/** 已退役的个人模型入口。保留旧数据与服务，不允许任何身份通过 HTTP 使用。 */
+@org.springframework.security.access.prepost.PreAuthorize("denyAll()")
 @RestController
 @RequestMapping("/api/user/ai-config")
 @RequiredArgsConstructor

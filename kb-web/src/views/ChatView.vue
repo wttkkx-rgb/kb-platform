@@ -4,8 +4,14 @@ import { ArrowDown, ChatDotRound, Delete, Document, Plus } from '@element-plus/i
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { chatStream } from '@/api/sse'
 import { chatApi, kbApi } from '@/api'
+import { useUserStore } from '@/stores/user'
 import DocPreviewDialog from '@/components/DocPreviewDialog.vue'
 import AnswerMarkdown from '@/components/chat/AnswerMarkdown.vue'
+
+const user = useUserStore()
+const modelConfigMessage = () => user.isAdmin
+  ? '聊天模型尚未就绪，请前往「平台模型设置」检查配置。'
+  : '聊天模型尚未就绪，请联系管理员检查平台模型配置。'
 
 const question = ref('')
 const selectedKbIds = ref([])
@@ -184,7 +190,7 @@ async function send() {
   // 回调必须修改 Vue 代理对象，不能继续持有 push 前的原始对象。
   const reply = reactive({
     kind: 'a', content: '', stages: [], retrieval: [], citations: [], error: '',
-    rejected: false, latencyMs: null, traceId: '', pending: true, stopped: false,
+    rejected: false, latencyMs: null, traceId: '', pending: true, stopped: false, modelConfigError: false,
   })
   const stream = { controller: new AbortController(), reply, version }
   activeStream = stream
@@ -246,7 +252,8 @@ async function send() {
       onError: data => {
         if (!isCurrent()) return
         reply.pending = false
-        reply.error = data?.message || '问答中断，请稍后重试'
+        reply.modelConfigError = data?.code === 40006
+        reply.error = reply.modelConfigError ? modelConfigMessage() : data?.message || '问答中断，请稍后重试'
         scrollToEnd()
       },
     })
@@ -259,7 +266,8 @@ async function send() {
     if (error?.name === 'AbortError') {
       reply.stopped = true
     } else if (error?.code === 40006) {
-      reply.error = `${error?.displayMessage || '尚未配置 API Key'}（可在「我的 AI 设置」里填写）`
+      reply.modelConfigError = true
+      reply.error = modelConfigMessage()
     } else if (error?.status === 401) {
       reply.error = '登录已过期，请重新登录后再问'
     } else if (error?.status === 404 && error?.code === 10004) {
@@ -479,7 +487,9 @@ onBeforeUnmount(() => {
                   </template>
                 </div>
               </details>
-              <el-alert v-if="message.error" class="answer-error" type="error" show-icon :closable="false" :title="message.error" />
+              <el-alert v-if="message.error" class="answer-error" type="error" show-icon :closable="false" :title="message.error">
+                <router-link v-if="message.modelConfigError && user.isAdmin" data-test="chat-platform-settings" :to="{ name: 'ai-settings' }">前往平台模型设置</router-link>
+              </el-alert>
               <p v-if="message.stopped" class="answer-note" role="status">已停止生成，已收到的内容保留在此。</p>
               <p v-if="message.rejected" class="rejected">没有找到足够相关的依据。可以换一种说法，或缩小到具体知识库再试。</p>
               <div v-if="message.latencyMs != null" class="answer-foot">耗时 {{ message.latencyMs }} ms</div>

@@ -516,60 +516,18 @@ KB_API=http://127.0.0.1:8081 python tools/verify/preview_probe.py
 输出写 `tools/verify/.out/preview_probe.out.txt`（UTF-8）—— Windows 控制台默认 GBK，
 直接 print 中文会乱码，所以脚本不靠 stdout 给证据。
 
-### `user_ai_config.py` —— 每用户 AI 配置 `/api/user/ai-config`（真库 + V5 迁移产物）（通过 43 / 0 跳过）
+### `user_ai_config.py` —— 已退役的个人配置验收
 
-**2026-10-16 新增。** 它跟别的脚本的靶子完全不重叠：`user_ai_config` 是**唯一一张没有
-`deleted` 列**的业务表，而且它验的两件核心事（密文怎么落库、时间戳怎么动）H2 一律给不出答案。
+平台模型改为管理员统一配置后，旧 `/api/user/ai-config` 接口已关闭。此脚本仅保留历史代码，直接运行会在访问服务、数据库之前以退出码 2 停止；不要恢复旧的按真实账号删除配置的清理逻辑。
+
+当前后端验证使用隔离 H2 和本地 HTTP 桩，不依赖在线数据库或真实模型：
 
 ```bash
-python tools/verify/user_ai_config.py
-KB_APP=http://127.0.0.1:8091 python tools/verify/user_ai_config.py     # 后端在别的端口
+cd kb-java
+mvn -Dtest=PlatformAiConfigWebTest,UserAiConfigWebTest,ChatStreamApiWebTest test
 ```
 
-七组 + 一次清理复查：
-
-| 组 | 验什么 |
-|-|-|
-| **A** | V5 产物：`flyway_schema_history` 到 5、9 列、`api_key_cipher` 宽度 = 1024、**没有** `deleted` 列、`idx_user` 在 |
-| **B** | 密文落库：不等于明文、长度 = `base64(12 + 明文字节数 + 16)`、同一把 Key 存两次得到**两段不同密文**、读接口只回打码值 |
-| **C** | ★ `updated_at` 真的被推前 + 对照组「整行没变时它**不动**」 |
-| **D** | 归属：每人一行、请求体里塞 `userId` 也改不了别人、管理员读自己的也是空的 |
-| **E** | 探测链路：不带请求体时用库里那份、**上游收到的 `Authorization` 就是最初那把明文**、模型去重保序、探测不写库、200 但结构对不上仍算成功 |
-| **F** | 错误码：401 → `40004`（且原文回显的 Key 已打码）、404/405/302 → `40005`、500/429 → `40002`、没配 → `40006`、连不上 → `40002` 且点名主机端口 |
-| **G** | 清空 Key（只清凭据、保留地址与模型、幂等）+ 参数校验（超 255 / 形状非法 / 只剩 scheme / 尾斜杠被去掉） |
-| **尾** | 按真实账号的 `user_id` `DELETE` 后核对这张表剩 0 行 |
-
-真库独有、H2 给不出来的几件：
-
-- **★ V5 真的落地了。** `schema-kbdemo.sql` 是按**最终形态**直接建表的、且测试 profile 里
-  `spring.flyway.enabled: false` —— 所以"迁移文件写对了"和"真库上真的有这张表、这一列、
-  这个宽度"是两件事，只有这里能验。**`api_key_cipher` 的宽度尤其值得钉**：它原来写成 512
-  （只够 384 字节密文），算错了而校验层看着是放行的，属于"写入时才炸"的那一类。
-- **★ `updated_at` 真的被推前**（`UPDATE` 的 SET 里刻意不含它 → 靠 MySQL 的
-  `ON UPDATE CURRENT_TIMESTAMP(3)` 填）。这是本脚本存在的主要理由。
-  外加**对照组**：一行所有列都没变时它**不动** —— 这是 MySQL 的既定语义
-  （"有**别的**列的值真的变了才更新"），也是这套写法能成立的前提之一；
-  如果哪天有人把 `updated_at` 显式写进 SET 子句，对照组就会红。
-- **密文读回来是同一串**：E 组断言上游真实收到的 `Authorization` 就是最初写进去的明文，
-  等于把"加密入库 → 解密 → 用"整条链在真库上走了一遍（H2 那套只是同一个逻辑的副本）。
-
-> ★ **上游是脚本自己起的本地上游桩**（`ThreadingHTTPServer`，端口由系统分配）。
-> 既不受外网影响，也**不会把测试用的假 Key 发到真实厂商的服务器上** ——
-> 这一点比"少一个依赖"重要。桩按 `mode` 切换响应（ok / 401 原文回显 Key / 404 / 302 /
-> 500 / 429 / 语法对不上），并把收到的每一个请求记下来（方法、路径、`Authorization`）。
-
-> ★ **`token` 与 `user_id` 都是裸字符串，混起来编译器不会拦。** 这个脚本第一版就在这上面
-> 连栽两次：一次把 id 当 token 传（报错在 20 行之后一个 `"Bearer " + token` 上，
-> `TypeError: can only concatenate str (not "int")`），一次把 token 当 id 传
-> （`%d format: a real number is required`）。**两次的报错点都离写错的地方很远**。
-> 现在的结构是：各组只拿 token，要查库就 `uid("zhangsan")` 从模块级的 `USER_IDS` 里取。
-
-> ★ 跑它要**起一个后端**，而沙箱会在两次工具调用之间回收游离进程 ——
-> **"起服务"和"跑脚本"必须塞进同一次调用**。这次的 driver 还多做了两件事：
-> 去掉 `SERVER__PORT` / `SERVER__HOST`（WorkBuddy 会话注入的，会顶掉 `server.port`），
-> 以及每跑一次都**重新 `mvn package`** —— 因为要验的正是刚改的 `V5` 迁移文件，
-> 跑旧 jar 等于什么都没验（第一次就是拿改前的 jar 跑的，白跑一轮）。
-> 全程没碰 8081。
+覆盖管理员/员工/匿名权限、平台单例与加密、跨地址密钥隔离、本地免密探测、并发保存，以及问答忽略旧个人配置。H2 不证明 MySQL 的 Flyway 执行或 `ON UPDATE` 时间戳语义；上线前需在独立测试库验证 V8，不能对现有配置做清空验收。
 
 ### `reconcile_index.py` —— kb-ai 索引对账（默认只读，`--apply` 才清）
 
@@ -680,28 +638,16 @@ KB_APP=http://localhost:5173/login node tools/verify/ui_users.cjs   # 打 Vite�
 > 继续点了 `.btn-row-edit` / `.btn-row-disable` —— 点空落到表格第一行，
 > 把真实用户 `lisi` 的昵称改掉、状态也禁掉了。
 
-### `ui_ai.cjs` —— 我的 AI 设置（14 条：换供应商 = 换地址 + 换模型清单）
+### `ui_ai.cjs` —— 已退役，使用平台模型离线浏览器测试
 
-**2026-10-25 新增**，对应两条用户需求：「供应商选到自定义时 API 根地址要为空」、
-「选一个供应商要带出它旗下的对话模型」。这两条都只能验界面 —— 后端只存 slug / 地址 /
-模型名，不关心下拉里有什么。
+旧个人配置界面脚本直接运行会以退出码 2 停止，不会启动浏览器或访问真实服务。新验证启动独立 Vite 与浏览器 profile，拦截全部 API，覆盖员工直达零配置请求、管理员表单和角色化错误引导：
 
 ```bash
-node tools/verify/ui_ai.cjs
-KB_APP=http://127.0.0.1/login node tools/verify/ui_ai.cjs     # 走 nginx
+cd kb-web
+node --test tests/platform-model.offline.test.mjs
 ```
 
-它只切下拉、读地址与选项，**不点保存、不点测试连接**，所以有真实 Key 的环境也能反复跑：
-
-- 切到 DeepSeek：地址自动变 `https://api.deepseek.com/v1`，模型清单含
-  `deepseek-chat` / `deepseek-reasoner`，且没有 embedding / 语音这类非对话项；
-- 切到「自定义 / 自建网关」：地址**被清空**（不是保留上一家），模型下拉**没有预置项**；
-- 手改预设地址后出现「恢复默认地址」，点一下回到该供应商的预设值（2026-10-26 补）；
-- 再切到通义千问：地址换成 DashScope 兼容模式，清单换成 qwen 系列、没有 DeepSeek 残留。
-
-> ★ 有个时序坑：页面初始供应商是**库里存的那个**，如果它正好就是你要选的，
-> `@change` 不会触发（值没变），断言会测到"载入时的旧状态"。所以脚本先跳到智谱
-> 再跳回来，保证每次都是真的 change。
+测试连接与保存均使用离线桩，不读取真实密钥、不调用付费模型。还可设置 `KB_TEST_DEMO=true` 验证演示模式隐藏入口。
 
 ### `ui_kb.cjs` —— 知识库页（60 条）
 
@@ -1137,22 +1083,8 @@ git checkout HEAD -- kb-web/src/api/http.js kb-web/src/router/index.js
   自清，但 C/D 两组是"不传 kbId 算全部可见库"，真库里别人留的数据会进分子；
   ⑤本机能连 MySQL。**拿不到客户端时整个脚本判 SKIP**（约 40 条），
   不是 FAIL 也不是 PASS：靶子要自己造，造不出来就不该给结论。
-- `user_ai_config.py` 依赖六件事，任一条变了它就会红：
-  ①**V5 迁移已应用**且 `user_ai_config` 的 9 列、`api_key_cipher` 宽度 1024、
-  `idx_user` 索引、**没有 `deleted` 列**都还在 —— 有人手工改表它就在 A 组红；
-  ②种子账号 `admin` / `zhangsan` / `lisi` 还在、密码 `admin123456`（账号名写死，
-  不走环境变量）；③`kb.ai.crypto-key` 配着且是合法 32 字节 —— **它缺失时后端根本起不来**，
-  这时整脚本第一步（健康检查）就红；④`user_ai_config` 开头是 0 行：它虽然自建自清，
-  但"库里只有 zhangsan 那一行"这条断言是真的查全表；
-  ⑤**跑之前要重新打包**（`mvn package -DskipTests`）—— 它验的就是你刚改的那份迁移脚本，
-  拿着旧 jar 跑等于什么都没验（第一次就这么白跑了一轮）；
-  ⑥本机能连 MySQL。**拿不到客户端时整个脚本判 SKIP**（43 条），不是 FAIL 也不是 PASS。
-- 上面那一堆脚本里，**只有 `kb_stats.py` 与 `user_ai_config.py` 需要"先起后端再跑"**，
-  而沙箱会在两次工具调用之间回收游离进程 —— 起服务和跑脚本要放同一次调用里
-  （它们自己的 `KB_APP` 默认 8081，联调时建议显式换成别的端口，别顶着用户正在跑的那个）。
-  `user_ai_config.py` 的 driver 还要顺手做两件事：去掉会话注入的
-  `SERVER__PORT` / `SERVER__HOST`（会顶掉 `server.port`），以及确认 809x 端口空闲
-  （`Bound` 状态也算被占）。
+- `user_ai_config.py` 已退役，不再依赖或清理真实账号配置；使用上面的 H2 平台模型测试。
+- `kb_stats.py` 的验收需要先起临时后端再跑，显式指定空闲端口，保留用户正在运行的实例。
 
 改期望值之前先分清：是**契约变了**（改脚本），还是**代码坏了**（改代码）。
 
@@ -1204,17 +1136,7 @@ Flyway 的种子数据，删了之后所有脚本的第 0 步都会红。
 结尾会说一句"清理：靶子日志/文档/知识库都清干净了" —— 看到它就算干净。
 另外它是**起后端 + 跑脚本一次做完**的，跑完记得确认那个临时端口的 java 进程已经退出。
 
-`user_ai_config.py` 也自建自清（`user_ai_config` 里按真实账号 `user_id` 建的行，
-跑完 `DELETE` 并核对回到 0 行 —— 那张表本来就没有种子数据，该是空的）。
-它同样**起后端 + 跑脚本一次做完**，收尾要确认 `8092` 端口的 java 进程已经退出：
-
-```bash
-netstat -ano | findstr :8092        # 不该有输出
-```
-
-另外 `user_ai_config` 的靶子是**真账号的行**（`admin`/`zhangsan`/`lisi`），
-所以万一脚本中途被强杀，下次跑之前先手工清一次：
-`DELETE FROM kb_platform.user_ai_config;`（这张表没有种子数据，清空是安全的）。
+旧 `user_ai_config` 表保留历史个人数据。不要清空该表来运行验收；平台模型测试只清理隔离 H2 内自己创建的测试数据。
 
 ## CI（2026-10-24 起）
 

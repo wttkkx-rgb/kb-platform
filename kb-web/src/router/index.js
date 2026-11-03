@@ -69,14 +69,12 @@ const routes = [
         meta: { title: '智能问答' },
       },
       {
-        // 「我的 AI 设置」：每人填自己的 API Key 与模型（后端 /api/user/ai-config）。
-        // 登录即可，**没有角色限制** —— 管理员在这里也没有特权，他看得到的是自己那份。
-        // 路径放在 /settings 下面而不是 /users 下面，是为了在 URL 上就与
-        // 「管理员管别人」区分开（/api/users/** 整块要 KB_ADMIN，见下面 users 路由的说明）。
+        // 平台共享聊天模型：菜单仅 KB_ADMIN 可见；员工直达由页面显示无权限，
+        // 不重定向，也不发出管理员配置请求，与用户/部门管理页保持一致。
         path: 'settings/ai',
         name: 'ai-settings',
         component: () => import('@/views/AiSettingsView.vue'),
-        meta: { title: '我的 AI 设置' },
+        meta: { title: '平台模型设置' },
       },
       {
         // 部门管理已收口为管理员专属（2026-10-24）：菜单按 KB_ADMIN 隐藏、

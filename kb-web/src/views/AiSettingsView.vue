@@ -2,17 +2,15 @@
 import { computed, onMounted, reactive, ref } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { aiConfigApi } from '@/api'
+import { useUserStore } from '@/stores/user'
 
 /**
- * 「我的 AI 设置」—— 在界面上填自己的 API Key、选模型。
- *
- * 后端：`/api/user/ai-config`（四个接口，见 `api/index.js` 里的 aiConfigApi）。
- * 归属永远是**当前登录人自己**，接口连 userId 入参都没有，所以这一页不需要、
- * 也不该有"给谁配"的概念。
+ * 管理员维护所有用户共享的聊天模型；后端 /api/admin/ai-config 独立校验角色。
+ * 页面和每个请求入口也校验角色，员工直达只显示无权限，不发送管理请求。
  *
  * 三条会立刻踩的约定，写在这里免得下次重看后端：
  *  1. **Key 输入框永远是空的。** 后端只回打码值（`sk-****3f2a`），明文谁都拿不到。
- *     所以保存时"这个框是空的"= 不改（不是清空）；要清空得点旁边的按钮。
+ *     同地址留空保留已保存值，变更地址时清除旧值；显式清空需使用独立按钮。
  *     千万不要把 apiKeyHint 回填进这个框 —— 那会把星号串当成新 Key 存起来。
  *  2. **模型清单有两层来源。** 选供应商时先带出内置的「该供应商对话模型」清单
  *     （2026-10-25 加，免去手打）；点「测试连接」则拿这份配置去真打一次上游
@@ -85,13 +83,18 @@ const NON_CHAT_MODEL = /(embedding|embed|rerank|whisper|tts|speech|transcri|mode
 
 const isChatModel = (id) => Boolean(id) && !NON_CHAT_MODEL.test(id)
 
+const currentUser = useUserStore()
+const isAdmin = computed(() => currentUser.isAdmin)
 const formRef = ref()
+const keyFormRef = ref()
 const loading = ref(false)
+const loaded = ref(false)
+const loadError = ref(false)
 const saving = ref(false)
 const testing = ref(false)
 const clearing = ref(false)
 
-const saved = ref({ provider: null, baseUrl: null, chatModel: null, hasApiKey: false, apiKeyHint: null, updatedAt: null })
+const saved = ref({ provider: null, baseUrl: null, chatModel: null, hasApiKey: false, apiKeyHint: null, updatedAt: null, configured: false, source: 'deployment' })
 const models = ref([])
 const testResult = ref(null)
 
@@ -115,12 +118,15 @@ const rules = {
     },
     { max: 255, message: '不能超过 255 个字符', trigger: 'blur' },
   ],
-  chatModel: [{ max: 128, message: '不能超过 128 个字符', trigger: 'blur' }],
+  chatModel: [
+    { required: true, whitespace: true, message: '请选择或填写聊天模型', trigger: 'change' },
+    { max: 128, message: '不能超过 128 个字符', trigger: 'blur' },
+  ],
   apiKey: [{ max: 512, message: '不能超过 512 个字符', trigger: 'blur' }],
 }
 
 const currentProvider = computed(() => PROVIDERS.find((p) => p.value === form.provider))
-const baseUrlInUse = computed(() => form.baseUrl.trim() || saved.value.baseUrl || '')
+const baseUrlInUse = computed(() => form.baseUrl.trim())
 /** 空地址时的占位提示：自定义给一个"长这样"的样例，别让人对着空白框猜格式 */
 const baseUrlPlaceholder = computed(
   () => currentProvider.value?.baseUrl || 'https://你的网关地址/v1',
@@ -136,19 +142,33 @@ const canRestoreBaseUrl = computed(
 )
 
 function restoreBaseUrl() {
+  if (!isAdmin.value) return
   form.baseUrl = currentProvider.value?.baseUrl || ''
   formRef.value?.clearValidate('baseUrl')
 }
 
-/** 现在按提交会用的那份配置齐不齐 —— 不齐就不让点保存（省一次 400） */
-const keyReady = computed(() => Boolean(form.apiKey.trim()) || saved.value.hasApiKey)
-const canSave = computed(() => Boolean(form.baseUrl.trim()) && keyReady.value)
+const busy = computed(() => loading.value || saving.value || testing.value || clearing.value)
+// Key 为可选项：自建的本地模型可能不需要凭据。
+const canSave = computed(() => isAdmin.value && loaded.value && !busy.value
+  && Boolean(form.provider.trim() && form.baseUrl.trim() && form.chatModel.trim()))
+const addressChanged = computed(() => Boolean(saved.value.baseUrl)
+  && form.baseUrl.trim().replace(/\/+$/, '') !== saved.value.baseUrl.trim().replace(/\/+$/, ''))
+const keyHelp = computed(() => {
+  if (form.apiKey.trim()) return '保存后将替换平台 Key，供所有用户问答使用。'
+  if (addressChanged.value && saved.value.hasApiKey) return '变更地址并留空保存会清除旧 Key，测试连接也不会携带旧 Key。'
+  if (saved.value.hasApiKey) return '地址不变时，留空保存会保留已保存的平台 Key。'
+  return 'API Key 可选；本地免密模型可直接测试和保存。'
+})
 
 async function load() {
+  if (!isAdmin.value) return
   loading.value = true
+  loadError.value = false
   try {
     const data = await aiConfigApi.get()
+    if (!isAdmin.value) return
     saved.value = data || saved.value
+    loaded.value = true
     if (data?.provider) {
       form.provider = data.provider
     }
@@ -165,8 +185,11 @@ async function load() {
     // 明文拿不到，所以这个框每次载入都清空
     form.apiKey = ''
     formRef.value?.clearValidate()
+    keyFormRef.value?.clearValidate()
     testResult.value = null
   } catch {
+    loaded.value = false
+    loadError.value = true
     // 失败时 http.js 已经弹过提示了，这里不再弹第二条
   } finally {
     loading.value = false
@@ -176,6 +199,7 @@ async function load() {
 onMounted(load)
 
 function onProviderChange(value) {
+  if (!isAdmin.value) return
   const preset = PROVIDERS.find((p) => p.value === value)
 
   // 地址：预设供应商带默认地址；自定义**主动清空**，让用户自己填根地址
@@ -192,8 +216,11 @@ function onProviderChange(value) {
 }
 
 async function onTest() {
-  const valid = await formRef.value?.validate().catch(() => false)
-  if (!valid) return
+  if (!isAdmin.value || !loaded.value || busy.value) return
+  // 探测 /models 后才选择模型，不要求先填 chatModel。
+  const valid = await formRef.value?.validateField('baseUrl').catch(() => false)
+  const keyValid = await keyFormRef.value?.validate().catch(() => false)
+  if (!valid || !keyValid || !isAdmin.value || busy.value) return
 
   testing.value = true
   testResult.value = null
@@ -228,23 +255,25 @@ async function onTest() {
 }
 
 async function onSave() {
+  if (!isAdmin.value || !loaded.value || busy.value) return
   const valid = await formRef.value?.validate().catch(() => false)
-  if (!valid) return
+  const keyValid = await keyFormRef.value?.validate().catch(() => false)
+  if (!valid || !keyValid || !isAdmin.value || busy.value) return
 
   saving.value = true
   try {
     const payload = {
-      provider: form.provider,
+      provider: form.provider.trim(),
       baseUrl: form.baseUrl.trim(),
-      chatModel: form.chatModel.trim() || null,
+      chatModel: form.chatModel.trim(),
     }
-    // 有值才带。空着 = 不改（后端把空值定义为"不改"，见 api/index.js 的说明）
+    // 不回传打码值；空值由后端按地址是否变化决定保留或清除旧 Key。
     const key = form.apiKey.trim()
     if (key) {
       payload.apiKey = key
     }
     await aiConfigApi.save(payload)
-    ElMessage.success('已保存')
+    ElMessage.success('平台模型配置已保存')
     await load()
   } catch (e) {
     if (!e?.displayMessage) ElMessage.error(e?.message || '保存失败')
@@ -254,18 +283,19 @@ async function onSave() {
 }
 
 async function onClearKey() {
-  try {
-    await ElMessageBox.confirm(
-      '清空已保存的 API Key？地址与模型选择会保留，但这个 Key 需要重新填一次。',
-      '清空 API Key',
-      { type: 'warning', confirmButtonText: '清空', cancelButtonText: '取消' },
-    )
-  } catch {
-    return
-  }
-
+  if (!isAdmin.value || !loaded.value || busy.value) return
   clearing.value = true
   try {
+    try {
+    await ElMessageBox.confirm(
+      '清空平台 API Key 会影响所有用户的共享问答。地址与模型选择会保留，需要密钥的模型须重新填写 Key 后才能使用。',
+      '清空平台 API Key',
+      { type: 'warning', confirmButtonText: '清空', cancelButtonText: '取消' },
+    )
+    } catch {
+      return
+    }
+    if (!isAdmin.value) return
     await aiConfigApi.clearApiKey()
     ElMessage.success('已清空')
     await load()
@@ -283,23 +313,37 @@ const hintText = computed(() => saved.value.apiKeyHint || '')
 <template>
   <div v-loading="loading">
     <div class="toolbar">
-      <h2 class="title">我的 AI 设置</h2>
+      <h2 class="title">平台模型设置</h2>
       <div class="spacer" />
-      <el-tag v-if="saved.hasApiKey" type="success" size="small" effect="plain">已配置 Key</el-tag>
-      <el-tag v-else type="info" size="small" effect="plain">未配置 Key</el-tag>
-      <span v-if="saved.updatedAt" class="muted">更新于 {{ saved.updatedAt }}</span>
+      <template v-if="isAdmin && loaded">
+        <el-tag v-if="saved.hasApiKey" type="success" size="small" effect="plain">平台 Key 已保存</el-tag>
+        <el-tag v-else type="info" size="small" effect="plain">未保存平台 Key</el-tag>
+        <span v-if="saved.updatedAt" class="muted">更新于 {{ saved.updatedAt }}</span>
+      </template>
     </div>
 
+    <el-alert v-if="!isAdmin" type="info" :closable="false" show-icon
+      title="你没有查看平台模型设置的权限"
+      description="平台聊天模型由管理员统一维护，员工可直接使用智能问答。如需调整模型或处理配置问题，请联系管理员。" />
+
+    <template v-else>
     <p class="page-lede">
-      这些配置只属于当前账号，用来发起问答与检索；其它用户各填各的。
+      所有管理员维护同一份平台聊天模型，保存后供所有用户问答使用；向量模型仍由部署环境配置。
     </p>
+
+    <el-alert v-if="loadError" type="error" :closable="false" class="intro" title="平台配置加载失败，请重试">
+      <el-button link type="primary" :disabled="busy" @click="load">重新加载</el-button>
+    </el-alert>
+    <el-alert v-else-if="loaded" :type="saved.configured && saved.source === 'platform' ? 'success' : 'info'"
+      :closable="false" class="intro" data-test="ai-config-source"
+      :title="saved.source === 'deployment' ? '尚未保存平台配置，问答沿用部署环境的系统模型' : saved.configured ? '平台配置已生效，所有用户共享此聊天模型' : '平台配置尚不完整，请补全供应商、地址和聊天模型'" />
 
     <el-alert
       type="info"
       :closable="false"
       class="intro"
       title="API Key 加密保存"
-      description="保存后只返回打码值，明文不会再次显示。刷新后输入框为空；留空保存表示不修改。"
+      description="保存后只返回打码值，明文不会再次显示。同地址留空保留已保存值；变更地址时留空会清除旧 Key。本地免密模型可不填 Key。"
     />
 
     <div class="settings-panel">
@@ -309,7 +353,7 @@ const hintText = computed(() => saved.value.apiKeyHint || '')
           <p>选供应商会带出地址模板和常用模型；也可以手动填写。</p>
         </header>
 
-        <el-form ref="formRef" :model="form" :rules="rules" label-width="110px" @submit.prevent>
+        <el-form ref="formRef" :model="form" :rules="rules" :disabled="busy || !loaded" label-width="110px" @submit.prevent>
         <el-form-item label="供应商" prop="provider">
           <el-select
             v-model="form.provider"
@@ -361,7 +405,7 @@ const hintText = computed(() => saved.value.apiKeyHint || '')
             <el-option v-for="m in models" :key="m" :label="m" :value="m" />
           </el-select>
           <span class="muted inline">
-            留空 = 用供应商的默认模型；点「测试连接」会换成你账号下实际可用的清单
+            必须选择或填写聊天模型；可先测试连接，再从返回的模型清单中选择
           </span>
         </el-form-item>
       </el-form>
@@ -370,10 +414,10 @@ const hintText = computed(() => saved.value.apiKeyHint || '')
       <section class="settings-section">
         <header class="section-head">
           <h3>API Key</h3>
-          <p>测试连接会真实请求一次上游，不会把当前表单里的 Key 落库。</p>
+          <p>测试连接只读取上游模型列表，不生成回答，也不保存当前表单里的 Key。</p>
         </header>
 
-        <el-form :model="form" :rules="rules" label-width="110px" class="key-form" @submit.prevent>
+        <el-form ref="keyFormRef" :model="form" :rules="rules" :disabled="busy || !loaded" label-width="110px" class="key-form" @submit.prevent>
         <el-form-item label="新的 Key" prop="apiKey">
           <el-input
             v-model="form.apiKey"
@@ -381,22 +425,23 @@ const hintText = computed(() => saved.value.apiKeyHint || '')
             type="password"
             show-password
             autocomplete="off"
-            placeholder="粘贴你自己的 Key；留空表示不修改"
+            placeholder="填写平台 Key；免密模型可留空"
           />
           <div class="muted inline">
             已保存的是
             <code data-test="ai-api-key-hint">{{ hintText || '（还没有）' }}</code>
-            。留空保存 = 不改这一项。
+            。{{ keyHelp }}
           </div>
         </el-form-item>
       </el-form>
 
       <div class="actions">
-        <el-button data-test="ai-test" :loading="testing" @click="onTest">测试连接</el-button>
+        <el-button data-test="ai-test" :loading="testing" :disabled="busy || !loaded" @click="onTest">测试连接</el-button>
         <el-button
           v-if="saved.hasApiKey"
           data-test="ai-clear-key"
           :loading="clearing"
+          :disabled="busy || !loaded"
           type="danger"
           plain
           @click="onClearKey"
@@ -439,11 +484,12 @@ const hintText = computed(() => saved.value.apiKeyHint || '')
       <el-button data-test="ai-save" type="primary" :loading="saving" :disabled="!canSave" @click="onSave">
         保存
       </el-button>
-      <span v-if="!keyReady" class="muted">还没有 Key，先在上面贴一个再保存（也可以先「测试连接」确认能用）</span>
+      <span v-if="!form.chatModel.trim()" class="muted">请选择或填写聊天模型后保存</span>
       <span v-else-if="baseUrlInUse" class="muted">
         当前提交的地址：<code>{{ baseUrlInUse }}</code>
       </span>
     </div>
+    </template>
   </div>
 </template>
 

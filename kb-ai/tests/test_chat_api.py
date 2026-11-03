@@ -244,7 +244,7 @@ def test_503_message_distinguishes_incomplete_headers_from_missing_configuration
     assert f"source={SOURCE_REQUEST_HEADER}" in message
     # 而且**不能出现明文 Key**
     assert "sk-real-machine-key-3f2a" not in message
-    assert "sk-…3f2a" in message
+    assert "sk-…3f2a" not in message, "平台共享密钥的打码提示也只向管理员回显"
 
 
 # ============================================================ 生成路径（桩模型）

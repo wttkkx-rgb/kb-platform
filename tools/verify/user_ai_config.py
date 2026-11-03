@@ -39,6 +39,13 @@
 import json
 import os
 import sys
+
+if __name__ == "__main__":
+    print("RETIRED: personal AI configuration verification is disabled. "
+          "Use PlatformAiConfigWebTest and ChatStreamApiWebTest (isolated H2). "
+          "No service or database was accessed.")
+    raise SystemExit(2)
+
 import threading
 import time
 import urllib.error

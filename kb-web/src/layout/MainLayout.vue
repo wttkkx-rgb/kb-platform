@@ -11,6 +11,7 @@ const user = useUserStore()
 
 // 与 router/index.js 的 REQUIRE_AUTH 保持同一口径（!== 'false'，默认开）。
 const requireAuth = import.meta.env.VITE_REQUIRE_AUTH !== 'false'
+const demoMode = import.meta.env.VITE_DEMO_MODE === 'true'
 
 const isAdmin = computed(() => user.isAdmin)
 const pwdVisible = ref(false)
@@ -45,12 +46,16 @@ const navGroups = computed(() => [
     ],
   },
   {
-    label: '个人',
-    items: [{ to: '/settings/ai', name: '我的 AI 设置', icon: 'Setting', cls: 'menu-ai-settings' }],
+    label: '平台设置',
+    admin: true,
+    hiddenInDemo: true,
+    items: [{ to: '/settings/ai', name: '平台模型设置', icon: 'Setting', cls: 'menu-ai-settings' }],
   },
 ])
 
-const visibleGroups = computed(() => navGroups.value.filter((g) => !g.admin || isAdmin.value))
+const visibleGroups = computed(() =>
+  navGroups.value.filter((g) => (!g.admin || isAdmin.value) && (!demoMode || !g.hiddenInDemo)),
+)
 
 function isActive(path) {
   return route.path === path

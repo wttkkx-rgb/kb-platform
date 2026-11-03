@@ -185,6 +185,7 @@ class ChatStreamApiWebTest {
 
     private TestHttp http;
     private String zhangsan;
+    private String admin;
 
     /**
      * 本用例开始前桩已经收到过多少次请求。
@@ -201,6 +202,8 @@ class ChatStreamApiWebTest {
         http = new TestHttp(environment.getRequiredProperty("local.server.port", Integer.class));
         stubCallsBefore = STUB.requestCount();
         zhangsan = login("zhangsan");
+        admin = login("admin");
+        clearPlatformConfig();
         login("lisi"); // 只是为了确认种子用户可用（越权用例要拿 lisi 的会话）
     }
 
@@ -213,10 +216,8 @@ class ChatStreamApiWebTest {
     @AfterEach
     void cleanUp() {
         jdbc.update("DELETE FROM ai_retrieval_log WHERE trace_id = ?", TRACE_ID);
-        // 代传那一组会往 user_ai_config 写行（走的是真实接口，顺带覆盖了加密入库那条路）。
-        // 不清的话它会活到下一个用例 —— 于是"没配过就不发头"那条会被上一个用例污染成假红，
-        // 而报出来的现象是"用户没配 Key 却发了头"，看着像被测代码坏了。
-        jdbc.update("DELETE FROM user_ai_config WHERE user_id = ?", USER_ZHANGSAN);
+        clearPlatformConfig();
+        jdbc.update("DELETE FROM user_ai_config WHERE id = 9873");
     }
 
     // ==================================================================
@@ -592,16 +593,16 @@ class ChatStreamApiWebTest {
     }
 
     // ==================================================================
-    // 六、每用户凭据的代传（待定项 ⑬ 的方案 A：Java 出站时挂 X-Ai-* 头）
+    // 六、管理员平台凭据供普通员工问答（Java 出站时挂 X-Ai-* 头）
     //
     // 这一组的断言对象是**桩收到的请求头**，不是"看起来传过去了"：
     // §3.8 把 Key 加密入库之后，它到底有没有变成下游能用的东西，只有这一层能证明。
     // ==================================================================
 
     @Test
-    @DisplayName("★ 配了自己的 Key → 三个 X-Ai-* 头原样代传给 kb-ai，明文只出现在头里")
-    void userCredentialIsForwardedToPython() throws Exception {
-        saveAiConfig(FORWARDED_KEY, "https://user-a.example.com/v1", "user-model-a", zhangsan);
+    @DisplayName("★ 管理员配平台 Key，员工提问 → 三个 X-Ai-* 头原样代传给 kb-ai，明文只出现在头里")
+    void platformCredentialIsForwardedToEmployeeChat() throws Exception {
+        saveAiConfig(FORWARDED_KEY, "https://user-a.example.com/v1", "user-model-a", admin);
 
         TestHttp.Resp r = chat(sessionBody(SESSION_MINE, QUESTION), zhangsan);
 
@@ -630,8 +631,8 @@ class ChatStreamApiWebTest {
     @Test
     @DisplayName("★ 清空 Key 但留着地址与模型 → 仍发两个头（本地推理服务不要 Key，不能判成没配）")
     void clearedKeyStillForwardsBaseUrlAndModel() throws Exception {
-        saveAiConfig(FORWARDED_KEY, "http://127.0.0.1:11434/v1", "qwen2.5", zhangsan);
-        assertThat(http.delete("/api/user/ai-config/api-key", zhangsan).status()).isEqualTo(200);
+        saveAiConfig(FORWARDED_KEY, "http://127.0.0.1:11434/v1", "qwen2.5", admin);
+        assertThat(http.delete("/api/admin/ai-config/api-key", admin).status()).isEqualTo(200);
 
         chat(sessionBody(SESSION_MINE, QUESTION), zhangsan);
 
@@ -645,10 +646,8 @@ class ChatStreamApiWebTest {
     @DisplayName("★ 配了但密文解不开 → 开流前失败：不调 Python、不留消息，也不静默回落系统 Key")
     void undecryptableKeyFailsBeforeStreaming() throws Exception {
         // 造"主密钥换过"的现场：一段合法 base64，但长度不足以容纳 IV(12) + 认证标签(16)
-        jdbc.update("INSERT INTO user_ai_config "
-                        + "(id, user_id, provider, base_url, chat_model, api_key_cipher, api_key_hint) "
-                        + "VALUES (9871, ?, 'custom', 'https://user-a.example.com/v1', 'user-model-a', 'AAAA', "
-                        + "'sk-****9999')", USER_ZHANGSAN);
+        jdbc.update("UPDATE platform_ai_config SET provider='custom', base_url='https://user-a.example.com/v1', "
+                + "chat_model='user-model-a', api_key_cipher='AAAA', api_key_hint='sk-****9999' WHERE id=1");
         long messagesBefore = aliveMessagesOf(SESSION_MINE);
 
         TestHttp.Resp r = chat(sessionBody(SESSION_MINE, QUESTION), zhangsan);
@@ -669,14 +668,50 @@ class ChatStreamApiWebTest {
     @Test
     @DisplayName("历史未批准模型地址在开流前拒绝，不发 Python 请求、不写消息")
     void unapprovedPersistedEndpointFailsBeforeStreaming() throws Exception {
-        jdbc.update("INSERT INTO user_ai_config (id, user_id, provider, base_url, chat_model) "
-                + "VALUES (9872, ?, 'custom', 'http://169.254.169.254/latest/meta-data', 'model')", USER_ZHANGSAN);
+        jdbc.update("UPDATE platform_ai_config SET provider='custom',base_url='http://169.254.169.254/latest/meta-data',chat_model='model' WHERE id=1");
         long messagesBefore = aliveMessagesOf(SESSION_MINE);
         TestHttp.Resp r = chat(sessionBody(SESSION_MINE, QUESTION), zhangsan);
         assertThat(r.status()).as(r.body()).isEqualTo(400);
         assertThat(r.body()).contains("\"code\":10001");
         assertPythonNotCalled();
         assertThat(aliveMessagesOf(SESSION_MINE)).isEqualTo(messagesBefore);
+    }
+
+    @Test
+    @DisplayName("旧个人模型与请求伪造头不能覆盖平台配置，且无平台配置时只沿用部署模型")
+    void employeePersonalConfigurationAndHeadersAreIgnored() throws Exception {
+        jdbc.update("INSERT INTO user_ai_config (id,user_id,provider,base_url,chat_model,api_key_cipher) "
+                + "VALUES (9873,2,'custom','http://169.254.169.254/latest/meta-data','personal','AAAA')");
+        TestHttp.Resp first = http.postJson("/api/ai/chat", sessionBody(SESSION_MINE, QUESTION), zhangsan,
+                Map.of("X-Trace-Id", TRACE_ID, AiCredential.HEADER_API_KEY, "sk-employee-override",
+                        AiCredential.HEADER_BASE_URL, "http://169.254.169.254", AiCredential.HEADER_MODEL, "override"));
+        assertThat(first.body()).contains("event: done");
+        assertThat(STUB.lastRequest().header(AiCredential.HEADER_API_KEY)).isNull();
+        assertThat(STUB.lastRequest().header(AiCredential.HEADER_BASE_URL)).isNull();
+        assertThat(STUB.lastRequest().header(AiCredential.HEADER_MODEL)).isNull();
+
+        saveAiConfig(FORWARDED_KEY, "https://user-a.example.com/v1", "platform-model", admin);
+        TestHttp.Resp second = chat(sessionBody(SESSION_MINE, QUESTION), zhangsan);
+        assertThat(second.body()).contains("event: done");
+        assertThat(STUB.lastRequest().header(AiCredential.HEADER_API_KEY)).isEqualTo(FORWARDED_KEY);
+        assertThat(STUB.lastRequest().header(AiCredential.HEADER_MODEL)).isEqualTo("platform-model");
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM user_ai_config WHERE id=9873", Long.class)).isEqualTo(1L);
+    }
+
+    @Test
+    void malformedPlatformCipherAlsoFailsBeforeStreaming() throws Exception {
+        jdbc.update("UPDATE platform_ai_config SET provider='custom',base_url='https://user-a.example.com/v1',"
+                + "chat_model='model',api_key_cipher='not-base64%%%secret' WHERE id=1");
+        long before = aliveMessagesOf(SESSION_MINE);
+        TestHttp.Resp response = chat(sessionBody(SESSION_MINE, QUESTION), zhangsan);
+        assertThat(response.body()).contains("\"code\":40006").contains("管理员").doesNotContain("not-base64");
+        assertPythonNotCalled();
+        assertThat(aliveMessagesOf(SESSION_MINE)).isEqualTo(before);
+    }
+
+    private void clearPlatformConfig() {
+        jdbc.update("UPDATE platform_ai_config SET provider=NULL,base_url=NULL,chat_model=NULL,"
+                + "api_key_cipher=NULL,api_key_hint=NULL,updated_by=NULL WHERE id=1");
     }
 
     // ==================================================================
@@ -696,7 +731,7 @@ class ChatStreamApiWebTest {
      * （加密 → 解密）换成手写的常量 —— 两边一起错也能绿。
      */
     private void saveAiConfig(String apiKey, String baseUrl, String model, String token) throws Exception {
-        TestHttp.Resp r = http.putJson("/api/user/ai-config",
+        TestHttp.Resp r = http.putJson("/api/admin/ai-config",
                 "{\"provider\":\"custom\",\"baseUrl\":\"" + baseUrl + "\",\"chatModel\":\"" + model
                         + "\",\"apiKey\":\"" + apiKey + "\"}", token);
         assertThat(r.status()).as("保存 AI 配置失败：" + r.body()).isEqualTo(200);

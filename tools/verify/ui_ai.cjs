@@ -16,6 +16,11 @@
  *   node tools/verify/ui_ai.cjs
  *   KB_APP=http://127.0.0.1/login node tools/verify/ui_ai.cjs
  */
+if (require.main === module) {
+  console.error('RETIRED: run node --test tests/platform-model.offline.test.mjs from kb-web instead. No browser or service was accessed.')
+  process.exit(2)
+}
+
 const path = require('node:path')
 const { launch, sleep, createChecker } = require('./lib/cdp')
 

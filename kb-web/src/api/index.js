@@ -14,7 +14,7 @@ import http from './http'
  *        `KbUpdateReq` 里没有 parentId。别照着"目录树"的直觉去加。
  *   - `/api/doc/**`（列表/详情/状态 ETag/删除/重建索引；上传与下载地址卡对象存储，**不占位**）
  *   - `/api/chat/**` + `/api/ai/retrieve`（会话四件套 + 检索调试）
- *   - `/api/user/ai-config/**`（每用户自己的 API Key 与模型选择，见下面 aiConfigApi）
+ *   - `/api/admin/ai-config/**`（仅管理员维护平台共享聊天模型，见下面 aiConfigApi）
  *
  * **还没写的是** `/api/ai/chat`（§3.6.5 的 SSE 问答，调它拿 404 + `code=10004`）。
  * 页面里对这种要有明确提示，别把"后端没实现"显示成"系统错误"，否则排查方向会跑偏。
@@ -296,40 +296,39 @@ export const chatApi = {
   // 流式问答在 ./sse.js 的 chatStream（EventSource 不支持 POST）
 }
 
-/* ---------- 我的 AI 设置 /api/user/ai-config（2026-10-16 新增） ---------- */
+/* ---------- 平台共享聊天模型 /api/admin/ai-config（仅 KB_ADMIN） ---------- */
 export const aiConfigApi = {
   /**
-   * GET /api/user/ai-config -> { provider, baseUrl, chatModel, hasApiKey, apiKeyHint, updatedAt }
+   * GET -> { provider, baseUrl, chatModel, hasApiKey, apiKeyHint, updatedAt, configured, source }
    *
-   * 从未配置过返回**全空的 200**，不是 404 —— 空态是正常态。
-   * 响应里**没有明文 Key**，只有打码值 `apiKeyHint`（如 `sk-****3f2a`）。
+   * configured 只表示平台覆盖配置完整；source=deployment 时问答仍沿用部署模型。
+   * 响应没有明文 Key，只有打码值 apiKeyHint。
    */
-  get: () => http.get('/api/user/ai-config'),
+  get: () => http.get('/api/admin/ai-config'),
 
   /**
-   * PUT /api/user/ai-config  body: { provider, baseUrl, chatModel?, apiKey? }
+   * PUT body: { provider, baseUrl, chatModel, apiKey? }
    *
-   * ⚠️ `apiKey` 为空（不传 / null / 空串 / 全空白）表示**不改**，不是清空。
-   * 清空必须走下面的 clearApiKey。这样"只改模型名"的保存不会顺手把 Key 抹掉。
-   * 也**不要**把回显的打码值当 Key 回传 —— 它会被当成新 Key 存起来（存的是星号串）。
+   * apiKey 为空：同地址保留已有值，变更地址时清除旧值，允许本地免密模型。
+   * 显式清空使用 clearApiKey；禁止将 apiKeyHint 回填为新 Key。
    */
-  save: (data) => http.put('/api/user/ai-config', data),
+  save: (data) => http.put('/api/admin/ai-config', data),
 
-  /** DELETE /api/user/ai-config/api-key —— 只清凭据，保留地址与模型选择。幂等 */
-  clearApiKey: () => http.delete('/api/user/ai-config/api-key'),
+  /** DELETE —— 只清平台凭据，保留地址与模型选择。幂等 */
+  clearApiKey: () => http.delete('/api/admin/ai-config/api-key'),
 
   /**
-   * POST /api/user/ai-config/test  body: { baseUrl?, apiKey? }（都可省）-> 
+   * POST /test body: { baseUrl?, apiKey? } ->
    *   { models: string[], latencyMs, baseUrl, message }
    *
    * 后端拿这份配置去真打一次上游 `GET /models`，把可用模型清单带回来给下拉框用。
-   * 两个字段都是"有值就用请求里的，空则用库里已保存的" —— 所以支持**先测再存**。
+   * 支持先测再存；空 Key 只在地址相同时复用已保存值，换址不携带旧 Key。
    *
    * 失败一律是业务码，会走 http.js 的 reject 分支（`e.code` / `e.displayMessage`）：
    * `40004` 凭据被上游拒 / `40005` 该地址没有 /models（≠ Key 有问题！）/ 
    * `40002` 不通或上游 5xx / `40001` 超时 / `40006` 还没配。
    */
-  test: (data) => http.post('/api/user/ai-config/test', data),
+  test: (data) => http.post('/api/admin/ai-config/test', data),
 }
 
 /* ---------- 统计看板 /api/kb/stats（文档 3.3.6，2026-10-19 接入前端） ---------- */

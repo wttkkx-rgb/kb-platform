@@ -77,7 +77,7 @@ async function installFixture(cdp, origin = 'http://127.0.0.1:5174') {
         const pageSize = Number(url.searchParams.get('pageSize') || 10)
         const allKbs = state.kbCount <= 2 ? kbRows.slice(0, state.kbCount) : [...kbRows, ...Array.from({ length: state.kbCount - 2 }, (_, i) => ({ ...kbRows[1], id: String(i + 3), name: `项目资料 ${i + 3}` }))]
         data = { total: allKbs.length, list: allKbs.slice((pageNum - 1) * pageSize, pageNum * pageSize) }
-      } else if (p === '/api/user/ai-config') data = { provider: 'openai', chatModel: 'test-model', hasApiKey: true, apiKeyHint: '已配置' }
+      } else if (p === '/api/admin/ai-config') data = { provider: 'openai', baseUrl: 'https://api.openai.com/v1', chatModel: 'test-model', hasApiKey: true, apiKeyHint: '已配置', configured: true, source: 'platform' }
       else if (p === '/api/doc/7/preview') {
         if (state.previewDelay) await new Promise(r => setTimeout(r, state.previewDelay))
         if (state.denied) status = 403

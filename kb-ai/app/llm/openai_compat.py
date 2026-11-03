@@ -1,7 +1,7 @@
 """OpenAI 兼容的 `POST {base_url}/chat/completions` 流式实现（`KB_AI_LLM_PROVIDER=openai`）。
 
 【为什么是一个"OpenAI 兼容"而不是"某一家"的实现】
-平台上每用户的配置是 `base_url` + `model` + `api_key` 三项（`user_ai_config`），
+平台管理员的共享配置是 `base_url` + `model` + `api_key` 三项，
 "测试连接"打的是 `GET /models` —— 那套形状就是 OpenAI 的。所以一处实现能同时覆盖
 OpenAI / DeepSeek / 通义 / 火山 / vLLM / Ollama（本地）等等，**不需要为每家写一个类**。
 真遇到不兼容的，再加一个实现类，`api/chat.py` 与 `chat/pipeline.py` 一行都不用改。
@@ -22,8 +22,8 @@ OpenAI / DeepSeek / 通义 / 火山 / vLLM / Ollama（本地）等等，**不需
 
 【报错里不许出现明文 Key】
 上游拒绝时最容易做错的事，是把请求头原样回显到日志/响应里。
-所以所有异常构造都只用 `LlmCredential.masked()`（前 3 后 4，与 Java §3.8.4 同口径），
-而**本模块不打任何"请求详情"级别的日志**（`credentials.py` 的模块注释里写过同一条）。
+共享密钥连打码提示也只向管理员回显。员工可见异常不包含密钥提示或上游错误原文，
+避免上游回显密钥、部分密钥或其他敏感诊断；本模块也不记录请求详情。
 """
 
 from __future__ import annotations
@@ -50,10 +50,6 @@ DEFAULT_TIMEOUT_SECONDS = 60.0
 #: 连接超时单独给 3s（同 Java 侧 `kb.ai.connect-timeout` 的口径）：
 #: 连不上要**尽快**失败，让调用方拿到 40002 而不是干等一分钟。
 CONNECT_TIMEOUT_SECONDS = 3.0
-
-#: 上游错误体的截断长度。它的用途是"让人一眼看出是 Key 错了还是模型名错了"，
-#: 不是把上游的整个 JSON（可能几百 KB）搬进我们的响应和 Java 的日志。
-_ERROR_SNIPPET_MAX = 300
 
 #: 默认温度。**宁低不高**：这是"依据资料回答"的场景，temperature 高了会开始编。
 #: 调用方（前端）传了就用它传的。
@@ -120,14 +116,14 @@ class OpenAiCompatLlmProvider(LlmProvider):
             raise ApiError(
                 504,
                 "llm_upstream_timeout",
-                f"等待模型服务超时（{url}）；本次调用 {self._credential.masked()}",
+                f"等待模型服务超时（{url}），请联系管理员检查平台模型服务",
             ) from exc
         except httpx.HTTPError as exc:
             raise ApiError(
                 502,
                 "llm_upstream_unreachable",
                 f"连不上模型服务（{url}，{type(exc).__name__}）；"
-                f"本次调用 {self._credential.masked()}",
+                "请联系管理员检查平台模型服务",
             ) from exc
 
         if emitted == 0:
@@ -178,14 +174,8 @@ class OpenAiCompatLlmProvider(LlmProvider):
 
         统一 502（而不是把上游的 401 原样抛出去）：契约里只有 `40001`/`40002`
         两个由 Python 侧产生的错误码（§3.6.5），状态码只影响日志里的那一行。
-        **读错误体要放在 try 里**：读的时候也可能超时/断开。
+        上游错误正文可能回显共享密钥，不读取或转述给员工。
         """
-        snippet = ""
-        try:
-            snippet = response.read().decode("utf-8", "replace").strip()[:_ERROR_SNIPPET_MAX]
-        except httpx.HTTPError as exc:  # 连错误体都读不到，就当没有
-            snippet = f"（错误体读取失败：{type(exc).__name__}）"
-
         hint = {
             401: "上游拒绝了这把 Key",
             403: "上游拒绝了这个模型 / 这组权限",
@@ -197,7 +187,7 @@ class OpenAiCompatLlmProvider(LlmProvider):
             502,
             "llm_upstream_rejected",
             f"{hint}（HTTP {response.status_code}，{url}）；"
-            f"本次调用 {self._credential.masked()}；上游原文：{snippet or '（空）'}",
+            "请联系管理员检查平台模型配置",
         )
 
 
@@ -262,7 +252,7 @@ def _deltas(response: httpx.Response) -> Iterator[str]:
         # 这种帧不是"答案的一部分"，必须变成失败而不是被当成空增量丢掉。
         error = event.get("error") if isinstance(event, dict) else None
         if error:
-            raise ApiError(502, "llm_upstream_error", f"上游在流内返回了错误：{str(error)[:_ERROR_SNIPPET_MAX]}")
+            raise ApiError(502, "llm_upstream_error", "模型服务在流内返回了错误，请联系管理员检查平台模型服务")
 
         # 某些兼容服务不发 [DONE]，但会显式发 stop；两种正常收尾均支持。
         # length 等终止原因不能被后续的 [DONE] 掩盖，否则半句话也会记成成功。
