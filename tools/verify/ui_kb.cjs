@@ -230,12 +230,39 @@ function cellExpr(rowText, header) {
 
 /** 点某一行里的按钮；找不到或按钮 disabled 就返回 false（不点空） */
 async function clickRowBtn(cdp, rowText, btnClass) {
+  const managementAction = ['.btn-kb-auth', '.btn-kb-edit', '.btn-kb-delete'].includes(btnClass)
+  let menuFor = null
+  if (managementAction) {
+    const more = await cdp.eval(`(() => {
+      const r = ${rowExpr(rowText)}
+      const b = r?.querySelector('.btn-kb-more')
+      const group = r?.querySelector('.kb-row-actions')
+      if (!b || b.disabled || !group?.dataset.kbId) return null
+      const rect = b.getBoundingClientRect()
+      if (!rect.width || !rect.height) return null
+      return { x: rect.left + rect.width / 2, y: rect.top + rect.height / 2, id: group.dataset.kbId }
+    })()`)
+    if (!more) return false
+    menuFor = more.id
+    await clickAt(cdp, more)
+    const visible = await waitFor(cdp, `(() => {
+      const menu = [...document.querySelectorAll('[data-kb-menu-for]')]
+        .find(m => m.dataset.kbMenuFor === ${q(menuFor)})
+      const b = menu?.querySelector(${q(btnClass)})
+      return !!b && b.getBoundingClientRect().width > 0 && getComputedStyle(b).visibility !== 'hidden'
+    })()`, 3000, '本行管理菜单')
+    if (!visible) return false
+    await sleep(200)
+  }
   const sel = `(() => {
     const r = ${rowExpr(rowText)}
     if (!r) return null
-    const b = r.querySelector(${q(btnClass)})
-    if (!b || b.disabled) return null
+    const menu = [...document.querySelectorAll('[data-kb-menu-for]')]
+      .find(m => m.dataset.kbMenuFor === ${q(menuFor)})
+    const b = ${managementAction ? 'menu' : 'r'}?.querySelector(${q(btnClass)})
+    if (!b || b.disabled || b.getAttribute('aria-disabled') === 'true') return null
     const rb = b.getBoundingClientRect()
+    if (!rb.width || !rb.height || getComputedStyle(b).visibility === 'hidden') return null
     return { x: Math.round(rb.left + rb.width / 2), y: Math.round(rb.top + rb.height / 2) }
   })()`
   const box = await cdp.eval(sel)
@@ -636,11 +663,12 @@ async function main() {
             edit: vis('.btn-kb-edit'),
             auth: vis('.btn-kb-auth'),
             del: vis('.btn-kb-delete'),
+            more: vis('.btn-kb-more'),
             readonly: vis('.perm-readonly'),
           }
         })()`)
         check('★ 非管理员看不到「编辑 / 授权 / 删除」三个按钮（后端下发的 myPermLevel 不是 MANAGE）',
-          btnState.row && !btnState.edit && !btnState.auth && !btnState.del,
+          btnState.row && !btnState.edit && !btnState.auth && !btnState.del && !btnState.more,
           JSON.stringify(btnState))
         check('  └ 但「详情」还在（READ 也要能看内容）', btnState.detail === true,
           JSON.stringify(btnState))

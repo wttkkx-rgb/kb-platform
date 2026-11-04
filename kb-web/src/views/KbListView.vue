@@ -278,35 +278,38 @@ onMounted(load)
         </el-table-column>
         <el-table-column prop="docCount" label="文档数" width="70" />
         <el-table-column prop="createdAt" label="创建时间" min-width="145" />
-        <el-table-column label="操作" width="240" fixed="right">
+        <el-table-column label="操作" width="216" fixed="right">
           <template #default="{ row }">
-            <el-button link type="primary" class="btn-kb-detail" @click="openDetail(row)">
-              详情
-            </el-button>
-            <!-- 看文档只要 READ，所以这个入口对所有人都在（见 openDocs 的说明） -->
-            <el-button link type="primary" class="btn-kb-docs" @click="openDocs(row)">
-              文档
-            </el-button>
-            <template v-if="canManage(row)">
-              <el-button link type="primary" class="btn-kb-auth" @click="openAuthorize(row)">
-                授权
+            <div class="kb-row-actions" :data-kb-id="String(row.id)">
+              <el-button link type="primary" size="small" class="btn-kb-detail" @click="openDetail(row)">
+                详情
               </el-button>
-              <el-button link type="primary" class="btn-kb-edit" @click="openEdit(row)">
-                编辑
+              <el-button link type="primary" size="small" class="btn-kb-docs" @click="openDocs(row)">
+                文档
               </el-button>
-              <el-button link type="danger" class="btn-kb-delete" @click="onDelete(row)">
-                删除
-              </el-button>
-            </template>
-            <!--
-              没有管理权时给个明确的说明，而不是留一片空白。
-              空白会让人以为是"按钮没加载出来"，然后反复刷新。
-            -->
-            <span
-              v-else
-              class="perm-readonly muted"
-              :title="`你对这个库的权限是 ${row.myPermLevel || '未知'}，只有详情可看`"
-            >只读</span>
+              <div class="kb-actions-tail">
+                <el-dropdown v-if="canManage(row)" trigger="click" placement="bottom-end">
+                  <el-button text size="small" class="btn-kb-more" :aria-label="`${row.name}：更多操作`">
+                    更多 <el-icon aria-hidden="true"><ArrowDown /></el-icon>
+                  </el-button>
+                  <template #dropdown>
+                    <el-dropdown-menu class="kb-actions-menu" :data-kb-menu-for="String(row.id)">
+                      <el-dropdown-item class="btn-kb-auth" @click="openAuthorize(row)">授权</el-dropdown-item>
+                      <el-dropdown-item class="btn-kb-edit" @click="openEdit(row)">编辑</el-dropdown-item>
+                      <el-dropdown-item divided class="btn-kb-delete" @click="onDelete(row)">删除</el-dropdown-item>
+                    </el-dropdown-menu>
+                  </template>
+                </el-dropdown>
+                <el-tag
+                  v-else
+                  class="perm-readonly"
+                  type="info"
+                  size="small"
+                  effect="plain"
+                  title="可查看详情和文档；编辑、授权、删除需要管理权限"
+                >{{ row.myPermLevel === 'WRITE' ? '读写' : row.myPermLevel === 'READ' ? '只读' : '无管理权' }}</el-tag>
+              </div>
+            </div>
           </template>
         </el-table-column>
       </el-table>
@@ -324,7 +327,7 @@ onMounted(load)
       />
 
       <p class="perm-note">
-        列表只包含你有权访问的知识库。「编辑 / 授权 / 删除」需要该库的管理权限，其余行显示「只读」。
+        列表只包含你有权访问的知识库。「更多」中的授权、编辑、删除需要该库的管理权限。
         按钮只是界面提示，后端仍会逐次校验。
       </p>
     </div>
@@ -403,9 +406,53 @@ onMounted(load)
   font-size: 11px;
 }
 
+.kb-row-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  white-space: nowrap;
+}
+
+.kb-row-actions .el-button {
+  min-width: 40px;
+  min-height: 32px;
+  margin: 0;
+  padding: 0 6px;
+}
+
+.kb-actions-tail {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 76px;
+  min-height: 32px;
+  flex: 0 0 76px;
+  padding-left: 8px;
+  border-left: 1px solid var(--line);
+}
+
+.kb-row-actions .btn-kb-more {
+  gap: 4px;
+  padding: 0 8px;
+}
+
+.kb-actions-menu {
+  min-width: 128px;
+}
+
+.kb-actions-menu :deep(.el-dropdown-menu__item) {
+  min-height: 32px;
+}
+
+.kb-actions-menu :deep(.btn-kb-delete) {
+  color: var(--danger);
+}
+
 .perm-readonly {
-  font-size: 11px;
-  line-height: 1.5;
+  --el-tag-bg-color: var(--paper-soft);
+  --el-tag-border-color: var(--line);
+  --el-tag-text-color: var(--ink-3);
+  font-size: 12px;
 }
 
 .mono {
@@ -414,6 +461,15 @@ onMounted(load)
 }
 
 @media (max-width: 640px) {
+  .kb-actions-tail {
+    min-height: 40px;
+  }
+
+  .kb-row-actions .el-button,
+  .kb-actions-menu :deep(.el-dropdown-menu__item) {
+    min-height: 40px;
+  }
+
   .title {
     font-size: 26px;
   }
