@@ -781,8 +781,8 @@ class DocApiWebTest {
         assertThat(STUB.lastRequest().method()).isEqualTo("GET");
         assertThat(STUB.lastRequest().path()).isEqualTo("/ai/segment/9820-1-0");
         assertThat(STUB.lastRequest().header("X-Internal-Token"))
-                .as("这个接口只读，不该带内部密钥（带错了 kb-ai 那边会 401）")
-                .isNull();
+                .as("原文读取必须携带配置的服务间密钥")
+                .isEqualTo(environment.getRequiredProperty("kb.internal.token"));
     }
 
     @Test

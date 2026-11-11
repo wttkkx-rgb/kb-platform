@@ -1,5 +1,6 @@
 package com.itwangkai.kb.modules.doc.service.impl;
 
+import com.itwangkai.kb.ai.AiPurgeNotifier;
 import com.itwangkai.kb.common.enums.DocStatus;
 import com.itwangkai.kb.common.exception.BizException;
 import com.itwangkai.kb.common.result.ResultCode;
@@ -14,6 +15,8 @@ import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
 import org.springframework.util.StringUtils;
+
+import java.util.List;
 
 /**
  * {@link DocIngestService} 的实现。
@@ -55,6 +58,8 @@ public class DocIngestServiceImpl implements DocIngestService {
 
     private final KbDocMapper kbDocMapper;
 
+    private final AiPurgeNotifier aiPurgeNotifier;
+
     @Override
     public IngestCallbackVO apply(IngestCallbackReq req) {
         DocStatus target = DocStatus.find(req.getStatus());
@@ -77,8 +82,10 @@ public class DocIngestServiceImpl implements DocIngestService {
         KbDoc doc = kbDocMapper.selectById(docId);
         if (doc == null) {
             // 记 warn 而不是 error：已删除的文档收到迟到回调是正常现象（删库之后的在途任务），
-            // 不是系统故障。
+            // 不是系统故障。但「删库时文档还在 PENDING、切片还没落库」那条竞态里，
+            // kb-ai 此刻刚把切片写完 —— 不补清就会留孤儿，所以顺手做掉。
             log.warn("ingest 回调找不到文档 docId={}，可能是已删除或 ID 不对", docId);
+            reclaimLateChunks(docId);
             return IngestCallbackVO.rejected(IngestCallbackVO.Reasons.DOC_NOT_FOUND);
         }
 
@@ -128,6 +135,28 @@ public class DocIngestServiceImpl implements DocIngestService {
         log.info("ingest 回调生效 docId={} {} → {} version={} chunkCount={} costMs={}",
                 docId, current, target, req.getIndexVersion(), req.getChunkCount(), req.getCostMs());
         return IngestCallbackVO.ok();
+    }
+
+    /**
+     * 文档已删、但回调迟到：kb-ai 可能刚把切片写完（删库时文档还在 PENDING 的那类竞态）。
+     * 拿已删行里的 {@code kb_id} 去补一次 {@code /ai/purge}，避免切片滞留在 kb-ai 成孤儿。
+     *
+     * <p><b>拿不到 {@code kb_id}（ID 根本不存在 / 历史脏数据）就只记日志</b> —— 清不了
+     * 比误删好，而且 {@code reconcile_index.py} 还能兜底发现。purge 幂等，重复回调多清 0 行。
+     *
+     * <p>本方法没有 {@code @Transactional}，所以 {@code AiPurgeNotifier} 借助
+     * {@code AfterCommit} 的「无事务就当场执行」立即发出清理；清理失败会被
+     * {@code AiPurgeNotifier} 吞掉并记 ERROR，不会污染 {@code DOC_NOT_FOUND} 这个返回值。
+     */
+    private void reclaimLateChunks(Long docId) {
+        Long kbId = kbDocMapper.selectKbIdIgnoreDeleted(docId);
+        if (kbId == null) {
+            log.warn("迟到回调想补清切片但拿不到 kb_id（docId={} 连已删行都不存在，可能是错的 docId），跳过",
+                    docId);
+            return;
+        }
+        aiPurgeNotifier.purgeDocsAfterCommit(kbId, List.of(docId),
+                "ingest 迟到回调清理 docId=" + docId);
     }
 
     /**

@@ -256,4 +256,18 @@
         LIMIT 1
     </select>
 
+    <!--
+      迟到回调的清理补偿（配合 DocIngestServiceImpl 的 DOC_NOT_FOUND 分支）。
+
+      selectById 会被逻辑删除过滤器挡成 null，这里**故意不带 deleted = 0**，
+      只取 kb_id（long 可空），用于拿"已删文档属于哪个库"再去 /ai/purge 补清切片。
+      连行都不存在时返回 null（resultType="long" 拿到空结果即 null）。
+    -->
+    <select id="selectKbIdIgnoreDeleted" resultType="long">
+        SELECT kb_id
+        FROM kb_doc
+        WHERE id = #{id}
+        LIMIT 1
+    </select>
+
 </mapper>

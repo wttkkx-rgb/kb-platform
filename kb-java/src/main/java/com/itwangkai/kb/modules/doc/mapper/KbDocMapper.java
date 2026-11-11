@@ -88,6 +88,20 @@ public interface KbDocMapper extends BaseMapper<KbDoc> {
     DocStatusRow selectStatusById(@Param("id") Long id);
 
     /**
+     * 查一份文档的 {@code kb_id}，<b>不过滤逻辑删除</b>（{@code deleted} 为任何值都查得到）。
+     *
+     * <p>给 ingest 的<b>迟到回调</b>做清理补偿：文档已经被删（{@code selectById} 按逻辑
+     * 删除过滤，拿到的是 {@code null}），但 kb-ai 可能刚把切片写完（删库时文档还在
+     * {@code PENDING}、切片还没落库的那类竞态）。这时要靠已删行里的 {@code kb_id}
+     * 去补一次 {@code /ai/purge}，否则切片滞留在 kb-ai 成孤儿（{@code reconcile_index.py}
+     * 能查出来）。
+     *
+     * @param id 文档 ID（可能已经逻辑删除）
+     * @return 所属知识库 ID；连已删行都不存在时返回 {@code null}
+     */
+    Long selectKbIdIgnoreDeleted(@Param("id") Long id);
+
+    /**
      * 同库重复文档检测（上传提醒用，{@code 30006}）：取一条「整文件 MD5 相同」的
      * 未删除文档，用于提示它的标题。取不到返回 {@code null}。
      *
