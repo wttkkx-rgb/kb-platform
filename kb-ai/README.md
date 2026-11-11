@@ -3,6 +3,13 @@
 Java 管**业务与权限**，这里管**AI 计算**。两边通过 HTTP 说话，没有共享数据库：
 Java 出站调 `/ai/ingest`、`/ai/retrieve`、`/ai/chat`；这里回调 Java 的 `/internal/ai/**`。
 
+**服务间鉴权**：所有 `/ai` 业务接口（含 `segment`、`purge`）均要求
+`X-Internal-Token: <KB_AI_INTERNAL_TOKEN>`，与 Java 的 `kb.internal.token` 一致。
+缺失或错误时返回 HTTP 401 + `unauthorized`，不执行处理任务、检索、生成或切片读写。
+`/health` 继续允许匿名访问。密钥只证明调用服务身份，用户与库级权限仍由 Java 检查；
+Python 继续仅监听回环地址或受控内网，不向公网开放 8000 端口。
+
+
 - 现在能真跑通的是：**解析 → 切片 → 落 SQLite → bm25 检索 → 回调 Java**，
   以及 `/ai/chat` 的**整条链路**（`start`/`stage`/`retrieval`/`delta`/`citation`/`done`，
   含拒答）—— 生成需要模型，接上 `KB_AI_LLM_PROVIDER=openai` 或由 Java 在请求头里
@@ -29,6 +36,7 @@ C:\Users\ASUS\.workbuddy\binaries\python\envs\default\Scripts\python.exe -m uvic
 # 自检
 curl http://127.0.0.1:8000/health
 curl -X POST http://127.0.0.1:8000/ai/retrieve -H 'Content-Type: application/json' \
+  -H "X-Internal-Token: $KB_AI_INTERNAL_TOKEN" \
   -d '{"question":"年假有几天","deptIds":["1001"],"kbIds":["5001"],"retrievalMode":"bm25"}'
 ```
 
@@ -160,12 +168,12 @@ event: done       data: {"messageId":"...","latencyMs":12,"rejected":false,"fini
 - **`retrieval` 的片段结构里没有 `content`，`citation` 有 `snippet`**（截断 200 字）——
   两者用途不同：前者是"命中了什么"，后者是"答案依据了哪一小段"。
 
-> 直接调它调试：`curl -N -X POST http://127.0.0.1:8000/ai/chat -H 'Content-Type: application/json' -d '{...}'`
+> 直接调它调试：`curl -N -X POST http://127.0.0.1:8000/ai/chat -H "X-Internal-Token: $KB_AI_INTERNAL_TOKEN" -H 'Content-Type: application/json' -d '{...}'`
 > （`-N` 关掉 curl 自己的缓冲，否则你会以为"不流式"）。
 
 ### `POST /ai/purge`（§4.6，2026-10-19）
 
-删文档 / 删库时清切片。**这是本服务唯一会删数据的接口，也是唯一要求 `X-Internal-Token` 的接口。**
+删文档 / 删库时清切片。**这是清理切片的接口；与其余 `/ai` 业务接口一样，要求 `X-Internal-Token`。**
 
 ```
 POST /ai/purge
@@ -179,7 +187,7 @@ X-Internal-Token: <与 Java 的 kb.internal.token / KB_AI_INTERNAL_TOKEN 一致>
 | `kbId` **必填**，即使只删一个文档 | 双条件收窄。原先只有 `purge_document(db_path, doc_id)`（只按 doc_id），那是个跨库口子 —— 同一个 docId 出现在两个库里会一起清掉。docId 是雪花号、眼下全库唯一，但"目前撞不上"不能写进契约 |
 | `docIds` **省略 ≠ 空数组** | 省略 = 整库；`[]` = **一行都不删**。反了就是"Java 传个空数组，把那个库还活着的文档一起清掉"，症状是"删一个文档，整个库都搜不到了"，而接口 200、日志一句正常 |
 | **幂等** | 删不到任何行也是 `0/0` + `200`，不报 404。调用点在 Java 的 `AfterCommit` 里、失败只记日志，重试是唯一补救手段 —— 报 404 会让每轮重试都失败一次，把真故障埋掉 |
-| 鉴权只加在这里 | `ingest`/`retrieve`/`chat`/`segment` 都不要求。闸门罩在"会造成后果"的入口上（删错没有撤销手段），与 Java 侧 `InternalTokenFilter` 只罩 `/internal/**` 同一个思路 |
+| 统一鉴权 | 与其他 `/ai` 接口共用路由组的内部密钥校验，读取与写入都要求可信服务身份 |
 | 40001 之外不降级 | 查库出错照常 500，让 Java 记一条能搜到的 ERROR。吞掉只会得到"文档删了、切片还在、日志一个字都没有" |
 
 删库为什么也调它：库在 Java 侧被逻辑删除后不在 `accessibleKbIds` 里，切片天然被
@@ -192,6 +200,7 @@ X-Internal-Token: <与 Java 的 kb.internal.token / KB_AI_INTERNAL_TOKEN 一致>
 
 ```
 GET /ai/segment/2112514461881671682-2-0
+X-Internal-Token: <KB_AI_INTERNAL_TOKEN>
 → 200 {"segmentId":"…-2-0","docId":"…","docTitle":"E2E-年假制度",
        "headingPath":"员工手册 > 第二章 休假","pageNo":null,
        "content":"员工每年享有五天带薪年假，工作满三年后增加到十天。…"}
@@ -204,7 +213,7 @@ GET /ai/segment/2112514461881671682-2-0
 | **不做可见性二次筛选** | `visible_rows` 会把候选集先建再筛，那是检索的路径。按主键取一行没有"候选集"这回事，套上去等于为一条记录扫十万行 |
 | **404，不回空正文** | 回 `content: ""` 会让前端显示"这段是空的"，用户以为文档没内容；真相是这条引用已经过期（重建索引或删除都会让旧 ID 失效） |
 | **只按 `segment_id` 精确查** | 不做前缀 / LIKE。`doc-1-1-0` 与 `doc-1-1-01` 是两段，`LIKE 'doc-1-1-0%'` 两条都命中 —— 而 Java 那边是拿前缀判归属的，两边规则必须对得上：Java 判"前缀带横杠"，这里判"完全相等" |
-| 不要 `X-Internal-Token` | 读接口加一道 token 只是多一个"配错就整条链路 401"的失败点。闸门只罩 `purge` |
+| 要求 `X-Internal-Token` | 原文属于受保护数据；Java 先检查用户 READ 权限，再携带内部密钥获取原文 |
 
 `score` / `pageNo` 都不填假值：前者要检索上下文，后者 md / docx 本来就没有页。
 

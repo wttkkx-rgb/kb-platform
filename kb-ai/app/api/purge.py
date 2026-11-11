@@ -25,12 +25,9 @@ POST 语义上不完美，但两侧行为可预期，胜过一个"文档上支�
 清整库与删几个文档是**同一个动作的两个粒度**，不是两种资源。单接口双模式 →
 Java 侧只有一个 `AiClient#purge` 方法、一套 DTO、一处错误收敛。
 
-【鉴权：为什么只有这个接口要 `X-Internal-Token`】
-`/ai/ingest`、`/ai/retrieve`、`/ai/chat` 都不要求：它们要么本来就是"Java 把可见范围
-传下来"的计算请求，要么失败也不造成持久后果。而 purge 是**删数据**、删错没有撤销手段。
-所以闸门只罩会造成后果的入口 —— 与 Java 侧 `InternalTokenFilter` 只罩 `/internal/**`
-同一个思路。密钥复用现有的 `KB_AI_INTERNAL_TOKEN`（= Java 的 `kb.internal.token`），
-不新造一个配置项：多一个密钥就多一处能配错、且配错了只在删文档时才暴露。
+【鉴权】
+所有 /ai 业务接口由 main.py 在统一路由组校验 X-Internal-Token。
+密钥复用 KB_AI_INTERNAL_TOKEN（= Java 的 kb.internal.token）。
 
 【失败一律返回非 2xx，让 Java 侧的日志里有东西】
 Java 的调用点在 `AfterCommit` 里、失败只记 `log.error`（重试是唯一补救手段）。
@@ -41,13 +38,11 @@ Java 的调用点在 `AfterCommit` 里、失败只记 `log.error`（重试是唯
 from __future__ import annotations
 
 import logging
-import secrets
 
-from fastapi import APIRouter, Depends, Request
+from fastapi import APIRouter, Depends
 
 from .. import tracing
 from ..config import Settings, get_settings
-from ..errors import unauthorized
 from ..schemas import PurgeReq, PurgeResp
 from ..store import bm25, db
 
@@ -56,34 +51,7 @@ logger = logging.getLogger(__name__)
 router = APIRouter()
 
 
-def require_internal_token(request: Request, settings: Settings = Depends(get_settings)) -> None:
-    """校验 `X-Internal-Token`。挂在路由的 `dependencies` 上，不进 handler 的参数表。
-
-    【为什么用 `secrets.compare_digest` 而不是 `==`】
-    字符串 `==` 按字节短路比较，比得越久说明前缀越对 —— 理论上可用于逐字节猜密钥。
-    这个服务只监听 127.0.0.1、调用方只有 Java，实际上猜不出来；
-    但"改一行就用对的东西"没有理由不用，免得日后有人把监听地址改成 0.0.0.0
-    才发现校验方式是错的。
-
-    【两边都 `encode()` 再比】
-    `compare_digest` 对 `str` 只接受 ASCII；请求头里塞个中文进来会抛 `TypeError`
-    → 变成 500 + 一条跟问题无关的异常栈。编成 bytes 后，任何内容都只是"不相等"。
-
-    【不把收到的值写进日志】
-    可能只是"少带了"（无害），也可能是有人拿着真密钥在试（那就更不该抄进日志）。
-    日志里只记"失败了"，traceId 已经够定位是谁调的。
-    """
-    provided = request.headers.get(settings.internal_token_header) or ""
-    if not provided or not secrets.compare_digest(
-        provided.encode("utf-8"), settings.internal_token.encode("utf-8")
-    ):
-        raise unauthorized(
-            f"缺少或错误的 {settings.internal_token_header} —— "
-            "/ai/purge 会删除切片，必须与 Java 侧 kb.internal.token 一致"
-        )
-
-
-@router.post("/purge", response_model=PurgeResp, dependencies=[Depends(require_internal_token)])
+@router.post("/purge", response_model=PurgeResp)
 def purge(req: PurgeReq, settings: Settings = Depends(get_settings)) -> PurgeResp:
     result = db.purge_kb(settings.db_path, req.kbId, req.docIds)
 

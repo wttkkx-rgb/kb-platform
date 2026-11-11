@@ -11,12 +11,9 @@ Java 的 `GET /api/doc/{id}/segments/{segmentId}` 要给引用溯源的右侧栏
 只含数字和短横线，不需要 URL 编码，放进路径不会有歧义。
 反过来用 POST 就得为"取一条只读数据"编一个请求体，调用方多一层构造。
 
-【为什么不要求 X-Internal-Token】
-只有 `/ai/purge` 要求（见 `api/purge.py` 的说明）：那个接口**会改数据**，
-一旦被别的进程调到就是丢数据。这个接口读一条切片、不写任何东西，
-加 token 只是多一处"配错就整条链路 401"的失败点。真正的闸门在 Java：
-`/internal/**` 有内部密钥 + nginx 打 404，`/api/doc/{id}/segments/{segmentId}`
-有登录态与库级 READ 校验 —— 而且 `kb-ai` 本来就不对外暴露（只给 Java 调）。
+【服务间鉴权与用户权限】
+所有 /ai 接口由统一路由组校验 X-Internal-Token，避免绕过 Java 直接读取原文。
+用户登录和库级 READ 权限仍由 Java 检查；服务间鉴权不能替代用户权限校验。
 
 【404 而不是空正文】
 切片不存在就返回 404 + `segment_not_found`。返回 200 + 空 content 会让 Java 那边

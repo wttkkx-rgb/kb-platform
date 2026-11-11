@@ -109,6 +109,7 @@ public class AiClient {
         request.setTraceId(TraceId.current());
         return call(OP_INGEST, () -> aiRestClient.post()
                 .uri(PATH_INGEST)
+                .header(InternalTokenFilter.HEADER, internalProperties.getToken())
                 .contentType(MediaType.APPLICATION_JSON)
                 .body(request)
                 .retrieve()
@@ -126,6 +127,7 @@ public class AiClient {
     public AiRetrieveResp retrieve(AiRetrieveReq request) {
         return call(OP_RETRIEVE, () -> aiRestClient.post()
                 .uri(PATH_RETRIEVE)
+                .header(InternalTokenFilter.HEADER, internalProperties.getToken())
                 .contentType(MediaType.APPLICATION_JSON)
                 .body(request)
                 .retrieve()
@@ -144,10 +146,8 @@ public class AiClient {
      * kb-ai 返回 0/0 + 200，不报 404。于是 {@link #call} 那套"只在连接期失败重试一次"
      * 的判据在这里是安全的 —— 重发最多多删 0 行。
      *
-     * <p><b>唯一带 {@code X-Internal-Token} 的出站调用</b>：kb-ai 只给这个接口加了闸门，
-     * 因为它是唯一会删数据的入口。密钥复用 {@code kb.internal.token}（与 Python 回传
-     * {@code /internal/**} 用的是同一个值），不新造配置项 —— 多一个密钥就多一处能配错的地方，
-     * 而配错了只在删文档时才暴露。
+     * <p>所有 AI 出站调用均携带 {@code X-Internal-Token}，密钥复用
+     * {@code kb.internal.token}（与 Python 回调 Java 使用的值相同）。
      *
      * <p><b>调用方几乎总是 {@code AiPurgeNotifier}</b>，不是 Service 直接调：
      * 那里统一处理"必须在事务提交之后"和"失败只记日志"这两件事。
@@ -182,8 +182,7 @@ public class AiClient {
      * 而前端的引用卡片本来就允许"点开时已经过期"）。报"知识库服务暂不可用"会把排查的人
      * 引到"kb-ai 是不是挂了"上，而真相是"这条引用过期了"。
      *
-     * <p><b>不需要 {@code X-Internal-Token}</b>：这个接口只读、不改数据，
-     * 与 {@link #purge} 不同（kb-ai 只给会删数据的接口加了闸门，见 {@code app/api/segment.py}）。
+     * <p>读取原文同样携带内部密钥；用户的库级 READ 权限由调用方先行检查。
      *
      * @throws com.itwangkai.kb.common.exception.BizException 切片不存在 {@code 10004}、
      *                                                     超时 {@code 40001}、不可用 {@code 40002}
@@ -193,6 +192,7 @@ public class AiClient {
                 // 用模板占位而不是字符串拼接：segmentId 会作为**路径段**编码，
                 // 里面出现 / 或空格时也不会把路径切歪（雪花号 + 短横线不会，但别依赖这一点）
                 .uri(PATH_SEGMENT + "/{segmentId}", segmentId)
+                .header(InternalTokenFilter.HEADER, internalProperties.getToken())
                 .retrieve()
                 .onStatus(status -> status.value() == 404, (request, response) -> {
                     throw new BizException(ResultCode.NOT_FOUND,
@@ -232,6 +232,7 @@ public class AiClient {
         try {
             aiSseRestClient.post()
                     .uri(PATH_CHAT)
+                    .header(InternalTokenFilter.HEADER, internalProperties.getToken())
                     .contentType(MediaType.APPLICATION_JSON)
                     .accept(MediaType.TEXT_EVENT_STREAM)
                     // 三个 X-Ai-* 头在这里落地。空凭据 → 一个都不设（理由见 AiCredential 的类注释）

@@ -37,8 +37,9 @@ def client():
     from fastapi.testclient import TestClient
 
     from app.main import app
+    from app.config import INTERNAL_TOKEN_HEADER, get_settings
 
-    with TestClient(app) as test_client:
+    with TestClient(app, headers={INTERNAL_TOKEN_HEADER: get_settings().internal_token}) as test_client:
         yield test_client
 
 

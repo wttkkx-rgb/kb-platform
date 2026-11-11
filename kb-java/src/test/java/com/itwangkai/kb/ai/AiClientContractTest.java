@@ -100,6 +100,7 @@ class AiClientContractTest {
                 StubHttpServer.Request sent = stub.lastRequest();
                 assertThat(sent.method()).isEqualTo("POST");
                 assertThat(sent.path()).isEqualTo("/ai/ingest");
+                assertThat(sent.header("X-Internal-Token")).isEqualTo(INTERNAL_TOKEN);
                 assertThat(sent.header(TraceId.HEADER))
                         .as("出站没带 X-Trace-Id，Python 侧的日志就对不上号")
                         .isEqualTo("trace-ingest-01");
@@ -150,6 +151,7 @@ class AiClientContractTest {
                 assertThat(response.getSegments().get(0).getScore()).isEqualTo(0.83);
                 assertThat(response.getSegments().get(0).getRerankScore()).isEqualTo(0.91);
 
+                assertThat(stub.lastRequest().header("X-Internal-Token")).isEqualTo(INTERNAL_TOKEN);
                 Map<String, Object> body = readJson(stub.lastRequest());
                 assertThat(body.get("question")).isEqualTo("年假怎么计算？");
                 assertThat(body.get("deptIds")).as("文档 §4.2：权限过滤就靠它，不能是空集合")
@@ -235,7 +237,7 @@ class AiClientContractTest {
     // ---------- §3.5.11 POST/GET /ai/segment ----------
 
     @Test
-    @DisplayName("segment：GET 到 /ai/segment/{id}，不带内部密钥，按 AiSegment 反序列化")
+    @DisplayName("segment：GET 到 /ai/segment/{id}，携带内部密钥，按 AiSegment 反序列化")
     void segmentGetsByPathAndParsesLocators() throws IOException {
         try (StubHttpServer stub = StubHttpServer.start(request -> StubHttpServer.Answer.json(
                 "{\"segmentId\":\"1847362905999999999-2-7\","
@@ -263,9 +265,7 @@ class AiClientContractTest {
                 assertThat(sent.method()).isEqualTo("GET");
                 assertThat(sent.path()).isEqualTo("/ai/segment/1847362905999999999-2-7");
                 assertThat(sent.header(TraceId.HEADER)).isEqualTo("trace-seg-01");
-                // 这个接口只读（kb-ai 只给会删数据的 /ai/purge 加了闸门）。
-                // 带上了也不至于出错，但那意味着有人把读接口当成写接口来护 —— 记一笔。
-                assertThat(sent.header("X-Internal-Token")).isNull();
+                assertThat(sent.header("X-Internal-Token")).isEqualTo(INTERNAL_TOKEN);
             });
         }
     }
@@ -337,6 +337,7 @@ class AiClientContractTest {
 
                 context.getBean(AiClient.class).purge(request);
 
+                assertThat(stub.lastRequest().header("X-Internal-Token")).isEqualTo(INTERNAL_TOKEN);
                 Map<String, Object> body = readJson(stub.lastRequest());
                 // null 与"字段整个不出现"对 kb-ai 是同一个意思（pydantic 里都是 None），
                 // 两种都接受；**钉的是"不是空数组"**。发成 [] 的话删库会变成静默不删：
@@ -380,6 +381,7 @@ class AiClientContractTest {
                         .as("Java 只搬字节，不解析事件 —— 一旦重新拼装就会引入第二套事件口径")
                         .isEqualTo(stream);
                 assertThat(stub.lastRequest().path()).isEqualTo("/ai/chat");
+                assertThat(stub.lastRequest().header("X-Internal-Token")).isEqualTo(INTERNAL_TOKEN);
                 assertThat(stub.lastRequest().header("Accept")).contains("text/event-stream");
                 assertThat(stub.lastRequest().header(TraceId.HEADER)).isEqualTo("trace-chat-01");
                 assertThat(readJson(stub.lastRequest()).get("stream"))

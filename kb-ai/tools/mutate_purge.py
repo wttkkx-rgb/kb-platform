@@ -37,14 +37,14 @@ MUTATIONS = [
     ),
     (
         "M3 摘掉 X-Internal-Token 闸门",
-        "app/api/purge.py",
+        "app/main.py",
         'dependencies=[Depends(require_internal_token)]',
         "dependencies=[]",
         "tests/test_purge.py -k token",
     ),
     (
         "M4 不做 encode（非 ASCII 头会抛 TypeError → 500）",
-        "app/api/purge.py",
+        "app/auth.py",
         'provided.encode("utf-8"), settings.internal_token.encode("utf-8")',
         "provided, settings.internal_token",
         "tests/test_purge.py::test_purge_accepts_non_ascii_token_without_500",

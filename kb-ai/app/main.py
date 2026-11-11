@@ -15,7 +15,7 @@ from __future__ import annotations
 import logging
 import sys
 
-from fastapi import FastAPI, Request
+from fastapi import APIRouter, Depends, FastAPI, Request
 
 from . import __version__, errors, tracing
 from .api import chat as chat_api
@@ -23,6 +23,7 @@ from .api import ingest as ingest_api
 from .api import purge as purge_api
 from .api import retrieve as retrieve_api
 from .api import segment as segment_api
+from .auth import require_internal_token
 from .config import Settings, get_settings
 from .embedding import build_provider
 from .llm.capability import system_provider as llm_system_provider
@@ -119,16 +120,14 @@ def create_app() -> FastAPI:
     )
     errors.install(app)
     _install_trace_middleware(app, settings)
-    app.include_router(ingest_api.router, prefix="/ai", tags=["ai"])
-    app.include_router(retrieve_api.router, prefix="/ai", tags=["ai"])
-    app.include_router(chat_api.router, prefix="/ai", tags=["ai"])
-    # §3.5.11 的后端：按 segmentId 取一条切片原文。只读，所以不需要 internal token
-    # （只有 /ai/purge 那种会改数据的接口才要，见 app/api/segment.py 的说明）。
-    app.include_router(segment_api.router, prefix="/ai", tags=["ai"])
-    # /ai/purge 单独加一个 tag：它是**唯一会删数据**的接口，也是唯一要求
-    # X-Internal-Token 的接口（见 app/api/purge.py 的「鉴权」一节）。
-    # 混在 ai 里会让人以为它和 ingest/retrieve 一样的风险等级。
-    app.include_router(purge_api.router, prefix="/ai", tags=["ops"])
+    # Authenticate every business route before reading data, queuing tasks or using models.
+    ai_router = APIRouter(prefix="/ai", dependencies=[Depends(require_internal_token)])
+    ai_router.include_router(ingest_api.router, tags=["ai"])
+    ai_router.include_router(retrieve_api.router, tags=["ai"])
+    ai_router.include_router(chat_api.router, tags=["ai"])
+    ai_router.include_router(segment_api.router, tags=["ai"])
+    ai_router.include_router(purge_api.router, tags=["ops"])
+    app.include_router(ai_router)
 
     @app.get("/health", tags=["ops"])
     def health() -> dict:

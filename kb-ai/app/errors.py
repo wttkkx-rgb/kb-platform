@@ -22,8 +22,7 @@ Java 把所有非 2xx 一律收敛成 `40002`「知识库服务暂不可用」�
 前端文案。既然这样就把语义写准，不要全都用 400：
 
   - 400 契约层面的参数错（缺 question、deptIds 为空、retrievalMode 认不出）
-  - 401 缺少或错误的 `X-Internal-Token`（只有 `/ai/purge` 这类**改动数据**的接口要求它，
-        见 app/api/purge.py 的「鉴权」一节）
+  - 401 缺少或错误的 `X-Internal-Token`（所有 `/ai` 业务接口均要求）
   - 404 ingest 指定的文件地址取不到
   - 409 同一 docId + indexVersion 正在处理（幂等冲突）
   - 422 文件内容处理不了（格式不支持、解出的正文为空）
@@ -61,14 +60,7 @@ def bad_request(message: str, error: str = "bad_request") -> ApiError:
 
 
 def unauthorized(message: str, error: str = "unauthorized") -> ApiError:
-    """401。目前只有 `/ai/purge` 用得上 —— 它是**唯一会改数据**的内部接口。
-
-    为什么其余接口（ingest / retrieve / chat）不要求这个头：它们要么是 Java 主动
-    发起的计算请求、要么本来就是"Java 把可见范围传下来"的调用，加一个共享密钥
-    只是多一处能配错的地方。而 purge 的作用是**删数据**，删错没有撤销手段，
-    所以它单独加闸门 —— 这也与 Java 侧 `InternalTokenFilter` 只罩 `/internal/**` 同一思路：
-    闸门罩在"能造成后果"的入口上。
-    """
+    """401：所有内部 AI 业务接口都必须验证调用方身份。"""
     return ApiError(401, error, message)
 
 

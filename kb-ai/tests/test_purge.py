@@ -68,7 +68,10 @@ def test_purge_requires_internal_token(client, db_path):
     """
     insert_chunk(db_path, "seg-keep", doc_id="9001")
 
-    response = client.post("/ai/purge", json={"kbId": "5001"})
+    # Use a separate client without the authenticated fixture's default headers.
+    from fastapi.testclient import TestClient
+    with TestClient(client.app) as anonymous:
+        response = anonymous.post("/ai/purge", json={"kbId": "5001"})
 
     assert response.status_code == 401, response.text
     assert response.json()["error"] == "unauthorized"
