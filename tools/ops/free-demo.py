@@ -55,7 +55,7 @@ def base_environment():
                "JAVA_HOME", "OLLAMA_MODELS", "KB_AI_PYTHON", "KB_DEMO_JAVA"}
     return {key: value for key, value in os.environ.items() if key.upper() in allowed}
 
-def prepare():
+def prepare(database_config_path=None):
     if STATE.exists():
         configure(read_state())
         print("Existing isolated demo state retained")
@@ -77,7 +77,8 @@ def prepare():
         "demo_password": secrets.token_urlsafe(12), "processes": {},
     }
     # Read the local connection only to create a new empty database/account; no business rows are read.
-    local = yaml.safe_load((ROOT / "kb-java/src/main/resources/application-local.yml").read_text(encoding="utf-8-sig"))
+    connection_file = Path(database_config_path) if database_config_path else ROOT / "kb-java/src/main/resources/application-local.yml"
+    local = yaml.safe_load(connection_file.read_text(encoding="utf-8-sig"))
     source = local["spring"]["datasource"]
     connection = pymysql.connect(host="127.0.0.1", port=3306, user=str(source["username"]), password=str(source["password"]), autocommit=True)
     try:

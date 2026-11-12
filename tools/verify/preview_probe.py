@@ -16,9 +16,11 @@ import io
 import json
 import os
 import time
+import urllib.error
+import urllib.parse
+import urllib.request
+import uuid
 import zipfile
-
-import requests
 
 BASE = os.environ.get("KB_API", "http://127.0.0.1:8081").rstrip("/")
 ADMIN_USER = os.environ.get("KB_ADMIN_USER", "admin")
@@ -32,15 +34,59 @@ def say(line=""):
 
 
 def call(method, path, token=None, **kwargs):
-    headers = kwargs.pop("headers", {})
+    """跑一次 HTTP，返回 (状态码, 解析后的 JSON 或 None, urllib 响应对象)。
+
+    不依赖第三方 `requests`：`json=` → JSON 体，`data=` → 表单编码，
+    `data=` + `files=` 同给 → multipart。二进制响应解析不出 JSON 时 body 为 None。
+    """
+    headers = dict(kwargs.pop("headers", {}))
+    timeout = kwargs.pop("timeout", 60)
     if token:
         headers["Authorization"] = "Bearer " + token
-    r = requests.request(method, BASE + path, headers=headers, timeout=60, **kwargs)
+
+    data = kwargs.pop("data", None)
+    json_obj = kwargs.pop("json", None)
+    files = kwargs.pop("files", None)
+    if kwargs:
+        raise TypeError("call 收到不认识的关键字：%r" % set(kwargs))
+
+    body = None
+    if json_obj is not None:
+        body = json.dumps(json_obj).encode("utf-8")
+        headers["Content-Type"] = "application/json"
+    elif files is not None:
+        boundary = "----kbpreview" + uuid.uuid4().hex
+        parts = []
+        for field, value in (data or {}).items():
+            parts.append(
+                ('--%s\r\nContent-Disposition: form-data; name="%s"\r\n\r\n%s\r\n'
+                 % (boundary, field, value)).encode("utf-8")
+            )
+        for field, (filename, fdata, ctype) in files.items():
+            parts.append(
+                ('--%s\r\nContent-Disposition: form-data; name="%s"; filename="%s"\r\n'
+                 'Content-Type: %s\r\n\r\n' % (boundary, field, filename, ctype)).encode("utf-8")
+            )
+            parts.append(fdata if isinstance(fdata, bytes) else str(fdata).encode("utf-8"))
+            parts.append(b"\r\n")
+        parts.append(("--%s--\r\n" % boundary).encode("utf-8"))
+        body = b"".join(parts)
+        headers["Content-Type"] = "multipart/form-data; boundary=" + boundary
+    elif data is not None:
+        body = urllib.parse.urlencode(data).encode("utf-8")
+        headers["Content-Type"] = "application/x-www-form-urlencoded"
+
+    req = urllib.request.Request(BASE + path, data=body, headers=headers, method=method)
     try:
-        body = r.json()
-    except ValueError:
-        body = None
-    return r.status_code, body, r
+        resp = urllib.request.build_opener(urllib.request.ProxyHandler({})).open(req, timeout=timeout)
+    except urllib.error.HTTPError as exc:
+        resp = exc
+    raw = resp.read()
+    try:
+        parsed = json.loads(raw.decode("utf-8")) if raw else None
+    except (ValueError, UnicodeDecodeError):
+        parsed = None
+    return resp.status, parsed, resp
 
 
 def login(user, password):

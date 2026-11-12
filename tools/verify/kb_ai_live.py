@@ -42,7 +42,7 @@
     KB_AI_APP          kb-ai 地址，默认 http://127.0.0.1:8123
     KB_AI_DATA_DIR     kb-ai 实际用的数据目录（**只用来判断"验的是不是真库"**，见下）
     KB_BACKEND         真 Java 后端，默认 http://127.0.0.1:8081
-    KB_INTERNAL_TOKEN  共享密钥，默认取 kb-java 的 application-dev.yml（开发默认值）
+    KB_AI_INTERNAL_TOKEN / KB_INTERNAL_TOKEN  所有 /ai 接口的共享密钥，默认取 kb-java 的 application-dev.yml（开发默认值）
     KB_ALLOW_DIRTY=1   允许在"不像临时目录"的 dataDir 上跑 B/C 组（默认拒绝）
     KB_SKIP_JAVA=1     跳过 D 组
 
@@ -66,6 +66,12 @@ import os
 import shutil
 import socket
 import sys
+
+# [gbk-guard] 控制台 GBK 下 decode('utf-8','replace') 可能产出 U+FFFD，print 会抛 UnicodeEncodeError 打断脚本；errors='replace' 让它变 ?，断言不受影响。
+try:
+    sys.stdout.reconfigure(errors="replace")
+except Exception:  # noqa: BLE001
+    pass
 import tempfile
 import threading
 import time
@@ -108,12 +114,24 @@ def group(title: str) -> None:
     print(f"\n=== {title} ===")
 
 
+def ai_headers(url: str, headers: dict | None = None) -> dict:
+    """Send the service token only to this script's configured AI business endpoint."""
+    result = dict(headers or {})
+    if url.startswith(KB_AI_APP + "/ai/"):
+        token = (os.environ.get("KB_AI_INTERNAL_TOKEN") or os.environ.get("KB_INTERNAL_TOKEN")
+                 or default_internal_token())
+        if not token:
+            raise RuntimeError("Set KB_AI_INTERNAL_TOKEN or KB_INTERNAL_TOKEN before calling /ai interfaces")
+        result.setdefault("X-Internal-Token", token)
+    return result
+
+
 # ------------------------------------------------------------------ HTTP
 
 def call(method: str, url: str, body=None, headers: dict | None = None, timeout: float = 30.0):
     """返回 (状态码, 解析后的 body 或原始文本)。4xx/5xx 也照常返回，不抛。"""
     data = None
-    hdrs = dict(headers or {})
+    hdrs = ai_headers(url, headers)
     if body is not None:
         data = json.dumps(body, ensure_ascii=False).encode("utf-8")
         hdrs.setdefault("Content-Type", "application/json; charset=utf-8")
@@ -168,7 +186,7 @@ def read_sse(url: str, payload, headers: dict | None = None, timeout: float = 30
     """
     data = json.dumps(payload, ensure_ascii=False).encode("utf-8")
     hdrs = {"Content-Type": "application/json; charset=utf-8"}
-    hdrs.update(headers or {})
+    hdrs.update(ai_headers(url, headers))
     request = urllib.request.Request(url, data=data, headers=hdrs, method="POST")
 
     try:
@@ -541,8 +559,12 @@ def run_b_and_c(stub: StubJava, fixtures: dict[str, Path], health: dict) -> None
     status, body = call("POST", f"{KB_AI_APP}/ai/retrieve", {
         "question": query, "deptIds": ["1001"], "kbIds": ["5001"], "retrievalMode": "auto",
     })
-    check("retrievalMode=auto → 400（与 Java 侧同一口径：不收 auto）",
-          status == 400, f"status={status} body={body}")
+    # 待定项⑮ 已定案（方案 B）：`auto` 是合法值，由 kb-ai 按能力挑落点。
+    # 本组没有 embedding，所以 auto 会落到 bm25，召回刚 ingest 的那一片。
+    auto_segs = (body or {}).get("segments") if isinstance(body, dict) else None
+    check("retrievalMode=auto → 200（合法值：没接 embedding 时落到 bm25，效果与 bm25 一致）",
+          status == 200 and bool(auto_segs),
+          f"status={status} segments={len(auto_segs or [])}")
 
     status, body = call("POST", f"{KB_AI_APP}/ai/retrieve", {
         "question": query, "deptIds": [], "kbIds": ["5001"], "retrievalMode": "bm25",
@@ -709,9 +731,14 @@ def run_e_group(has_data: bool) -> None:
         f"status={status} done={done}",
     )
 
-    # ---------------- E4 ★ 带齐 X-Ai-* 头：文案变成「缺实现」，且不泄露明文 Key ----------------
+    # ---------------- E4 ★ 带齐 X-Ai-* 头：走真实现、失败在流里给 error，且不泄露明文 Key ----------------
+    # 2026-10-17 接上 OpenAI 兼容实现后，「还没有任何 LLM 实现类」这条 503 分支就不存在了：
+    # 请求头带齐 X-Ai-Base-Url + X-Ai-Model 时，即使系统级 provider=none，build_provider 也会
+    # 真的选 openai 实现去调。这里故意塞一个本机没装的模型（qwen2.5:7b）逼出上游失败，断言：
+    # ① 在流里给 error 事件（code=40002 上游不可用），而不是 503 JSON「缺实现类」；
+    # ② 报的是「上游不可用」而不是「没配凭据」；③ 明文 Key 不出现在任何响应里。
     fake_key = "sk-live-verify-0123456789abcdef"
-    status, _, _, raw = read_sse(
+    status, _, frames, raw = read_sse(
         url,
         recalled,
         {
@@ -720,12 +747,18 @@ def run_e_group(has_data: bool) -> None:
             "X-Ai-Model": "qwen2.5:7b",
         },
     )
-    body = json.loads(raw) if raw else {}
-    message = str(body.get("message"))
+    err_frame = next((f for f in frames if f.get("event") == "error"), None)
+    err = _payload(err_frame) if err_frame else {}
+    message = str(err.get("message"))
     check(
-        "★ 带齐 X-Ai-* 三个头后，503 的说法变成「缺 LLM 实现类」（区别于「没配凭据」）",
-        status == 503 and "还没有任何 LLM 实现类" in message,
-        f"status={status} message={message[:150]!r}",
+        "★ 带齐 X-Ai-* 三头后走真实现：上游失败时在流里给 error 事件（code=40002），不是 503「缺实现类」",
+        status == 200 and err_frame is not None and err.get("code") == 40002,
+        f"status={status} err={err if err_frame else _event_names(frames)}",
+    )
+    check(
+        "★ error 文案是「上游不可用」那一支（点名来源/baseUrl），不是「没配凭据」",
+        bool(message) and "未接任何大模型" not in message,
+        message[:150],
     )
     check(
         "★ 响应体里不含明文 Key（打码在 HTTP 边界上同样成立，不只是单测里的 __repr__）",

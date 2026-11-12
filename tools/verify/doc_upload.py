@@ -77,6 +77,14 @@ import urllib.error
 import urllib.request
 import uuid
 
+# Windows 控制台默认 GBK。detail 里可能混进 UTF-8 截断字节解码出的 U+FFFD（替换符），
+# GBK 编不了它会直接抛 UnicodeEncodeError 把脚本打断（曾发生在 D 组打印 raw[:160] 时）。
+# 用 errors="replace" 让不可编码字符变成 ?，打印永远不会崩；断言结果不受影响。
+try:
+    sys.stdout.reconfigure(errors="replace")
+except Exception:  # noqa: BLE001 —— stdout 被置换/无 reconfigure 时静默跳过
+    pass
+
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from lib.sqlcli import scalar, sql, sql_ready  # noqa: E402
 

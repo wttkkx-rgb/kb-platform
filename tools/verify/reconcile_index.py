@@ -50,6 +50,12 @@ import json
 import os
 import sqlite3
 import sys
+
+# [gbk-guard] 控制台 GBK 下 decode('utf-8','replace') 可能产出 U+FFFD，print 会抛 UnicodeEncodeError 打断脚本；errors='replace' 让它变 ?，断言不受影响。
+try:
+    sys.stdout.reconfigure(errors="replace")
+except Exception:  # noqa: BLE001
+    pass
 import urllib.error
 import urllib.request
 from pathlib import Path

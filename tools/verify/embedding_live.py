@@ -25,7 +25,7 @@
 环境变量
     KB_AI_APP            kb-ai 地址，默认 http://127.0.0.1:8123
     KB_AI_DATA_DIR       kb-ai 实际用的数据目录（用来直接读 sqlite 断言向量真的落库了）
-    KB_INTERNAL_TOKEN    /ai/purge 要的共享密钥
+    KB_AI_INTERNAL_TOKEN / KB_INTERNAL_TOKEN    所有 /ai 接口要求的共享密钥
     OLLAMA_URL           Ollama 地址，默认 http://127.0.0.1:11434
     EMBED_MODEL          模型名，默认 qwen3-embedding:4b
 
@@ -40,6 +40,12 @@ import os
 import socket
 import sqlite3
 import sys
+
+# [gbk-guard] 控制台 GBK 下 decode('utf-8','replace') 可能产出 U+FFFD，print 会抛 UnicodeEncodeError 打断脚本；errors='replace' 让它变 ?，断言不受影响。
+try:
+    sys.stdout.reconfigure(errors="replace")
+except Exception:  # noqa: BLE001
+    pass
 import tempfile
 import threading
 import time
@@ -54,7 +60,7 @@ for _proxy_var in ("HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY", "http_proxy", "http
 
 KB_AI_APP = os.environ.get("KB_AI_APP", "http://127.0.0.1:8123").rstrip("/")
 KB_AI_DATA_DIR = os.environ.get("KB_AI_DATA_DIR", "")
-KB_INTERNAL_TOKEN = os.environ.get("KB_INTERNAL_TOKEN", "")
+KB_INTERNAL_TOKEN = os.environ.get("KB_AI_INTERNAL_TOKEN") or os.environ.get("KB_INTERNAL_TOKEN", "")
 OLLAMA_URL = os.environ.get("OLLAMA_URL", "http://127.0.0.1:11434").rstrip("/")
 EMBED_MODEL = os.environ.get("EMBED_MODEL", "qwen3-embedding:4b")
 
@@ -79,6 +85,10 @@ def group(title: str) -> None:
 def call(method: str, url: str, body=None, headers: dict | None = None, timeout: float = 120.0):
     data = None
     hdrs = dict(headers or {})
+    if url.startswith(KB_AI_APP + "/ai/"):
+        if not KB_INTERNAL_TOKEN:
+            raise RuntimeError("Set KB_AI_INTERNAL_TOKEN or KB_INTERNAL_TOKEN before calling /ai interfaces")
+        hdrs.setdefault("X-Internal-Token", KB_INTERNAL_TOKEN)
     if body is not None:
         data = json.dumps(body, ensure_ascii=False).encode("utf-8")
         hdrs.setdefault("Content-Type", "application/json; charset=utf-8")

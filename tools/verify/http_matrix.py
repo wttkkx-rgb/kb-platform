@@ -23,16 +23,19 @@
 
 ## 什么时候它该失败
 
-`CASES` 里还有一条断言写的是「**未实现的接口返回 404/10004**」（`/api/doc`）。
-等 `modules/doc` 落地后它就不再是未实现了，**那时候必须回来改期望值**，
-否则脚本会一直红 —— 那时它红得对，是它该改，不是代码错了。
-
-（2026-10-12：`/api/kb` 已被 `modules/kb` 实现，那一条已改成正面断言 200/0。
- 这正是上面那句预告的兑现。）
+「未实现的接口 404/10004」这条现在由 `不存在的路径`（`/api/nonexistent-xyz`）钉住。
+`/api/doc` 与 `/api/kb` 一样，`modules/doc` 落地后就不再是未实现，已改成正面断言 200/0
+（见下方 CASES）。再有一个模块落地时，记得把它的那条也跟着改。
 """
 import json
 import os
 import sys
+
+# [gbk-guard] 控制台 GBK 下 decode('utf-8','replace') 可能产出 U+FFFD，print 会抛 UnicodeEncodeError 打断脚本；errors='replace' 让它变 ?，断言不受影响。
+try:
+    sys.stdout.reconfigure(errors="replace")
+except Exception:  # noqa: BLE001
+    pass
 import urllib.error
 import urllib.request
 
@@ -96,7 +99,7 @@ def build_cases(token):
     return [
         # ---- Spring 自带状态码的 4xx：必须保留自己的状态，不能被兜底成 500 ----
         # 2026-10-11 用户截图那个 bug：以下几条当时全是 500/99999。
-        ("未实现的 /api/doc", 404, 10004, lambda b: call(b + "/api/doc", token=token)),
+        ("已实现的 /api/doc 列表", 200, 0, lambda b: call(b + "/api/doc", token=token)),
         ("不存在的路径", 404, 10004, lambda b: call(b + "/api/nonexistent-xyz", token=token)),
         ("请求体不是合法 JSON", 400, 10001,
          lambda b: call(b + "/api/auth/login", "POST", b'{"username": "admin", ')),

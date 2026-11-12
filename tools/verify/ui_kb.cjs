@@ -398,7 +398,7 @@ async function main() {
       return e ? (e.innerText || '').replace(/\\s+/g, ' ').trim() : null
     })()`)
     check('页面写明了"按权限显示按钮、后端才是闸门"的口径',
-      Boolean(note) && String(note).includes('只读') && String(note).includes('10003'),
+      Boolean(note) && String(note).includes('管理权限') && String(note).includes('逐次校验'),
       note ? note.slice(0, 80) : 'null')
 
     /* ---- 开跑前的自我保护：测试库不能已经存在 ---- */
@@ -459,8 +459,9 @@ async function main() {
       check('抽屉里有「切片参数」小节（列表项没有这些字段，必须真的再调一次详情）',
         drawerText.includes('切片参数'))
       check('抽屉里有「文档与切片」小节', drawerText.includes('文档与切片'))
-      check('没传切片参数时显示占位符「—」，而不是 0 或 undefined',
-        drawerText.includes('—'), drawerText.slice(0, 140))
+      check('没传切片参数时回显服务端默认值 500/75（不是 0，也不是 undefined）',
+        drawerText.includes('切片长度 500') && drawerText.includes('重叠长度 75'),
+        drawerText.slice(0, 140))
 
       await cdp.click('.el-drawer__close-btn')
       await sleep(700)
@@ -590,8 +591,8 @@ async function main() {
         })()`)
         check('确认框说清了这是"级联"删除，没有只说一句"失败"',
           Boolean(boxText) && String(boxText).includes('级联'), String(boxText).slice(0, 90))
-        check('确认框点破了"对象存储 / 向量库还没清"这件事',
-          Boolean(boxText) && String(boxText).includes('向量库'), String(boxText).slice(0, 130))
+        check('确认框点破了"磁盘原始文件 / 切片与向量索引一起清"这件事',
+          Boolean(boxText) && String(boxText).includes('向量索引'), String(boxText).slice(0, 130))
 
         const toasts = await cdp.eval(errorToastCount())
         check('★ 第一段探测没有留下红色错误提示（20002 走了 silent，不是错误）',

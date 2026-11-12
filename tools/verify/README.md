@@ -15,7 +15,21 @@
 - **断言落在具体元素/具体字段上**，不拿整页文本蒙。
 - 关键修复要能**反向回退**证明断言会变红（`static_proxy.py` 就是给这件事用的）。
 
-## 二十四个脚本 + 两个共用模块
+## 本机交付验收
+
+`release_acceptance.py` 从当前 Git 提交导出源码并构建 Java 和 Vue，创建独立 MySQL 数据库与受限账号，运行真实 FastAPI、nginx 和 Ollama。覆盖管理员共享模型、员工问答与引用、权限拒绝、AI 进程中断、Java 回调离线和投递确认丢失后的恢复。
+
+在 Windows 仓库根目录执行，MySQL 与 Ollama 需要已启动，本机已有 `qwen3-embedding:4b` 和 `qwen2.5:3b` 两个模型。Python 控制器使用 `tools/ops/requirements-demo.txt`，AI 解释器使用 `kb-ai/requirements.txt`，同时确保 Maven、Node.js 在 PATH 中。
+
+```powershell
+python -B tools/verify/release_acceptance.py --nginx '你的nginx目录/nginx.exe' --python '你的AI虚拟环境/Scripts/python.exe' --java '你的JDK目录/bin/java.exe'
+```
+
+默认从本机私有 `application-local.yml` 读取数据库连接，仅用于创建新数据库和账号。可用 `--database-config` 指定其他连接文件。验收需要这些建库授权，使用本机回环端口 18081–18084。控制器会读取本机模型并进行少量真实推理。
+
+每次运行在 `.data/release-acceptance-随机值/` 中保存源码快照、日志、`report.json` 和私有运行配置。默认验收后停止本次创建的应用进程，保留隔离数据以便检查。添加 `--serve` 可保持网页 `http://127.0.0.1:18083` 运行，账号保存在该次运行目录的 `runtime/access.txt`。故障注入结束后恢复服务直连，Ctrl+C 停止控制器及其应用进程。
+
+## 其他验证脚本
 
 ### `http_matrix.py` —— HTTP 状态码 / 业务码矩阵
 

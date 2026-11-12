@@ -45,6 +45,13 @@ import urllib.error
 import urllib.request
 import uuid
 
+# [gbk-guard] Windows 控制台默认 GBK，decode("utf-8", "replace") 可能产出 U+FFFD，print 会抛
+# UnicodeEncodeError 把脚本打断（与 doc_upload.py 是同一类）；errors="replace" 让它变 ?，断言不受影响。
+try:
+    sys.stdout.reconfigure(errors="replace")
+except Exception:  # noqa: BLE001 —— stdout 被置换 / 无 reconfigure 时静默跳过
+    pass
+
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from lib.sqlcli import scalar, sql, sql_ready  # noqa: E402
 
@@ -445,12 +452,31 @@ def _rm_tree(path):
         pass
 
 
+def _wait_docs_settle(kb_id, timeout=30):
+    """force 删库前，等待本脚本创建的在途文档到达终态。
+
+    覆盖排队、解析和向量化阶段，避免清理与正常处理互相干扰。
+    查不到库或超时就结束等待，删除接口仍负责取消任务和回收切片。
+    """
+    if not sql_ready() or not kb_id:
+        return
+    deadline = time.time() + timeout
+    while time.time() < deadline:
+        pending = scalar("SELECT COUNT(*) FROM kb_doc "
+                         "WHERE kb_id = %s AND deleted = 0 "
+                         "AND status IN ('PENDING','PARSING','EMBEDDING');" % int(kb_id))
+        if nv(pending) in ("0", ""):
+            return
+        time.sleep(0.5)
+
+
 def _cleanup_quietly(kb_id=None):
     """删自己造的东西。清理失败不抛 —— 它不该掩盖真正的断言结果。"""
     target = kb_id or _state.get("kb_id")
     try:
         token, _ = login()
         if token and target:
+            _wait_docs_settle(target)
             call("/api/kb/%s?force=true" % target, method="DELETE", token=token)
             # 对象文件不在这里删：走接口 force 删库时，被测代码会级联清掉
             # （AfterCommit 那条路）。脚本自己动手的话，那条断言就永远是绿的。

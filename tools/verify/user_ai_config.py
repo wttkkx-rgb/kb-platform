@@ -46,6 +46,11 @@ if __name__ == "__main__":
           "No service or database was accessed.")
     raise SystemExit(2)
 
+# [gbk-guard] 控制台 GBK 下 decode('utf-8','replace') 可能产出 U+FFFD，print 会抛 UnicodeEncodeError 打断脚本；errors='replace' 让它变 ?，断言不受影响。
+try:
+    sys.stdout.reconfigure(errors="replace")
+except Exception:  # noqa: BLE001
+    pass
 import threading
 import time
 import urllib.error
@@ -261,8 +266,8 @@ def teardown(user_ids):
 def group_a_schema():
     """V5 迁移真的落地了没 —— 这几条 H2 一律验不了。"""
     version = cell("SELECT version FROM flyway_schema_history ORDER BY installed_rank DESC LIMIT 1;")
-    check("迁移：flyway 版本 = 5（V5__create_user_ai_config.sql 真的被应用了）",
-          version == "5", "实际 %r" % version)
+    check("迁移：flyway 已跑到 V5（V5__create_user_ai_config.sql 已被应用）",
+          bool(version) and str(version).strip().isdigit() and int(version) >= 5, "实际 %r" % version)
 
     cols = cell("SELECT COUNT(*) FROM information_schema.COLUMNS"
                 " WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'user_ai_config';")

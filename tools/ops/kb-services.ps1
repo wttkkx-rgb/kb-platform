@@ -67,7 +67,9 @@ $LogDir = Join-Path $Root 'logs'
 $RunDir = Join-Path $LogDir 'run'
 New-Item -ItemType Directory -Force -Path $LogDir, $RunDir | Out-Null
 
-$Token = if ($env:KB_AI_INTERNAL_TOKEN) {
+$Token = if ($env:KB_INTERNAL_TOKEN) {
+    $env:KB_INTERNAL_TOKEN
+} elseif ($env:KB_AI_INTERNAL_TOKEN) {
     $env:KB_AI_INTERNAL_TOKEN
 } else {
     'kb-platform-dev-only-internal-token-please-replace-0123456789'
@@ -283,7 +285,7 @@ function Start-Java {
             throw 'MySQL 3306 is not listening; start the MySQL84 service first'
         }
     }
-    Start-Child 'java' 'cmd.exe' @('/c', 'run-dev.cmd') (Join-Path $Root 'kb-java') @{}
+    Start-Child 'java' 'cmd.exe' @('/c', 'run-dev.cmd') (Join-Path $Root 'kb-java') @{ KB_INTERNAL_TOKEN = $Token }
     # First run compiles; 180s covers a cold Maven + Spring Boot start.
     if (-not (Wait-Http 'http://127.0.0.1:8081/actuator/health' 180 'java')) {
         throw 'java health timeout; see logs\java.log and logs\java.err.log'

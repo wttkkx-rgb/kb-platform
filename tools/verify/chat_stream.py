@@ -68,6 +68,12 @@ import json
 import os
 import shutil
 import sys
+
+# [gbk-guard] 控制台 GBK 下 decode('utf-8','replace') 可能产出 U+FFFD，print 会抛 UnicodeEncodeError 打断脚本；errors='replace' 让它变 ?，断言不受影响。
+try:
+    sys.stdout.reconfigure(errors="replace")
+except Exception:  # noqa: BLE001
+    pass
 import tempfile
 import time
 import urllib.error
@@ -79,7 +85,7 @@ from lib.sqlcli import scalar, sql  # noqa: E402
 #   契约的两端，各写一份解析器会让"Java 端宽容、Python 端严格"这类差异悄悄存在
 #   （正是本项目 README 反复强调的"抄第二份会漂移"）。导入它还有一个我们想要的副作用：
 #   它会把本机注入的 HTTP_PROXY 清掉。
-from kb_ai_live import read_sse  # noqa: E402
+from kb_ai_live import ai_headers, read_sse  # noqa: E402
 
 API_BASE = os.environ.get("KB_APP", "http://127.0.0.1:8081").rstrip("/")
 AI_BASE = os.environ.get("KB_AI_APP", "http://127.0.0.1:8123").rstrip("/")
@@ -156,7 +162,7 @@ def ai_json(path, body, timeout=25):
     """直连 kb-ai 打一个 JSON 接口（ingest / retrieve）。返回 (状态码, 解析后的对象或原文)。"""
     status, raw, _ = _request(AI_BASE + path, "POST",
                               json.dumps(body, ensure_ascii=False).encode("utf-8"),
-                              {"Content-Type": "application/json"}, timeout)
+                              ai_headers(AI_BASE + path, {"Content-Type": "application/json"}), timeout)
     try:
         return status, json.loads(raw)
     except Exception:  # noqa: BLE001

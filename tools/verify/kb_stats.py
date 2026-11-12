@@ -68,6 +68,12 @@ id 都是 11 位，雪花号是 19 位，撞不上。
 import json
 import os
 import sys
+
+# [gbk-guard] 控制台 GBK 下 decode('utf-8','replace') 可能产出 U+FFFD，print 会抛 UnicodeEncodeError 打断脚本；errors='replace' 让它变 ?，断言不受影响。
+try:
+    sys.stdout.reconfigure(errors="replace")
+except Exception:  # noqa: BLE001
+    pass
 import time
 import urllib.error
 import urllib.parse
@@ -363,7 +369,7 @@ def teardown():
 def group_a_v4_migration():
     print("\n----- A V4 迁移的产物（H2 验不了这一段）-----")
     ver = scalar("SELECT MAX(CAST(version AS UNSIGNED)) FROM flyway_schema_history;")
-    check("flyway 已经跑到 V4", ver == "4", "当前最大版本 = %s" % ver)
+    check("flyway 已经跑到（含越过）V4", bool(ver) and int(ver) >= 4, "当前最大版本 = %s" % ver)
 
     kind = scalar("SELECT CONCAT(DATA_TYPE, '|', IS_NULLABLE) FROM information_schema.COLUMNS "
                   "WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'ai_retrieval_log' "
