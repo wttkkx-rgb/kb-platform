@@ -124,7 +124,18 @@ def test_upstream_401_is_502_and_never_echoes_the_plaintext_key(stub):
     assert info.value.status_code == 502
     assert "401" in message
     assert _KEY not in message, "明文 Key 不许进任何响应/日志"
-    assert "sk-…abcd" in message, "打码值与 Java §3.8.4 同口径（前 3 后 4）"
+    assert "sk-…abcd" not in message, "员工可见的向量错误不回显共享密钥提示"
+
+
+@pytest.mark.parametrize("status", [401, 500])
+def test_embedding_error_body_cannot_expose_shared_key(stub, status):
+    stub.reset(status=status)
+    stub.error_body = ("Incorrect API key: " + _KEY + "; private-provider-detail").encode()
+    with pytest.raises(ApiError) as caught:
+        _provider(stub, embedding_api_key=_KEY).embed_query("x")
+    assert _KEY not in caught.value.message
+    assert "private-provider-detail" not in caught.value.message
+    assert "sk-…abcd" not in caught.value.message
 
 
 def test_upstream_404_hint_points_at_base_url(stub):

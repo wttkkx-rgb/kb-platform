@@ -19,8 +19,7 @@ qwen3-embedding 不需要前缀，但接口仍然分开 —— 换模型时实�
 【出错语义（与 LLM 侧逐条对齐）】
   - 非 2xx → 502，附"该检查什么"的提示（401=Key 不对 / 404=base_url 少一层 /v1…）；
   - 超时 → 504（Java 侧据此产出 40001）；
-  - 任何错误信息**不许出现明文 api_key**：打码走 `llm/credentials.mask`
-    （前 3 后 4，与 Java §3.8.4 同口径），本模块不打任何"请求详情"日志。
+  - 员工可见的错误只保留状态和排障提示，保护共享向量服务的密钥与诊断信息。
   - **一律不重试**：embedding 是幂等的，但重试会重复耗时；失败由 ingest
     整体 FAILED 暴露（调用方会重投），这里重试只会把"Ollama 挂了"拖成"卡很久"。
 
@@ -49,9 +48,6 @@ DEFAULT_TIMEOUT_SECONDS = 60.0
 
 #: 连接超时单独 3s（与 Java 侧 connect-timeout 同口径）：连不上尽快失败。
 CONNECT_TIMEOUT_SECONDS = 3.0
-
-#: 上游错误体的截断长度，与 LLM 侧同值 —— 用途是"让人一眼看出是哪错了"。
-_ERROR_SNIPPET_MAX = 300
 
 #: 单批最大条数。见模块注释"批大小"。
 DEFAULT_BATCH_SIZE = 64
@@ -109,13 +105,13 @@ class OpenAiCompatEmbeddingProvider(EmbeddingProvider):
             raise ApiError(
                 504,
                 "embedding_upstream_timeout",
-                f"等待 embedding 服务超时（{url}）；本次调用 {self._masked()}",
+                f"等待 embedding 服务超时（{url}），请联系管理员检查向量服务",
             ) from exc
         except httpx.HTTPError as exc:
             raise ApiError(
                 502,
                 "embedding_upstream_unreachable",
-                f"连不上 embedding 服务（{url}，{type(exc).__name__}）；本次调用 {self._masked()}",
+                f"连不上 embedding 服务（{url}，{type(exc).__name__}），请联系管理员检查向量服务",
             ) from exc
 
         if response.status_code != 200:
@@ -126,26 +122,12 @@ class OpenAiCompatEmbeddingProvider(EmbeddingProvider):
             self._dimension = len(vectors[0])
         return vectors
 
-    def _masked(self) -> str:
-        from ..llm.credentials import mask
-
-        return (
-            f"provider={self.name} model={self._model or '-'} "
-            f"baseUrl={self._base_url or '-'} apiKey={mask(self._api_key) or '-'}"
-        )
-
     def _rejected(self, url: str, response: httpx.Response) -> ApiError:
         """把上游的非 200 翻成 502，附上"最可能是哪错了"的提示。
 
         统一 502 而不是把上游状态码原样抛出去：Java 把一切非 2xx 收敛成 40002，
-        状态码只影响日志里那一行。**读错误体要放在 try 里**：读的时候也可能超时。
+        上游错误体可能包含共享密钥，返回给员工的提示只使用 HTTP 状态。
         """
-        snippet = ""
-        try:
-            snippet = response.read().decode("utf-8", "replace").strip()[:_ERROR_SNIPPET_MAX]
-        except httpx.HTTPError as exc:  # 连错误体都读不到，就当没有
-            snippet = f"（错误体读取失败：{type(exc).__name__}）"
-
         hint = {
             401: "上游拒绝了这把 Key",
             403: "上游拒绝了这个模型 / 这组权限",
@@ -157,7 +139,7 @@ class OpenAiCompatEmbeddingProvider(EmbeddingProvider):
             502,
             "embedding_upstream_rejected",
             f"{hint}（HTTP {response.status_code}，{url}）；"
-            f"本次调用 {self._masked()}；上游原文：{snippet or '（空）'}",
+            "请联系管理员检查向量服务配置",
         )
 
 
