@@ -2,7 +2,7 @@
 
 本目录提供现有平台的单机 Linux Docker Compose 部署方案。保留 Vue、Java、Python、MySQL 与 SQLite，不迁移本机数据库，也不读取本机私有配置。
 
-**当前交付是部署文件，不是已上线的网站。** 容器运行情况必须在有 Docker 的环境验收；公网网站还需要服务器、HTTPS 入口和模型服务。不要将现有本机 JAR、`.env`、`application-local.yml`、上传文档或 SQLite 打包给别人。
+当前交付包含本机验收及 Linux 部署文件。容器运行需要在具备 Docker 的环境验收，公网入口还需要服务器、HTTPS 和模型服务。部署包从 Git 源码构建，已有本机 `.env`、`application-local.yml`、上传文档和 SQLite 保留在私有运行目录。
 
 ## 结构与边界
 
@@ -73,7 +73,7 @@ KB_AI_LLM_BASE_URL=https://你的对话服务地址/v1
 KB_AI_LLM_API_KEY=你的对话服务密钥
 ```
 
-以上是占位符，请替换实际值。外部调用可能产生费用，按你的服务商额度和授权使用。用户设置页也可配置自己的对话模型；embedding 仍由 AI 服务统一配置。
+以上是占位符，请替换实际值。外部调用可能产生费用，按你的服务商额度和授权使用。管理员在平台模型设置中维护共享聊天模型，员工直接使用。部署级聊天配置用于平台配置为空时的兜底，embedding 由 AI 服务统一配置。
 
 ```bash
 docker compose --env-file deploy/.env -f deploy/compose.yml up -d
@@ -100,7 +100,7 @@ docker compose --env-file deploy/.env -f deploy/compose.yml logs --tail=100 ai j
 1. 用户模型地址现在由管理员配置的精确白名单限制，保存、测试连接和历史凭据使用时均校验；默认保留受信任供应商与本地 Ollama。容器网关地址须由管理员明确批准，详见 [模型地址白名单](../docs/security/ai-model-endpoints.md)。
 2. Java 当前只信任回环代理的真实 IP 头。Docker nginx 的 IP 不在信任范围，来源仍按容器聚合；目前明确按共享登录入口处理：nginx 使用固定服务键（不使用客户端 Host/IP 头）限速 1 请求/秒、burst=5，最多 5 个在途登录请求，超额返回 HTTP 429；Java 保持账号 5 次失败/300 秒，将共享来源失败窗口缩短为 20 次/1 秒，避免轮换用户名触发 5 分钟全站来源锁。`application-prod.yml` 与 `nginx.conf` 必须配套发布，并重启 Java、重建 web 镜像；仅缩短窗口会削弱保护，仅更新 nginx 仍保留旧来源锁。持续攻击仍可占满共享配额造成短时拒绝，单一账号仍可因 5 次失败锁住；这不提供逐访客公平限流。不能直接信任任意 `X-Forwarded-For`：nginx 清空 `X-Forwarded-For` / `Forwarded` 并覆盖 `X-Real-IP`。大规模试用前应先验证可信代理边界。
 
-AI 解析仍使用进程内后台任务，重启可能中断在途解析。更新前等待上传/解析完成；遇到中断，在页面检查状态并按需重建索引。这是已有实现边界。
+AI 在应答受理成功前将任务写入持久 SQLite。进程异常退出后，租约到期可重新领取，瞬时故障最多处理 3 次。最终结果保存后单独重试 Java 回调，避免回调失败触发重复向量化。`KB_AI_INGEST_LEASE_SECONDS` 默认为 60 秒，正常处理期间持续续租。Java 每分钟检查超过 5 分钟的在途文档，重投相同索引版本。更新时保留 MySQL、源文件卷和 AI SQLite，恢复流程依赖这些持久数据。
 
 ## 5. 与 Sites 连接
 
@@ -144,4 +144,4 @@ docker compose --env-file deploy/.env -f deploy/compose.yml up -d
 
 ## 验证记录
 
-历史本机验收记录保留在本地 `deploy/verification.md`，不随本轮运行源码发布；本轮新增登录网关测试使用隔离 nginx 与假后端，不代表容器或公网运行验收。Docker Compose 的依赖等待语义参考 [官方启动顺序文档](https://docs.docker.com/compose/how-tos/startup-order/)；健康检查不等同于持续的依赖守护，也不保证依赖重启时自动修复全部业务状态。
+本轮本机验收见 [交付验收记录](verification.md)，历史演示记录见 [免费演示验收记录](free-demo-verification.md)。Docker Compose 的依赖等待语义参考 [官方启动顺序文档](https://docs.docker.com/compose/how-tos/startup-order/)。本机故障恢复验收使用 Windows 原生进程与真实 MySQL、Ollama，Linux 容器运行需在部署环境继续验收。

@@ -1,16 +1,18 @@
-# 企业智能知识库 Agent 平台
+# 企业智能知识库 RAG 平台
 
 面向企业的知识库问答系统：把公司文档变成可检索的知识，员工用自己的账号、按部门权限提问，答案带原文引用。
 
 **核心链路**：上传文档 → 解析切片 → 向量化 → 检索（BM25 + 向量 + RRF 融合 + 精排）→ 生成带引用的回答 → 答不出就拒答。
+
+给同学体验可使用 [本机免费演示版](deploy/free-demo.md)，复用本机服务和 cpolar，使用独立模拟数据。需要部署到服务器或对接 Sites 网站时，参见 [Docker Compose 部署准备](deploy/README.md)；云端部署尚未完成。
 
 ## 功能一览
 
 | 模块 | 能力 |
 |-|-|
 | 知识库 | 建库、编辑、删除（两段式，可级联）、详情、统计；无父子层级 |
-| 权限 | 库级四档可见（`PRIVATE`/`INTERNAL`/`DEPT`/`PUBLIC`）+ 授权四级（`READ`/`WRITE`/`MANAGE`），支持**授给部门（含子部门）或授给个人**；检索时按「可见库 ∩ 部门范围」过滤 |
-| 文档 | 直传 + 分片上传、自动解析切片、状态轮询、下载原文件、**在线预览**（点标题在页内直接看，PDF / Word / Markdown / 纯文本）、**重建索引**（重切重向量化，旧引用作废）、**同库重复提醒**（按内容 MD5，确认后可强传） |
+| 权限 | 库级可见范围（`PRIVATE`/`INTERNAL`）+ 授权三级（`READ`/`WRITE`/`MANAGE`），支持**授给部门（含子部门）或授给个人**；检索时按「可见库 ∩ 部门范围」过滤 |
+| 文档 | 直传 + 分片上传、自动解析切片、持久任务与重启恢复、状态轮询、下载原文件、**在线预览**（点标题在页内直接看，PDF / Word / Markdown / 纯文本）、**重建索引**（重切重向量化，旧引用作废）、**同库重复提醒**（按内容 MD5，确认后可强传） |
 | 检索 | `bm25`（纯关键词）/ `vector`（余弦）/ `hybrid`（BM25+向量 RRF 融合）/ `auto`（按能力自动选择）；`enableRerank=true` 时粗排 ≥50 → **余弦精排** |
 | 问答 | SSE 流式、多轮会话、引用卡片（可溯源到章节）、无依据**拒答**；会话标题取首问前 20 字 |
 | 平台 | 用户/部门管理（仅 `KB_ADMIN`）、统计看板（命中率/拒答率/趋势）、管理员统一聊天模型配置（平台密钥加密入库，员工直接使用） |
@@ -27,7 +29,7 @@
                 │  HTTP（服务间凭据 X-Internal-Token）
              kb-ai（FastAPI，8000）── 解析 / 切片 / 向量化 / 检索 / 生成
                 │
-        SQLite（切片 + 向量） + Ollama（embedding / 对话模型）
+        SQLite（切片 + 向量 + 持久任务） + Ollama（embedding / 对话模型）
 ```
 
 **为什么 Java 与 AI 拆开**：AI 侧依赖（模型客户端、向量）迭代快、体积大；Java 只持元数据、不持模型，两边可独立发布。
@@ -53,12 +55,14 @@ kb-platform/
 | JDK | 25（编译目标 21） | 25.0.2 |
 | Maven | 3.9+ | 3.9.16 |
 | MySQL | 8.0+ | 8.4.9（服务名 `MySQL84`） |
-| Python | 3.11+ | 3.11（venv） |
-| Node.js | 20+ | 22 |
-| nginx | 1.20+ | 1.30.4 |
+| Python | 3.11+ | 3.13（AI 测试与本机验收） |
+| Node.js | 20+ | 24 |
+| nginx | 1.20+ | 1.28.0（本机验收） |
 | Ollama | — | `qwen2.5:3b`（对话）、`qwen3-embedding:4b`（向量） |
 
 数据库 `kb_platform`（`utf8mb4` / `utf8mb4_0900_ai_ci`），表结构由 **Flyway** 管理（V1~V8，V8 为平台聊天模型单例）。
+
+本机启动脚本使用 Ollama 的 `qwen3-embedding:4b`，实测输出 **2560 维**向量，模型参数量 4.0B、量化 Q4_K_M。`KB_AI_EMBEDDING_PROVIDER=openai` 表示使用 OpenAI 兼容 HTTP 协议。聊天模型由管理员在平台模型设置中统一维护，员工直接使用。更换嵌入模型后，需要为已有文档重建索引。
 
 ## 快速开始
 
@@ -143,22 +147,26 @@ curl --noproxy '*' http://127.0.0.1/api/health               # 经 nginx 的生�
 
 | 层次 | 命令 | 规模 |
 |-|-|-|
-| Java 单测（H2，离线） | `cd kb-java && mvn test` | 500+ 条，含真容器 + 真 HTTP + 服务桩 |
-| AI 单测（SQLite，离线） | `cd kb-ai && python -m pytest` | 180+ 条 |
+| Java 单测（H2，离线） | `cd kb-java && mvn test` | 596 条，含内嵌 Web 容器、真实 HTTP 与服务桩 |
+| AI 单测（SQLite，离线） | `cd kb-ai && python -m pytest` | 299 条 |
+| 前端回归（隔离浏览器与接口桩） | `cd kb-web && node --test tests/*.test.mjs src/components/chat/answerMarkdown.test.mjs`，平台配置测试另设 `KB_TEST_DEMO=true` 再跑 | 普通模式 30、演示模式 20、操作列与 Markdown 15 |
+| RAG 检索基线 | `python eval/rag/run.py` | 4 份固定语料、28 道题，报告见 [评测说明](eval/rag/README.md) |
 | 前端构建 | `cd kb-web && npm run build` | — |
 | CI | push 即自动跑上面三件套 | `.github/workflows/ci.yml` |
-| 真机验收（需双服务在场） | `tools/verify/` 下的 Python / 浏览器脚本 | 见 [tools/verify/README.md](tools/verify/README.md) |
+| 本机交付验收（独立数据库） | `python tools/verify/release_acceptance.py --nginx 本机nginx.exe路径` | 从当前提交构建，验证真实模型、员工权限与服务中断恢复，见 [验收说明](tools/verify/README.md) |
 
 **分工**：CI 管"改坏了就该红"的离线测试；真机脚本管"只有两台服务都在才有的行为"（上传→解析→回调→检索→引用）。
 
-## 已知边界（刻意不做，不是遗漏）
+## 已知边界
 
 - **秒传 `fastUpload` 恒 false**：复用已有向量需要 kb-ai 侧的"复制切片"动作，而跨库复用 MD5 是权限事故；
 - **精排是余弦重排，不是 cross-encoder**：不引入 torch/onnx 级重依赖，扩展点 `kb-ai/app/retrieval.py::_rerank`；
-- **后台解析任务在同一进程**：重启丢在途任务（文档会停在 PARSING），生产前需换持久队列；
+- **解析采用 SQLite 持久任务**，每库串行领取，异常退出后等待租约到期恢复，瞬时解析故障最多尝试 3 次。处理结果持久化后单独重发回调，Java 定时重投超过 5 分钟的在途文档。后续可按吞吐需求扩展队列与 worker。
 - **`/actuator` 明细仅本机可看**：nginx 已按来源收口。
 
 平台模型管理、旧个人配置退役和部署兜底规则见 [统一聊天模型说明](docs/security/platform-chat-model.md)。
+
+本机交付的执行范围、结果和部署包使用方法见 [交付验收记录](deploy/verification.md)。
 
 ## 更多文档
 

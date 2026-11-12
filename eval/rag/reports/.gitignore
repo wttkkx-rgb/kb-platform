@@ -1,0 +1,5 @@
+# 默认公开基线，其余本地运行与历史试验记录留在本机。
+*
+!.gitignore
+!baseline.json
+!baseline.md

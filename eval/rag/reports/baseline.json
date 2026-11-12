@@ -1,0 +1,2840 @@
+{
+  "schema_version": 1,
+  "created_at_utc": "2026-11-12T07:24:41.411875+00:00",
+  "config": {
+    "mode": "bm25",
+    "top_k": [
+      1,
+      3,
+      5
+    ],
+    "rerank": false,
+    "chunk_size": 500,
+    "chunk_overlap": 80,
+    "repeats": 3,
+    "embedding": "none",
+    "llm": "none",
+    "warmup": true,
+    "bm25_k1": 1.5,
+    "bm25_b": 0.75
+  },
+  "environment": {
+    "python": "3.13.14",
+    "platform": "Windows-11-10.0.26200-SP0",
+    "jieba": "0.42.1",
+    "git_head": "97a1adfd68f1868b524e72abe5df0e66346b3248",
+    "app_source_sha256": {
+      "kb-ai/app/__init__.py": "e8f1b1302915d41550542733fe19a05e41b29be065167243db167653e4ed8a4d",
+      "kb-ai/app/api/__init__.py": "fd408b28389f84f8247f7c3638b80468de6eccbbf2cdce7809f6b72b093b2a10",
+      "kb-ai/app/api/chat.py": "e4cd82dc72986adfeb45c4b06b9074c3df0a982b0c77854c9ca3ee376db18808",
+      "kb-ai/app/api/ingest.py": "3033d23a2585f839134ed4884b3d685c69b8e34752f282af938c1e5d463ed4a7",
+      "kb-ai/app/api/purge.py": "3872f57c28eee8e1d8f630f635cf5e34a7e6aea692822d0a1af68dbc23a2fdca",
+      "kb-ai/app/api/retrieve.py": "e298f4e9adc66d303571b92bb3fb621fc546798f35a755a91698f8a1ae5fde69",
+      "kb-ai/app/api/segment.py": "78e49c8bdf4c37877c54fde0bac2828375673cff292194d13c8818bc736d3e6f",
+      "kb-ai/app/auth.py": "fd3f8271721ba94661792cd367732dcad5e642ab71d4c5c6cf44468b8d7e44f6",
+      "kb-ai/app/chat/__init__.py": "769e57a9e536c4f1e7cf2b0de745b888477f02f415527fb8e70490a5ae018304",
+      "kb-ai/app/chat/pipeline.py": "e3b07bbd83a681fe45fdb9f9a142ba35be68d645f831c46352d1dbb1443ba0bb",
+      "kb-ai/app/config.py": "3a1570ae494076e153e1c87b75892fcd0564b012eac219fb79e9a6983bebd1ef",
+      "kb-ai/app/embedding/__init__.py": "c2a5f0459e327bdfbd9e3d26b87d1cfa1788422839f9ed47227dd14b8c485ea6",
+      "kb-ai/app/embedding/base.py": "93e1f5afdbeb3970789b1beb7d631041a08dabb528e101b41701227641dc1166",
+      "kb-ai/app/embedding/null_provider.py": "ef9cab21f6e37d58c7681999248fa82b373c19e8d07727572fb1e9b73f4a88ef",
+      "kb-ai/app/embedding/openai_compat.py": "b6866d01d235d5e6cc09733570bb2bd571c799cb4071e12da4d8a36b3b888760",
+      "kb-ai/app/errors.py": "5a27f079f8f705f448dd80c2d1a39eecfd71b3f32484381e984d199166c056b8",
+      "kb-ai/app/ingest/__init__.py": "dbdcf3d673dda2b7543ae97fd3f51e998abbbb8c23ee820566b51ae84f8e656a",
+      "kb-ai/app/ingest/chunk.py": "5f925136a5e144a5be9a94c2ee7cea73c2e2d6e7472bf02af71191d45de954a7",
+      "kb-ai/app/ingest/jobs.py": "ff086d8e786c33bb897596343876d2b90ccd97a0c7ac0b00414f0cfc3f56fba5",
+      "kb-ai/app/ingest/parse.py": "44c3b53d099d8cc12d123b5e9385dfe6a70653db1a5e19ed003524bb81f88c3a",
+      "kb-ai/app/ingest/service.py": "526cac0c67f31116c4df49ee8b68b1b7a0e2ef79934e851ff3e35da76519ef08",
+      "kb-ai/app/ingest/worker.py": "feb10e1da7d2fd456a100ce49ce14f32ccb361488993d446096df52220e66021",
+      "kb-ai/app/llm/__init__.py": "deb894249eb01a8ea048624e59a44a3093c13989f2417ac439a1718ebb20007b",
+      "kb-ai/app/llm/base.py": "ec39bf9039aeb8301a4370c8a599492575387235d178a206845b62687110a92d",
+      "kb-ai/app/llm/capability.py": "7484bd8eda103b9f8c80d5cf00850cf8727f2b6e69b17bdc9a16b3c508d2d2e7",
+      "kb-ai/app/llm/credentials.py": "98a1a810b19d6eb6256040724a593012b063a48305457d1d0a59dafd5f28a680",
+      "kb-ai/app/llm/null_provider.py": "c18c43246d78487a71a598021137b50d93b20e47af1f151fd724915b545ed049",
+      "kb-ai/app/llm/openai_compat.py": "5e00274fafcdb9346350f5d65f66e0ebd9a08299f50ff7b8b44c669b384f3ad3",
+      "kb-ai/app/llm/prompt.py": "9813203c687dc23308de29e30bff09d0c45a265d160e05b0f993e9dc1313f753",
+      "kb-ai/app/main.py": "3e7a90dac1fe77c8486c9566183bb1d775711cb440c3008a8fdb97f541eadae4",
+      "kb-ai/app/retrieval.py": "83d04b019177c35f010253f8e428b9c3c767fa51a641adffdfcd83b5c21bb126",
+      "kb-ai/app/schemas.py": "f431b14d49ce9f0d605708922c7d43cf2af8ef0da8dd42dbd345566f43c99e21",
+      "kb-ai/app/sse.py": "1b13da33eece5080e10b159c11c9ddd1cc2159d2414a2859751047dae4d397c3",
+      "kb-ai/app/store/__init__.py": "823eda621405b5ac009635cc22567c1e04358e16245ace992d01fe84cd631329",
+      "kb-ai/app/store/bm25.py": "ee5336313faf0e3329302dfe4e7dc9ef725868f3c5ebaee4b7681cfeaeb7b2ac",
+      "kb-ai/app/store/db.py": "0c0c2e782170884b2b686af9ff1e8711f2a6a7cd1d8382242455dc03f0bdc094",
+      "kb-ai/app/store/vector.py": "2603a2a06e4226672785e44612a13d9b21c15ea108cd80a1591f5f0f8bcc254a",
+      "kb-ai/app/tracing.py": "4fdf1c0d8e7fde453c1b505cdadd174cb90c6072ae10239434f8a9feae2be476"
+    },
+    "evaluator_sha256": {
+      "run.py": "9f9d24e84b867bf94f04d9ea67dae95e4ed71ef354ca5fe6fc5e077ba99fabfb",
+      "metrics.py": "21be993b07e01ca8bae7de55e155654716dc3550029c3716e9b36c02e58c919b"
+    },
+    "cases_sha256": "4938e467326fea808a653d225038dd0ef7e3e513376cb0bfe8f1fc2a77883310",
+    "manifest_sha256": "d95a89fcab14b9a0e7d9ee8579c7259003d4dfef9379a8ae0839b3490d3765dc"
+  },
+  "corpus": [
+    {
+      "id": "employee",
+      "file": "01-员工手册.md",
+      "source": "demo/docs/01-员工手册.md",
+      "sha256": "8738cf72dc05d4027e35240349de4a98a26a4ec7ebff801ad1263feb6c9b0eba",
+      "kb_id": "policy",
+      "dept_id": "all",
+      "chunks": 13
+    },
+    {
+      "id": "travel",
+      "file": "02-差旅与报销制度.md",
+      "source": "demo/docs/02-差旅与报销制度.md",
+      "sha256": "81397c2244d78dc99fdebf71ef05d150f672bdb1612f5616d78c05f9e020e291",
+      "kb_id": "policy",
+      "dept_id": "all",
+      "chunks": 9
+    },
+    {
+      "id": "security",
+      "file": "03-信息安全规范.md",
+      "source": "demo/docs/03-信息安全规范.md",
+      "sha256": "a972aa1a9cab2677211972e96132e81164bfee03be000226e8c51510ea144da8",
+      "kb_id": "security",
+      "dept_id": "it",
+      "chunks": 11
+    },
+    {
+      "id": "platform",
+      "file": "04-知识库平台需求说明.md",
+      "source": "demo/docs/04-知识库平台需求说明.md",
+      "sha256": "7ce416f792686eb02f79a8e704158855fa0d65b141b5bf192ff0e862ad818590",
+      "kb_id": "platform",
+      "dept_id": "all",
+      "chunks": 10
+    }
+  ],
+  "summary": {
+    "case_count": 28,
+    "category_counts": {
+      "direct": 12,
+      "paraphrase": 4,
+      "multi": 4,
+      "unanswerable": 4,
+      "scope": 4
+    },
+    "answerable_count": 20,
+    "metrics": {
+      "1": {
+        "evidence_recall": 0.7933333333333333,
+        "all_evidence_rate": 0.7
+      },
+      "3": {
+        "evidence_recall": 0.96,
+        "all_evidence_rate": 0.95
+      },
+      "5": {
+        "evidence_recall": 1.0,
+        "all_evidence_rate": 1
+      }
+    },
+    "unanswerable_count": 4,
+    "unanswerable_with_hits": 4,
+    "scope_violation_cases": 0,
+    "latency_ms": {
+      "sample_count": 84,
+      "p50": 2.6651000007404946,
+      "p95": 3.619099999923492
+    }
+  },
+  "cases": [
+    {
+      "id": "direct-01",
+      "category": "direct",
+      "question": "累计工龄满三年不满五年的员工有多少天年假？",
+      "scope": {
+        "kb_ids": [
+          "policy",
+          "security",
+          "platform"
+        ],
+        "dept_ids": [
+          "all",
+          "it"
+        ]
+      },
+      "evidence": [
+        {
+          "doc_id": "employee",
+          "quote": "| 满 3 年不满 5 年 | 7 天 |"
+        }
+      ],
+      "note": "",
+      "hits": [
+        {
+          "segment_id": "employee-1-7",
+          "doc_id": "employee",
+          "kb_id": "policy",
+          "dept_id": "all",
+          "heading_path": "员工手册（2026 版） > 第三章 休假 > 3.1 年假",
+          "content": "年假天数按**累计工龄**（含入职前的工作年限，以社保记录为准）计算：\n| 累计工龄 | 年假天数 |\n|---|---|\n| 满 1 年不满 3 年 | 5 天 |\n| 满 3 年不满 5 年 | 7 天 |\n| 满 5 年及以上 | 10 天 |\n- 入职当年按剩余日历天数折算，折算后不足 1 天的部分不计。\n- 年假以自然年为周期，**原则上不跨年结转**；因项目原因未能休完的，经部门负责人批准\n可延至次年 3 月 31 日前使用，逾期作废。\n- 年假以半天为单位申请，需提前 3 个工作日在 OA 提交。",
+          "score": 1.0
+        },
+        {
+          "segment_id": "employee-1-8",
+          "doc_id": "employee",
+          "kb_id": "policy",
+          "dept_id": "all",
+          "heading_path": "员工手册（2026 版） > 第三章 休假 > 3.2 病假",
+          "content": "- 病假需提供二级及以上医院出具的病假证明与挂号凭证。\n- 连续病假超过 3 天的，需部门负责人审批；超过 15 天的，需人事部备案。\n- 病假工资：司龄不满 2 年按本人工资的 60% 计发，满 2 年不满 4 年按 70%，\n满 4 年不满 6 年按 80%，满 6 年及以上按 90%。",
+          "score": 0.5055651227359702
+        },
+        {
+          "segment_id": "employee-1-2",
+          "doc_id": "employee",
+          "kb_id": "policy",
+          "dept_id": "all",
+          "heading_path": "员工手册（2026 版） > 第一章 入职与试用期 > 1.2 试用期",
+          "content": "- 劳动合同期限三年以上的，试用期六个月；一年以上不满三年的，试用期两个月。\n- 试用期工资为转正工资的 80%，不低于当地最低工资标准。\n- 试用期内双方均可提前三日通知解除劳动合同。",
+          "score": 0.49340154449016804
+        },
+        {
+          "segment_id": "employee-1-9",
+          "doc_id": "employee",
+          "kb_id": "policy",
+          "dept_id": "all",
+          "heading_path": "员工手册（2026 版） > 第三章 休假 > 3.3 事假",
+          "content": "事假为无薪假，按日工资扣减。全年事假累计不得超过 15 天，超出部分按旷工处理。",
+          "score": 0.42496999974226923
+        },
+        {
+          "segment_id": "employee-1-11",
+          "doc_id": "employee",
+          "kb_id": "policy",
+          "dept_id": "all",
+          "heading_path": "员工手册（2026 版） > 第四章 薪酬与福利",
+          "content": "- 发薪日为每月 **15 日**，发放上月 1 日至月末的工资；遇节假日提前至最近工作日。\n- 工资条通过人事系统发放，对金额有异议的应在发放后 10 个工作日内提出。\n- 公司为员工缴纳五险一金，公积金按当地上限比例缴纳。\n- 每年一次免费体检，额度 800 元，超出部分自理。",
+          "score": 0.14599005572962606
+        }
+      ],
+      "scores": {
+        "1": {
+          "recall": 1.0,
+          "all_found": true,
+          "matched": [
+            0
+          ]
+        },
+        "3": {
+          "recall": 1.0,
+          "all_found": true,
+          "matched": [
+            0
+          ]
+        },
+        "5": {
+          "recall": 1.0,
+          "all_found": true,
+          "matched": [
+            0
+          ]
+        }
+      },
+      "scope_violations": [],
+      "latency_ms": {
+        "samples": [
+          2.8705000004265457,
+          2.396500000031665,
+          2.354600001126528
+        ],
+        "p50": 2.396500000031665,
+        "p95": 2.8705000004265457
+      }
+    },
+    {
+      "id": "direct-02",
+      "category": "direct",
+      "question": "公司每月几日发放上月工资？",
+      "scope": {
+        "kb_ids": [
+          "policy",
+          "security",
+          "platform"
+        ],
+        "dept_ids": [
+          "all",
+          "it"
+        ]
+      },
+      "evidence": [
+        {
+          "doc_id": "employee",
+          "quote": "发薪日为每月 **15 日**"
+        }
+      ],
+      "note": "",
+      "hits": [
+        {
+          "segment_id": "employee-1-11",
+          "doc_id": "employee",
+          "kb_id": "policy",
+          "dept_id": "all",
+          "heading_path": "员工手册（2026 版） > 第四章 薪酬与福利",
+          "content": "- 发薪日为每月 **15 日**，发放上月 1 日至月末的工资；遇节假日提前至最近工作日。\n- 工资条通过人事系统发放，对金额有异议的应在发放后 10 个工作日内提出。\n- 公司为员工缴纳五险一金，公积金按当地上限比例缴纳。\n- 每年一次免费体检，额度 800 元，超出部分自理。",
+          "score": 1.0
+        },
+        {
+          "segment_id": "security-1-4",
+          "doc_id": "security",
+          "kb_id": "security",
+          "dept_id": "it",
+          "heading_path": "信息安全规范 > 第二章 设备与网络 > 2.1 办公设备",
+          "content": "- 公司配发的笔记本必须开启磁盘加密与屏幕锁定（闲置 10 分钟自动锁屏）。\n- 禁止在办公设备上安装来源不明的软件、破解工具、BT 客户端。\n- 设备丢失或被盗，须在 **2 小时内** 报 IT 服务台与行政部。",
+          "score": 0.3146800805949461
+        },
+        {
+          "segment_id": "security-1-5",
+          "doc_id": "security",
+          "kb_id": "security",
+          "dept_id": "it",
+          "heading_path": "信息安全规范 > 第二章 设备与网络 > 2.2 VPN",
+          "content": "- 在公共网络（酒店、咖啡厅、机场）访问内部系统，必须全程连接公司 VPN。\n- VPN 账号不得共享；发现账号在异地同时登录的，IT 会直接冻结并要求本人核实。\n- 禁止在个人设备上配置 VPN 长期在线。",
+          "score": 0.3146800805949461
+        },
+        {
+          "segment_id": "travel-1-4",
+          "doc_id": "travel",
+          "kb_id": "policy",
+          "dept_id": "all",
+          "heading_path": "差旅与费用报销制度 > 第二章 差旅标准 > 2.3 伙食补助",
+          "content": "出差期间按 **100 元/天** 发放伙食补助，按自然日计算，出发当日与返回当日各计半天。\n已由客户或主办方安排用餐的，当餐不再计发（早餐 20 元、午餐 40 元、晚餐 40 元）。",
+          "score": 0.19589355080223994
+        },
+        {
+          "segment_id": "employee-1-0",
+          "doc_id": "employee",
+          "kb_id": "policy",
+          "dept_id": "all",
+          "heading_path": "员工手册（2026 版）",
+          "content": "本手册适用于公司全体正式员工与实习生。与劳动合同不一致的，以劳动合同为准。",
+          "score": 0.10290150864899607
+        }
+      ],
+      "scores": {
+        "1": {
+          "recall": 1.0,
+          "all_found": true,
+          "matched": [
+            0
+          ]
+        },
+        "3": {
+          "recall": 1.0,
+          "all_found": true,
+          "matched": [
+            0
+          ]
+        },
+        "5": {
+          "recall": 1.0,
+          "all_found": true,
+          "matched": [
+            0
+          ]
+        }
+      },
+      "scope_violations": [],
+      "latency_ms": {
+        "samples": [
+          2.3361999992630444,
+          2.2183000000950415,
+          2.2279000004346017
+        ],
+        "p50": 2.2279000004346017,
+        "p95": 2.3361999992630444
+      }
+    },
+    {
+      "id": "direct-03",
+      "category": "direct",
+      "question": "试用期工资是转正工资的多少？",
+      "scope": {
+        "kb_ids": [
+          "policy",
+          "security",
+          "platform"
+        ],
+        "dept_ids": [
+          "all",
+          "it"
+        ]
+      },
+      "evidence": [
+        {
+          "doc_id": "employee",
+          "quote": "试用期工资为转正工资的 80%"
+        }
+      ],
+      "note": "",
+      "hits": [
+        {
+          "segment_id": "employee-1-2",
+          "doc_id": "employee",
+          "kb_id": "policy",
+          "dept_id": "all",
+          "heading_path": "员工手册（2026 版） > 第一章 入职与试用期 > 1.2 试用期",
+          "content": "- 劳动合同期限三年以上的，试用期六个月；一年以上不满三年的，试用期两个月。\n- 试用期工资为转正工资的 80%，不低于当地最低工资标准。\n- 试用期内双方均可提前三日通知解除劳动合同。",
+          "score": 1.0
+        },
+        {
+          "segment_id": "employee-1-3",
+          "doc_id": "employee",
+          "kb_id": "policy",
+          "dept_id": "all",
+          "heading_path": "员工手册（2026 版） > 第一章 入职与试用期 > 1.3 转正",
+          "content": "试用期结束前十个工作日，员工提交转正申请，由直属主管与部门负责人两级审批；\n未通过的可延长一次，最长不超过一个月。",
+          "score": 0.6131658943661472
+        },
+        {
+          "segment_id": "employee-1-12",
+          "doc_id": "employee",
+          "kb_id": "policy",
+          "dept_id": "all",
+          "heading_path": "员工手册（2026 版） > 第五章 离职",
+          "content": "- 正式员工需提前 **30 日**书面提出离职，试用期员工提前 3 日。\n- 离职交接内容包括：工作文档、代码权限、设备、门禁卡、未报销单据。\n- 最后一个工作日由人事部办理离职手续，工资在次月发薪日结清。\n- 离职员工的系统账号在离职当日 18:00 统一禁用，详见《信息安全规范》第 6 章。",
+          "score": 0.3562847408577672
+        },
+        {
+          "segment_id": "employee-1-8",
+          "doc_id": "employee",
+          "kb_id": "policy",
+          "dept_id": "all",
+          "heading_path": "员工手册（2026 版） > 第三章 休假 > 3.2 病假",
+          "content": "- 病假需提供二级及以上医院出具的病假证明与挂号凭证。\n- 连续病假超过 3 天的，需部门负责人审批；超过 15 天的，需人事部备案。\n- 病假工资：司龄不满 2 年按本人工资的 60% 计发，满 2 年不满 4 年按 70%，\n满 4 年不满 6 年按 80%，满 6 年及以上按 90%。",
+          "score": 0.22680726493372622
+        },
+        {
+          "segment_id": "employee-1-9",
+          "doc_id": "employee",
+          "kb_id": "policy",
+          "dept_id": "all",
+          "heading_path": "员工手册（2026 版） > 第三章 休假 > 3.3 事假",
+          "content": "事假为无薪假，按日工资扣减。全年事假累计不得超过 15 天，超出部分按旷工处理。",
+          "score": 0.21061141620050275
+        }
+      ],
+      "scores": {
+        "1": {
+          "recall": 1.0,
+          "all_found": true,
+          "matched": [
+            0
+          ]
+        },
+        "3": {
+          "recall": 1.0,
+          "all_found": true,
+          "matched": [
+            0
+          ]
+        },
+        "5": {
+          "recall": 1.0,
+          "all_found": true,
+          "matched": [
+            0
+          ]
+        }
+      },
+      "scope_violations": [],
+      "latency_ms": {
+        "samples": [
+          3.6706999999296386,
+          2.7865999982168432,
+          2.5003000009746756
+        ],
+        "p50": 2.7865999982168432,
+        "p95": 3.6706999999296386
+      }
+    },
+    {
+      "id": "direct-04",
+      "category": "direct",
+      "question": "正式员工离职需提前多久书面通知？",
+      "scope": {
+        "kb_ids": [
+          "policy",
+          "security",
+          "platform"
+        ],
+        "dept_ids": [
+          "all",
+          "it"
+        ]
+      },
+      "evidence": [
+        {
+          "doc_id": "employee",
+          "quote": "正式员工需提前 **30 日**书面提出离职"
+        }
+      ],
+      "note": "",
+      "hits": [
+        {
+          "segment_id": "employee-1-12",
+          "doc_id": "employee",
+          "kb_id": "policy",
+          "dept_id": "all",
+          "heading_path": "员工手册（2026 版） > 第五章 离职",
+          "content": "- 正式员工需提前 **30 日**书面提出离职，试用期员工提前 3 日。\n- 离职交接内容包括：工作文档、代码权限、设备、门禁卡、未报销单据。\n- 最后一个工作日由人事部办理离职手续，工资在次月发薪日结清。\n- 离职员工的系统账号在离职当日 18:00 统一禁用，详见《信息安全规范》第 6 章。",
+          "score": 1.0
+        },
+        {
+          "segment_id": "employee-1-0",
+          "doc_id": "employee",
+          "kb_id": "policy",
+          "dept_id": "all",
+          "heading_path": "员工手册（2026 版）",
+          "content": "本手册适用于公司全体正式员工与实习生。与劳动合同不一致的，以劳动合同为准。",
+          "score": 0.3756889855662105
+        },
+        {
+          "segment_id": "employee-1-1",
+          "doc_id": "employee",
+          "kb_id": "policy",
+          "dept_id": "all",
+          "heading_path": "员工手册（2026 版） > 第一章 入职与试用期 > 1.1 入职材料",
+          "content": "新员工报到当天需提交：身份证复印件、学历证书复印件、离职证明、银行卡号（用于发薪）、\n一寸照片两张。资料不齐的，人事部可暂缓开通系统账号。",
+          "score": 0.28207146547857925
+        },
+        {
+          "segment_id": "security-1-10",
+          "doc_id": "security",
+          "kb_id": "security",
+          "dept_id": "it",
+          "heading_path": "信息安全规范 > 第六章 权限与离职",
+          "content": "- 系统权限按最小必要原则申请，由直属主管审批，权限每半年复核一次。\n- 转岗时原岗位权限在 3 个工作日内回收，新岗位权限重新申请。\n- **离职员工的所有系统账号在离职当日 18:00 统一禁用**，代码仓库权限当日回收，\n邮箱保留 30 天后注销并设置自动回复。\n- 外协人员合同到期当日回收全部权限，不留观察期。",
+          "score": 0.253095678693135
+        },
+        {
+          "segment_id": "employee-1-11",
+          "doc_id": "employee",
+          "kb_id": "policy",
+          "dept_id": "all",
+          "heading_path": "员工手册（2026 版） > 第四章 薪酬与福利",
+          "content": "- 发薪日为每月 **15 日**，发放上月 1 日至月末的工资；遇节假日提前至最近工作日。\n- 工资条通过人事系统发放，对金额有异议的应在发放后 10 个工作日内提出。\n- 公司为员工缴纳五险一金，公积金按当地上限比例缴纳。\n- 每年一次免费体检，额度 800 元，超出部分自理。",
+          "score": 0.16357094363661565
+        }
+      ],
+      "scores": {
+        "1": {
+          "recall": 1.0,
+          "all_found": true,
+          "matched": [
+            0
+          ]
+        },
+        "3": {
+          "recall": 1.0,
+          "all_found": true,
+          "matched": [
+            0
+          ]
+        },
+        "5": {
+          "recall": 1.0,
+          "all_found": true,
+          "matched": [
+            0
+          ]
+        }
+      },
+      "scope_violations": [],
+      "latency_ms": {
+        "samples": [
+          2.485799999703886,
+          2.3895000012998935,
+          2.375100000790553
+        ],
+        "p50": 2.3895000012998935,
+        "p95": 2.485799999703886
+      }
+    },
+    {
+      "id": "direct-05",
+      "category": "direct",
+      "question": "上海出差住宿每晚报销上限是多少？",
+      "scope": {
+        "kb_ids": [
+          "policy",
+          "security",
+          "platform"
+        ],
+        "dept_ids": [
+          "all",
+          "it"
+        ]
+      },
+      "evidence": [
+        {
+          "doc_id": "travel",
+          "quote": "| 一线 | 北京、上海、广州、深圳 | 600 元 |"
+        }
+      ],
+      "note": "",
+      "hits": [
+        {
+          "segment_id": "travel-1-2",
+          "doc_id": "travel",
+          "kb_id": "policy",
+          "dept_id": "all",
+          "heading_path": "差旅与费用报销制度 > 第二章 差旅标准 > 2.1 住宿标准（每晚上限，含税）",
+          "content": "| 城市等级 | 城市举例 | 上限 |\n|---|---|---|\n| 一线 | 北京、上海、广州、深圳 | 600 元 |\n| 新一线 / 省会 | 杭州、成都、武汉、西安 | 450 元 |\n| 其他城市 | 除上述以外的地区 | 350 元 |\n- 超标部分自理；因展会、节假日导致当地房价普遍上涨的，凭当日同区域三家酒店报价\n可申请按实际报销，需部门负责人审批。\n- 同性别同事同行应尽量合住标准间。",
+          "score": 1.0
+        },
+        {
+          "segment_id": "travel-1-0",
+          "doc_id": "travel",
+          "kb_id": "policy",
+          "dept_id": "all",
+          "heading_path": "差旅与费用报销制度",
+          "content": "适用于全体员工因公出差、市内交通、业务招待及日常办公费用报销。",
+          "score": 0.8028880630641732
+        },
+        {
+          "segment_id": "travel-1-1",
+          "doc_id": "travel",
+          "kb_id": "policy",
+          "dept_id": "all",
+          "heading_path": "差旅与费用报销制度 > 第一章 出差审批",
+          "content": "1. 出差前在 OA 提交《出差申请单》，写明目的地、起止日期、事由、预估费用。\n2. 审批链：直属主管 → 部门负责人。预估费用超过 10000 元的，另需财务负责人审批。\n3. 未审批先出差的，费用一律不予报销，特殊情况需在回程后 3 个工作日内补说明。",
+          "score": 0.7588314896687736
+        },
+        {
+          "segment_id": "travel-1-6",
+          "doc_id": "travel",
+          "kb_id": "policy",
+          "dept_id": "all",
+          "heading_path": "差旅与费用报销制度 > 第四章 报销流程与时限",
+          "content": "1. 费用发生后 **30 个自然日内** 提交报销单，跨年度费用不得在次年 1 月 31 日后提交。\n2. 报销单需附：发票（原件或全电发票 PDF）、支付凭证截图、出差申请单编号。\n3. 审批链：直属主管 → 部门负责人 → 财务审核 → 出纳付款。\n4. 财务审核通过后，款项在 **5 个工作日** 内打入员工工资卡。\n5. 单笔报销金额超过 5000 元的，需财务负责人二次审核。",
+          "score": 0.5131579711112001
+        },
+        {
+          "segment_id": "travel-1-7",
+          "doc_id": "travel",
+          "kb_id": "policy",
+          "dept_id": "all",
+          "heading_path": "差旅与费用报销制度 > 第五章 发票要求",
+          "content": "- 抬头必须是公司全称与纳税人识别号，个人抬头的发票不予报销。\n- 以下发票不予受理：定额发票（除停车费外）、手写发票、抬头错误的发票、\n开票内容为\"办公用品\"但无明细清单的发票。\n- 电子发票需提交原始 PDF 文件，截图打印件不受理。\n- 增值税专用发票需在开票后 30 日内交财务认证，逾期无法抵扣的由责任人承担损失。",
+          "score": 0.41012151421914633
+        }
+      ],
+      "scores": {
+        "1": {
+          "recall": 1.0,
+          "all_found": true,
+          "matched": [
+            0
+          ]
+        },
+        "3": {
+          "recall": 1.0,
+          "all_found": true,
+          "matched": [
+            0
+          ]
+        },
+        "5": {
+          "recall": 1.0,
+          "all_found": true,
+          "matched": [
+            0
+          ]
+        }
+      },
+      "scope_violations": [],
+      "latency_ms": {
+        "samples": [
+          2.855399998225039,
+          2.5768000014068093,
+          2.3465999984182417
+        ],
+        "p50": 2.5768000014068093,
+        "p95": 2.855399998225039
+      }
+    },
+    {
+      "id": "direct-06",
+      "category": "direct",
+      "question": "其他城市的住宿每晚上限是多少？",
+      "scope": {
+        "kb_ids": [
+          "policy",
+          "security",
+          "platform"
+        ],
+        "dept_ids": [
+          "all",
+          "it"
+        ]
+      },
+      "evidence": [
+        {
+          "doc_id": "travel",
+          "quote": "| 其他城市 | 除上述以外的地区 | 350 元 |"
+        }
+      ],
+      "note": "",
+      "hits": [
+        {
+          "segment_id": "travel-1-2",
+          "doc_id": "travel",
+          "kb_id": "policy",
+          "dept_id": "all",
+          "heading_path": "差旅与费用报销制度 > 第二章 差旅标准 > 2.1 住宿标准（每晚上限，含税）",
+          "content": "| 城市等级 | 城市举例 | 上限 |\n|---|---|---|\n| 一线 | 北京、上海、广州、深圳 | 600 元 |\n| 新一线 / 省会 | 杭州、成都、武汉、西安 | 450 元 |\n| 其他城市 | 除上述以外的地区 | 350 元 |\n- 超标部分自理；因展会、节假日导致当地房价普遍上涨的，凭当日同区域三家酒店报价\n可申请按实际报销，需部门负责人审批。\n- 同性别同事同行应尽量合住标准间。",
+          "score": 1.0
+        },
+        {
+          "segment_id": "employee-1-11",
+          "doc_id": "employee",
+          "kb_id": "policy",
+          "dept_id": "all",
+          "heading_path": "员工手册（2026 版） > 第四章 薪酬与福利",
+          "content": "- 发薪日为每月 **15 日**，发放上月 1 日至月末的工资；遇节假日提前至最近工作日。\n- 工资条通过人事系统发放，对金额有异议的应在发放后 10 个工作日内提出。\n- 公司为员工缴纳五险一金，公积金按当地上限比例缴纳。\n- 每年一次免费体检，额度 800 元，超出部分自理。",
+          "score": 0.22653321386288264
+        },
+        {
+          "segment_id": "travel-1-7",
+          "doc_id": "travel",
+          "kb_id": "policy",
+          "dept_id": "all",
+          "heading_path": "差旅与费用报销制度 > 第五章 发票要求",
+          "content": "- 抬头必须是公司全称与纳税人识别号，个人抬头的发票不予报销。\n- 以下发票不予受理：定额发票（除停车费外）、手写发票、抬头错误的发票、\n开票内容为\"办公用品\"但无明细清单的发票。\n- 电子发票需提交原始 PDF 文件，截图打印件不受理。\n- 增值税专用发票需在开票后 30 日内交财务认证，逾期无法抵扣的由责任人承担损失。",
+          "score": 0.21784204782572977
+        },
+        {
+          "segment_id": "platform-1-5",
+          "doc_id": "platform",
+          "kb_id": "platform",
+          "dept_id": "all",
+          "heading_path": "内部知识库平台 需求说明书 V1.0 > 3. 核心流程 > 3.3 一期支持的文件格式",
+          "content": "| 格式 | 说明 |\n|---|---|\n| `.pdf` | 支持文本型 PDF，扫描件不做 OCR（一期范围内不支持） |\n| `.docx` | 支持标题层级，用于生成引用路径 |\n| `.md` | 支持 `#` 标题层级，效果最好 |\n| `.txt` | 纯文本，无标题结构 |\n**不支持 `.doc`（旧版 Word）**，需另存为 `.docx` 后上传。单文件上限 50MB。",
+          "score": 0.21707777083580856
+        },
+        {
+          "segment_id": "platform-1-1",
+          "doc_id": "platform",
+          "kb_id": "platform",
+          "dept_id": "all",
+          "heading_path": "内部知识库平台 需求说明书 V1.0 > 1. 背景与目标",
+          "content": "公司在用的文档散落在个人网盘、群文件和邮件附件中，新员工找一份《报销制度》平均要问 3 个人。\n一期目标是**把制度类文档集中起来，让员工用一句自然语言问出答案**，并给出可点开的出处。\n不做什么（一期范围外）：不做在线协同编辑、不做文档审批流、不做对外分享链接、不做移动端 App。",
+          "score": 0.19886918067352236
+        }
+      ],
+      "scores": {
+        "1": {
+          "recall": 1.0,
+          "all_found": true,
+          "matched": [
+            0
+          ]
+        },
+        "3": {
+          "recall": 1.0,
+          "all_found": true,
+          "matched": [
+            0
+          ]
+        },
+        "5": {
+          "recall": 1.0,
+          "all_found": true,
+          "matched": [
+            0
+          ]
+        }
+      },
+      "scope_violations": [],
+      "latency_ms": {
+        "samples": [
+          2.591799999208888,
+          3.5020999966945965,
+          2.5062999993679114
+        ],
+        "p50": 2.591799999208888,
+        "p95": 3.5020999966945965
+      }
+    },
+    {
+      "id": "direct-07",
+      "category": "direct",
+      "question": "出差伙食补助每天多少钱？",
+      "scope": {
+        "kb_ids": [
+          "policy",
+          "security",
+          "platform"
+        ],
+        "dept_ids": [
+          "all",
+          "it"
+        ]
+      },
+      "evidence": [
+        {
+          "doc_id": "travel",
+          "quote": "出差期间按 **100 元/天** 发放伙食补助"
+        }
+      ],
+      "note": "",
+      "hits": [
+        {
+          "segment_id": "travel-1-4",
+          "doc_id": "travel",
+          "kb_id": "policy",
+          "dept_id": "all",
+          "heading_path": "差旅与费用报销制度 > 第二章 差旅标准 > 2.3 伙食补助",
+          "content": "出差期间按 **100 元/天** 发放伙食补助，按自然日计算，出发当日与返回当日各计半天。\n已由客户或主办方安排用餐的，当餐不再计发（早餐 20 元、午餐 40 元、晚餐 40 元）。",
+          "score": 1.0
+        },
+        {
+          "segment_id": "travel-1-1",
+          "doc_id": "travel",
+          "kb_id": "policy",
+          "dept_id": "all",
+          "heading_path": "差旅与费用报销制度 > 第一章 出差审批",
+          "content": "1. 出差前在 OA 提交《出差申请单》，写明目的地、起止日期、事由、预估费用。\n2. 审批链：直属主管 → 部门负责人。预估费用超过 10000 元的，另需财务负责人审批。\n3. 未审批先出差的，费用一律不予报销，特殊情况需在回程后 3 个工作日内补说明。",
+          "score": 0.23811143302583487
+        },
+        {
+          "segment_id": "travel-1-0",
+          "doc_id": "travel",
+          "kb_id": "policy",
+          "dept_id": "all",
+          "heading_path": "差旅与费用报销制度",
+          "content": "适用于全体员工因公出差、市内交通、业务招待及日常办公费用报销。",
+          "score": 0.18487760448018267
+        },
+        {
+          "segment_id": "travel-1-6",
+          "doc_id": "travel",
+          "kb_id": "policy",
+          "dept_id": "all",
+          "heading_path": "差旅与费用报销制度 > 第四章 报销流程与时限",
+          "content": "1. 费用发生后 **30 个自然日内** 提交报销单，跨年度费用不得在次年 1 月 31 日后提交。\n2. 报销单需附：发票（原件或全电发票 PDF）、支付凭证截图、出差申请单编号。\n3. 审批链：直属主管 → 部门负责人 → 财务审核 → 出纳付款。\n4. 财务审核通过后，款项在 **5 个工作日** 内打入员工工资卡。\n5. 单笔报销金额超过 5000 元的，需财务负责人二次审核。",
+          "score": 0.0
+        }
+      ],
+      "scores": {
+        "1": {
+          "recall": 1.0,
+          "all_found": true,
+          "matched": [
+            0
+          ]
+        },
+        "3": {
+          "recall": 1.0,
+          "all_found": true,
+          "matched": [
+            0
+          ]
+        },
+        "5": {
+          "recall": 1.0,
+          "all_found": true,
+          "matched": [
+            0
+          ]
+        }
+      },
+      "scope_violations": [],
+      "latency_ms": {
+        "samples": [
+          2.2260000005189795,
+          2.6254000003973488,
+          2.333200001885416
+        ],
+        "p50": 2.333200001885416,
+        "p95": 2.6254000003973488
+      }
+    },
+    {
+      "id": "direct-08",
+      "category": "direct",
+      "question": "费用发生后应在多少个自然日内提交报销单？",
+      "scope": {
+        "kb_ids": [
+          "policy",
+          "security",
+          "platform"
+        ],
+        "dept_ids": [
+          "all",
+          "it"
+        ]
+      },
+      "evidence": [
+        {
+          "doc_id": "travel",
+          "quote": "费用发生后 **30 个自然日内** 提交报销单"
+        }
+      ],
+      "note": "",
+      "hits": [
+        {
+          "segment_id": "travel-1-6",
+          "doc_id": "travel",
+          "kb_id": "policy",
+          "dept_id": "all",
+          "heading_path": "差旅与费用报销制度 > 第四章 报销流程与时限",
+          "content": "1. 费用发生后 **30 个自然日内** 提交报销单，跨年度费用不得在次年 1 月 31 日后提交。\n2. 报销单需附：发票（原件或全电发票 PDF）、支付凭证截图、出差申请单编号。\n3. 审批链：直属主管 → 部门负责人 → 财务审核 → 出纳付款。\n4. 财务审核通过后，款项在 **5 个工作日** 内打入员工工资卡。\n5. 单笔报销金额超过 5000 元的，需财务负责人二次审核。",
+          "score": 1.0
+        },
+        {
+          "segment_id": "travel-1-1",
+          "doc_id": "travel",
+          "kb_id": "policy",
+          "dept_id": "all",
+          "heading_path": "差旅与费用报销制度 > 第一章 出差审批",
+          "content": "1. 出差前在 OA 提交《出差申请单》，写明目的地、起止日期、事由、预估费用。\n2. 审批链：直属主管 → 部门负责人。预估费用超过 10000 元的，另需财务负责人审批。\n3. 未审批先出差的，费用一律不予报销，特殊情况需在回程后 3 个工作日内补说明。",
+          "score": 0.4433333437643394
+        },
+        {
+          "segment_id": "travel-1-0",
+          "doc_id": "travel",
+          "kb_id": "policy",
+          "dept_id": "all",
+          "heading_path": "差旅与费用报销制度",
+          "content": "适用于全体员工因公出差、市内交通、业务招待及日常办公费用报销。",
+          "score": 0.22232800407091177
+        },
+        {
+          "segment_id": "travel-1-8",
+          "doc_id": "travel",
+          "kb_id": "policy",
+          "dept_id": "all",
+          "heading_path": "差旅与费用报销制度 > 第六章 不予报销的费用",
+          "content": "- 个人消费：洗衣、迷你吧、付费电视、健身房。\n- 违章罚款、交通违章产生的拖车费。\n- 未经审批的招待费用。\n- 超出标准且未获批准的部分。\n- 发票信息错误、重复报销（含同一张发票在多个系统重复提交）。",
+          "score": 0.166800049173073
+        },
+        {
+          "segment_id": "employee-1-7",
+          "doc_id": "employee",
+          "kb_id": "policy",
+          "dept_id": "all",
+          "heading_path": "员工手册（2026 版） > 第三章 休假 > 3.1 年假",
+          "content": "年假天数按**累计工龄**（含入职前的工作年限，以社保记录为准）计算：\n| 累计工龄 | 年假天数 |\n|---|---|\n| 满 1 年不满 3 年 | 5 天 |\n| 满 3 年不满 5 年 | 7 天 |\n| 满 5 年及以上 | 10 天 |\n- 入职当年按剩余日历天数折算，折算后不足 1 天的部分不计。\n- 年假以自然年为周期，**原则上不跨年结转**；因项目原因未能休完的，经部门负责人批准\n可延至次年 3 月 31 日前使用，逾期作废。\n- 年假以半天为单位申请，需提前 3 个工作日在 OA 提交。",
+          "score": 0.16504430270749065
+        }
+      ],
+      "scores": {
+        "1": {
+          "recall": 1.0,
+          "all_found": true,
+          "matched": [
+            0
+          ]
+        },
+        "3": {
+          "recall": 1.0,
+          "all_found": true,
+          "matched": [
+            0
+          ]
+        },
+        "5": {
+          "recall": 1.0,
+          "all_found": true,
+          "matched": [
+            0
+          ]
+        }
+      },
+      "scope_violations": [],
+      "latency_ms": {
+        "samples": [
+          2.6651000007404946,
+          2.9022000016993843,
+          2.7140999991388526
+        ],
+        "p50": 2.7140999991388526,
+        "p95": 2.9022000016993843
+      }
+    },
+    {
+      "id": "direct-09",
+      "category": "direct",
+      "question": "业务系统账号密码至少多少位？",
+      "scope": {
+        "kb_ids": [
+          "policy",
+          "security",
+          "platform"
+        ],
+        "dept_ids": [
+          "all",
+          "it"
+        ]
+      },
+      "evidence": [
+        {
+          "doc_id": "security",
+          "quote": "密码长度不得少于 **12 位**"
+        }
+      ],
+      "note": "",
+      "hits": [
+        {
+          "segment_id": "security-1-1",
+          "doc_id": "security",
+          "kb_id": "security",
+          "dept_id": "it",
+          "heading_path": "信息安全规范 > 第一章 账号与密码 > 1.1 密码强度",
+          "content": "- 域账号与业务系统账号密码长度不得少于 **12 位**，需同时包含大写字母、小写字母、\n数字与特殊符号中的至少三类。\n- 禁止使用姓名拼音、生日、手机号、连续数字（如 123456）、键盘序列（如 qwerty）。\n- 禁止在多个系统使用同一密码；已泄露过的密码不得再使用。",
+          "score": 1.0
+        },
+        {
+          "segment_id": "security-1-2",
+          "doc_id": "security",
+          "kb_id": "security",
+          "dept_id": "it",
+          "heading_path": "信息安全规范 > 第一章 账号与密码 > 1.2 密码更换",
+          "content": "- 域账号密码 **每 90 天** 强制更换一次，到期前 7 天系统会邮件提醒。\n- 更换时不得与前 5 次使用过的密码相同。",
+          "score": 0.33929633778222396
+        },
+        {
+          "segment_id": "travel-1-0",
+          "doc_id": "travel",
+          "kb_id": "policy",
+          "dept_id": "all",
+          "heading_path": "差旅与费用报销制度",
+          "content": "适用于全体员工因公出差、市内交通、业务招待及日常办公费用报销。",
+          "score": 0.21256707847852133
+        },
+        {
+          "segment_id": "travel-1-5",
+          "doc_id": "travel",
+          "kb_id": "policy",
+          "dept_id": "all",
+          "heading_path": "差旅与费用报销制度 > 第三章 业务招待",
+          "content": "- 业务招待需事前申请，注明客户单位、人数、事由。\n- 人均标准：一般客户 200 元/人，重要客户 400 元/人。\n- 报销时必须提供消费明细（菜单或消费清单），仅有总额发票的不予报销。",
+          "score": 0.13827897183550977
+        },
+        {
+          "segment_id": "platform-1-6",
+          "doc_id": "platform",
+          "kb_id": "platform",
+          "dept_id": "all",
+          "heading_path": "内部知识库平台 需求说明书 V1.0 > 4. 验收指标",
+          "content": "| 指标 | 目标值 | 统计口径 |\n|---|---|---|\n| 文档覆盖率 | ≥ 90% | `READY` 文档数 / 文档总数 |\n| 检索命中率 | ≥ 80% | 有召回的提问次数 / 总提问次数 |\n| 拒答率 | ≤ 15% | 拒答次数 / 总提问次数 |\n| 答案可溯源率 | 100% | 每条答案都有至少一条引用 |\n| 首字响应时间 | ≤ 3 秒 | 从提交问题到第一个字符出现 |\n| P95 端到端延迟 | ≤ 15 秒 | 含模型生成 |\n> 说明：命中率与拒答率**不是互补关系**。\"召回了片段但模型判断依据不足\"是真实存在的\n> 一类 bad case，两个数要分开看。",
+          "score": 0.07867060474070396
+        }
+      ],
+      "scores": {
+        "1": {
+          "recall": 1.0,
+          "all_found": true,
+          "matched": [
+            0
+          ]
+        },
+        "3": {
+          "recall": 1.0,
+          "all_found": true,
+          "matched": [
+            0
+          ]
+        },
+        "5": {
+          "recall": 1.0,
+          "all_found": true,
+          "matched": [
+            0
+          ]
+        }
+      },
+      "scope_violations": [],
+      "latency_ms": {
+        "samples": [
+          2.618300000904128,
+          2.733299999817973,
+          2.863400000933325
+        ],
+        "p50": 2.733299999817973,
+        "p95": 2.863400000933325
+      }
+    },
+    {
+      "id": "direct-10",
+      "category": "direct",
+      "question": "域账号密码多久更换一次，不能与前几次相同？",
+      "scope": {
+        "kb_ids": [
+          "policy",
+          "security",
+          "platform"
+        ],
+        "dept_ids": [
+          "all",
+          "it"
+        ]
+      },
+      "evidence": [
+        {
+          "doc_id": "security",
+          "quote": "域账号密码 **每 90 天** 强制更换一次"
+        },
+        {
+          "doc_id": "security",
+          "quote": "更换时不得与前 5 次使用过的密码相同"
+        }
+      ],
+      "note": "",
+      "hits": [
+        {
+          "segment_id": "security-1-2",
+          "doc_id": "security",
+          "kb_id": "security",
+          "dept_id": "it",
+          "heading_path": "信息安全规范 > 第一章 账号与密码 > 1.2 密码更换",
+          "content": "- 域账号密码 **每 90 天** 强制更换一次，到期前 7 天系统会邮件提醒。\n- 更换时不得与前 5 次使用过的密码相同。",
+          "score": 1.0
+        },
+        {
+          "segment_id": "security-1-1",
+          "doc_id": "security",
+          "kb_id": "security",
+          "dept_id": "it",
+          "heading_path": "信息安全规范 > 第一章 账号与密码 > 1.1 密码强度",
+          "content": "- 域账号与业务系统账号密码长度不得少于 **12 位**，需同时包含大写字母、小写字母、\n数字与特殊符号中的至少三类。\n- 禁止使用姓名拼音、生日、手机号、连续数字（如 123456）、键盘序列（如 qwerty）。\n- 禁止在多个系统使用同一密码；已泄露过的密码不得再使用。",
+          "score": 0.3141287556217654
+        },
+        {
+          "segment_id": "employee-1-3",
+          "doc_id": "employee",
+          "kb_id": "policy",
+          "dept_id": "all",
+          "heading_path": "员工手册（2026 版） > 第一章 入职与试用期 > 1.3 转正",
+          "content": "试用期结束前十个工作日，员工提交转正申请，由直属主管与部门负责人两级审批；\n未通过的可延长一次，最长不超过一个月。",
+          "score": 0.1603080523982429
+        },
+        {
+          "segment_id": "platform-1-3",
+          "doc_id": "platform",
+          "kb_id": "platform",
+          "dept_id": "all",
+          "heading_path": "内部知识库平台 需求说明书 V1.0 > 3. 核心流程 > 3.1 上传与解析",
+          "content": "1. 管理员选择知识库 → 上传文件 → 填写标题。\n2. 系统异步解析：解析 → 切片 → 建索引。前端每 2 秒轮询一次状态。\n3. 状态流转：`PENDING → PARSING → EMBEDDING → READY`，失败为 `FAILED`。\n4. **只有 `READY` 的文档能被检索到**，未完成的文档在列表里显示黄色状态标签。",
+          "score": 0.06257220659192571
+        },
+        {
+          "segment_id": "employee-1-11",
+          "doc_id": "employee",
+          "kb_id": "policy",
+          "dept_id": "all",
+          "heading_path": "员工手册（2026 版） > 第四章 薪酬与福利",
+          "content": "- 发薪日为每月 **15 日**，发放上月 1 日至月末的工资；遇节假日提前至最近工作日。\n- 工资条通过人事系统发放，对金额有异议的应在发放后 10 个工作日内提出。\n- 公司为员工缴纳五险一金，公积金按当地上限比例缴纳。\n- 每年一次免费体检，额度 800 元，超出部分自理。",
+          "score": 0.05750124276928844
+        }
+      ],
+      "scores": {
+        "1": {
+          "recall": 1.0,
+          "all_found": true,
+          "matched": [
+            0,
+            1
+          ]
+        },
+        "3": {
+          "recall": 1.0,
+          "all_found": true,
+          "matched": [
+            0,
+            1
+          ]
+        },
+        "5": {
+          "recall": 1.0,
+          "all_found": true,
+          "matched": [
+            0,
+            1
+          ]
+        }
+      },
+      "scope_violations": [],
+      "latency_ms": {
+        "samples": [
+          2.4287000014737714,
+          2.7036999999836553,
+          2.8603999999177177
+        ],
+        "p50": 2.7036999999836553,
+        "p95": 2.8603999999177177
+      }
+    },
+    {
+      "id": "direct-11",
+      "category": "direct",
+      "question": "办公设备丢失后应在几小时内上报？",
+      "scope": {
+        "kb_ids": [
+          "policy",
+          "security",
+          "platform"
+        ],
+        "dept_ids": [
+          "all",
+          "it"
+        ]
+      },
+      "evidence": [
+        {
+          "doc_id": "security",
+          "quote": "设备丢失或被盗，须在 **2 小时内** 报 IT 服务台与行政部"
+        }
+      ],
+      "note": "",
+      "hits": [
+        {
+          "segment_id": "security-1-4",
+          "doc_id": "security",
+          "kb_id": "security",
+          "dept_id": "it",
+          "heading_path": "信息安全规范 > 第二章 设备与网络 > 2.1 办公设备",
+          "content": "- 公司配发的笔记本必须开启磁盘加密与屏幕锁定（闲置 10 分钟自动锁屏）。\n- 禁止在办公设备上安装来源不明的软件、破解工具、BT 客户端。\n- 设备丢失或被盗，须在 **2 小时内** 报 IT 服务台与行政部。",
+          "score": 1.0
+        },
+        {
+          "segment_id": "security-1-9",
+          "doc_id": "security",
+          "kb_id": "security",
+          "dept_id": "it",
+          "heading_path": "信息安全规范 > 第五章 事件上报",
+          "content": "发现以下任一情况，应立即（不超过 1 小时）上报信息安全邮箱 security@example.com\n并同步直属主管：\n- 收到可疑钓鱼邮件且已点击链接或输入过密码；\n- 电脑出现异常弹窗、文件被加密、无法打开；\n- 发现自己的账号在陌生设备或异地登录；\n- 纸质机密文件丢失。\n上报及时且主动配合处置的，从轻处理；隐瞒不报导致损失扩大的，从重处理。",
+          "score": 0.710881697068136
+        },
+        {
+          "segment_id": "security-1-3",
+          "doc_id": "security",
+          "kb_id": "security",
+          "dept_id": "it",
+          "heading_path": "信息安全规范 > 第一章 账号与密码 > 1.3 多因素认证",
+          "content": "访问代码仓库、云平台控制台、财务系统必须开启多因素认证（MFA）。\nMFA 设备丢失应立即联系 IT 服务台临时冻结账号。",
+          "score": 0.2756212284637065
+        },
+        {
+          "segment_id": "travel-1-6",
+          "doc_id": "travel",
+          "kb_id": "policy",
+          "dept_id": "all",
+          "heading_path": "差旅与费用报销制度 > 第四章 报销流程与时限",
+          "content": "1. 费用发生后 **30 个自然日内** 提交报销单，跨年度费用不得在次年 1 月 31 日后提交。\n2. 报销单需附：发票（原件或全电发票 PDF）、支付凭证截图、出差申请单编号。\n3. 审批链：直属主管 → 部门负责人 → 财务审核 → 出纳付款。\n4. 财务审核通过后，款项在 **5 个工作日** 内打入员工工资卡。\n5. 单笔报销金额超过 5000 元的，需财务负责人二次审核。",
+          "score": 0.23961840752766764
+        },
+        {
+          "segment_id": "employee-1-2",
+          "doc_id": "employee",
+          "kb_id": "policy",
+          "dept_id": "all",
+          "heading_path": "员工手册（2026 版） > 第一章 入职与试用期 > 1.2 试用期",
+          "content": "- 劳动合同期限三年以上的，试用期六个月；一年以上不满三年的，试用期两个月。\n- 试用期工资为转正工资的 80%，不低于当地最低工资标准。\n- 试用期内双方均可提前三日通知解除劳动合同。",
+          "score": 0.17448123394581458
+        }
+      ],
+      "scores": {
+        "1": {
+          "recall": 1.0,
+          "all_found": true,
+          "matched": [
+            0
+          ]
+        },
+        "3": {
+          "recall": 1.0,
+          "all_found": true,
+          "matched": [
+            0
+          ]
+        },
+        "5": {
+          "recall": 1.0,
+          "all_found": true,
+          "matched": [
+            0
+          ]
+        }
+      },
+      "scope_violations": [],
+      "latency_ms": {
+        "samples": [
+          2.500700000382494,
+          2.769900002022041,
+          2.681099998881109
+        ],
+        "p50": 2.681099998881109,
+        "p95": 2.769900002022041
+      }
+    },
+    {
+      "id": "direct-12",
+      "category": "direct",
+      "question": "知识库一期验收的检索命中率目标是多少？",
+      "scope": {
+        "kb_ids": [
+          "policy",
+          "security",
+          "platform"
+        ],
+        "dept_ids": [
+          "all",
+          "it"
+        ]
+      },
+      "evidence": [
+        {
+          "doc_id": "platform",
+          "quote": "| 检索命中率 | ≥ 80% |"
+        }
+      ],
+      "note": "",
+      "hits": [
+        {
+          "segment_id": "platform-1-1",
+          "doc_id": "platform",
+          "kb_id": "platform",
+          "dept_id": "all",
+          "heading_path": "内部知识库平台 需求说明书 V1.0 > 1. 背景与目标",
+          "content": "公司在用的文档散落在个人网盘、群文件和邮件附件中，新员工找一份《报销制度》平均要问 3 个人。\n一期目标是**把制度类文档集中起来，让员工用一句自然语言问出答案**，并给出可点开的出处。\n不做什么（一期范围外）：不做在线协同编辑、不做文档审批流、不做对外分享链接、不做移动端 App。",
+          "score": 1.0
+        },
+        {
+          "segment_id": "platform-1-6",
+          "doc_id": "platform",
+          "kb_id": "platform",
+          "dept_id": "all",
+          "heading_path": "内部知识库平台 需求说明书 V1.0 > 4. 验收指标",
+          "content": "| 指标 | 目标值 | 统计口径 |\n|---|---|---|\n| 文档覆盖率 | ≥ 90% | `READY` 文档数 / 文档总数 |\n| 检索命中率 | ≥ 80% | 有召回的提问次数 / 总提问次数 |\n| 拒答率 | ≤ 15% | 拒答次数 / 总提问次数 |\n| 答案可溯源率 | 100% | 每条答案都有至少一条引用 |\n| 首字响应时间 | ≤ 3 秒 | 从提交问题到第一个字符出现 |\n| P95 端到端延迟 | ≤ 15 秒 | 含模型生成 |\n> 说明：命中率与拒答率**不是互补关系**。\"召回了片段但模型判断依据不足\"是真实存在的\n> 一类 bad case，两个数要分开看。",
+          "score": 0.8887352571160825
+        },
+        {
+          "segment_id": "platform-1-0",
+          "doc_id": "platform",
+          "kb_id": "platform",
+          "dept_id": "all",
+          "heading_path": "内部知识库平台 需求说明书 V1.0",
+          "content": "| 项目 | 内容 |\n|---|---|\n| 文档状态 | 已评审（2026-09-12） |\n| 负责人 | 产品部 · 张敏 |\n| 目标上线 | 2026 年 11 月 15 日，一期灰度 3 个部门 |\n| 关联文档 | 《信息安全规范》第 3 章、《差旅与报销制度》 |",
+          "score": 0.7758990411609853
+        },
+        {
+          "segment_id": "platform-1-9",
+          "doc_id": "platform",
+          "kb_id": "platform",
+          "dept_id": "all",
+          "heading_path": "内部知识库平台 需求说明书 V1.0 > 7. 风险",
+          "content": "- **模型答案不准确**：一期只做\"依据资料回答 + 拒答\"，不接受自由生成。\n- **文档权限配错**：上线前每个部门指定一名文档管理员，授权变更需两人复核。\n- **扫描件无法检索**：一期明确不支持 OCR，需使用者自行提供文本版。",
+          "score": 0.7038505822802358
+        },
+        {
+          "segment_id": "platform-1-2",
+          "doc_id": "platform",
+          "kb_id": "platform",
+          "dept_id": "all",
+          "heading_path": "内部知识库平台 需求说明书 V1.0 > 2. 用户角色",
+          "content": "| 角色 | 能做什么 |\n|---|---|\n| 普通员工 | 浏览自己有权限的知识库、检索、提问、查看引用原文 |\n| 知识库管理员 | 建库、上传文档、给部门或人授权、删库 |\n| 系统管理员 | 管理用户与部门、重置密码、查看统计看板 |\n权限按**部门**下发，支持\"包含下级部门\"。跨部门默认不可见，除非被单独授权。",
+          "score": 0.6836127953540754
+        }
+      ],
+      "scores": {
+        "1": {
+          "recall": 0.0,
+          "all_found": false,
+          "matched": []
+        },
+        "3": {
+          "recall": 1.0,
+          "all_found": true,
+          "matched": [
+            0
+          ]
+        },
+        "5": {
+          "recall": 1.0,
+          "all_found": true,
+          "matched": [
+            0
+          ]
+        }
+      },
+      "scope_violations": [],
+      "latency_ms": {
+        "samples": [
+          2.4483000015607104,
+          2.756799996859627,
+          3.0495999999402557
+        ],
+        "p50": 2.756799996859627,
+        "p95": 3.0495999999402557
+      }
+    },
+    {
+      "id": "paraphrase-01",
+      "category": "paraphrase",
+      "question": "项目太忙，今年没休完的年假最迟能延期到哪一天？",
+      "scope": {
+        "kb_ids": [
+          "policy",
+          "security",
+          "platform"
+        ],
+        "dept_ids": [
+          "all",
+          "it"
+        ]
+      },
+      "evidence": [
+        {
+          "doc_id": "employee",
+          "quote": "可延至次年 3 月 31 日前使用"
+        }
+      ],
+      "note": "",
+      "hits": [
+        {
+          "segment_id": "employee-1-7",
+          "doc_id": "employee",
+          "kb_id": "policy",
+          "dept_id": "all",
+          "heading_path": "员工手册（2026 版） > 第三章 休假 > 3.1 年假",
+          "content": "年假天数按**累计工龄**（含入职前的工作年限，以社保记录为准）计算：\n| 累计工龄 | 年假天数 |\n|---|---|\n| 满 1 年不满 3 年 | 5 天 |\n| 满 3 年不满 5 年 | 7 天 |\n| 满 5 年及以上 | 10 天 |\n- 入职当年按剩余日历天数折算，折算后不足 1 天的部分不计。\n- 年假以自然年为周期，**原则上不跨年结转**；因项目原因未能休完的，经部门负责人批准\n可延至次年 3 月 31 日前使用，逾期作废。\n- 年假以半天为单位申请，需提前 3 个工作日在 OA 提交。",
+          "score": 1.0
+        },
+        {
+          "segment_id": "platform-1-0",
+          "doc_id": "platform",
+          "kb_id": "platform",
+          "dept_id": "all",
+          "heading_path": "内部知识库平台 需求说明书 V1.0",
+          "content": "| 项目 | 内容 |\n|---|---|\n| 文档状态 | 已评审（2026-09-12） |\n| 负责人 | 产品部 · 张敏 |\n| 目标上线 | 2026 年 11 月 15 日，一期灰度 3 个部门 |\n| 关联文档 | 《信息安全规范》第 3 章、《差旅与报销制度》 |",
+          "score": 0.5836588376029054
+        },
+        {
+          "segment_id": "platform-1-3",
+          "doc_id": "platform",
+          "kb_id": "platform",
+          "dept_id": "all",
+          "heading_path": "内部知识库平台 需求说明书 V1.0 > 3. 核心流程 > 3.1 上传与解析",
+          "content": "1. 管理员选择知识库 → 上传文件 → 填写标题。\n2. 系统异步解析：解析 → 切片 → 建索引。前端每 2 秒轮询一次状态。\n3. 状态流转：`PENDING → PARSING → EMBEDDING → READY`，失败为 `FAILED`。\n4. **只有 `READY` 的文档能被检索到**，未完成的文档在列表里显示黄色状态标签。",
+          "score": 0.5208048647071608
+        },
+        {
+          "segment_id": "employee-1-8",
+          "doc_id": "employee",
+          "kb_id": "policy",
+          "dept_id": "all",
+          "heading_path": "员工手册（2026 版） > 第三章 休假 > 3.2 病假",
+          "content": "- 病假需提供二级及以上医院出具的病假证明与挂号凭证。\n- 连续病假超过 3 天的，需部门负责人审批；超过 15 天的，需人事部备案。\n- 病假工资：司龄不满 2 年按本人工资的 60% 计发，满 2 年不满 4 年按 70%，\n满 4 年不满 6 年按 80%，满 6 年及以上按 90%。",
+          "score": 0.48878002260236947
+        },
+        {
+          "segment_id": "employee-1-9",
+          "doc_id": "employee",
+          "kb_id": "policy",
+          "dept_id": "all",
+          "heading_path": "员工手册（2026 版） > 第三章 休假 > 3.3 事假",
+          "content": "事假为无薪假，按日工资扣减。全年事假累计不得超过 15 天，超出部分按旷工处理。",
+          "score": 0.3665474071773622
+        }
+      ],
+      "scores": {
+        "1": {
+          "recall": 1.0,
+          "all_found": true,
+          "matched": [
+            0
+          ]
+        },
+        "3": {
+          "recall": 1.0,
+          "all_found": true,
+          "matched": [
+            0
+          ]
+        },
+        "5": {
+          "recall": 1.0,
+          "all_found": true,
+          "matched": [
+            0
+          ]
+        }
+      },
+      "scope_violations": [],
+      "latency_ms": {
+        "samples": [
+          3.0876999990141485,
+          3.2673999994585756,
+          2.7478000010887627
+        ],
+        "p50": 3.0876999990141485,
+        "p95": 3.2673999994585756
+      }
+    },
+    {
+      "id": "paraphrase-02",
+      "category": "paraphrase",
+      "question": "住酒店时要连公司的内部系统，网络连接有什么要求？",
+      "scope": {
+        "kb_ids": [
+          "policy",
+          "security",
+          "platform"
+        ],
+        "dept_ids": [
+          "all",
+          "it"
+        ]
+      },
+      "evidence": [
+        {
+          "doc_id": "security",
+          "quote": "必须全程连接公司 VPN"
+        }
+      ],
+      "note": "",
+      "hits": [
+        {
+          "segment_id": "security-1-5",
+          "doc_id": "security",
+          "kb_id": "security",
+          "dept_id": "it",
+          "heading_path": "信息安全规范 > 第二章 设备与网络 > 2.2 VPN",
+          "content": "- 在公共网络（酒店、咖啡厅、机场）访问内部系统，必须全程连接公司 VPN。\n- VPN 账号不得共享；发现账号在异地同时登录的，IT 会直接冻结并要求本人核实。\n- 禁止在个人设备上配置 VPN 长期在线。",
+          "score": 1.0
+        },
+        {
+          "segment_id": "security-1-7",
+          "doc_id": "security",
+          "kb_id": "security",
+          "dept_id": "it",
+          "heading_path": "信息安全规范 > 第三章 数据分级",
+          "content": "| 级别 | 定义 | 举例 | 存放要求 |\n|---|---|---|---|\n| L1 公开 | 可对外发布 | 官网文案、招聘信息 | 无限制 |\n| L2 内部 | 仅限员工可见 | 制度文档、周报、内部通知 | 公司网盘或内部知识库 |\n| L3 机密 | 泄露会造成损失 | 客户名单、合同、成本数据 | 仅授权人员，禁止外发 |\n| L4 绝密 | 泄露会造成重大损失 | 源代码、密钥、用户个人信息 | 加密存储，访问留痕 |\n- L3 及以上数据禁止存放在个人网盘、个人邮箱、U 盘。\n- L4 数据的导出需信息安全负责人书面审批，导出文件须加密并设置有效期。",
+          "score": 0.5240488929423776
+        },
+        {
+          "segment_id": "employee-1-11",
+          "doc_id": "employee",
+          "kb_id": "policy",
+          "dept_id": "all",
+          "heading_path": "员工手册（2026 版） > 第四章 薪酬与福利",
+          "content": "- 发薪日为每月 **15 日**，发放上月 1 日至月末的工资；遇节假日提前至最近工作日。\n- 工资条通过人事系统发放，对金额有异议的应在发放后 10 个工作日内提出。\n- 公司为员工缴纳五险一金，公积金按当地上限比例缴纳。\n- 每年一次免费体检，额度 800 元，超出部分自理。",
+          "score": 0.2914563731919208
+        },
+        {
+          "segment_id": "platform-1-2",
+          "doc_id": "platform",
+          "kb_id": "platform",
+          "dept_id": "all",
+          "heading_path": "内部知识库平台 需求说明书 V1.0 > 2. 用户角色",
+          "content": "| 角色 | 能做什么 |\n|---|---|\n| 普通员工 | 浏览自己有权限的知识库、检索、提问、查看引用原文 |\n| 知识库管理员 | 建库、上传文档、给部门或人授权、删库 |\n| 系统管理员 | 管理用户与部门、重置密码、查看统计看板 |\n权限按**部门**下发，支持\"包含下级部门\"。跨部门默认不可见，除非被单独授权。",
+          "score": 0.27197458009475606
+        },
+        {
+          "segment_id": "platform-1-7",
+          "doc_id": "platform",
+          "kb_id": "platform",
+          "dept_id": "all",
+          "heading_path": "内部知识库平台 需求说明书 V1.0 > 5. 非功能要求",
+          "content": "- 单机部署，并发 20 个问答请求不排队超过 5 秒。\n- 文档上传支持断点续传：网络中断后重新选择同一文件，只补传缺失的分片。\n- 所有接口带 `traceId`，前端报错提示里显示该 ID，便于排查。\n- 审计：谁在什么时候删了哪个知识库，必须有日志，且删除后 7 天内可申请恢复。",
+          "score": 0.24723136321198913
+        }
+      ],
+      "scores": {
+        "1": {
+          "recall": 1.0,
+          "all_found": true,
+          "matched": [
+            0
+          ]
+        },
+        "3": {
+          "recall": 1.0,
+          "all_found": true,
+          "matched": [
+            0
+          ]
+        },
+        "5": {
+          "recall": 1.0,
+          "all_found": true,
+          "matched": [
+            0
+          ]
+        }
+      },
+      "scope_violations": [],
+      "latency_ms": {
+        "samples": [
+          2.331100000446895,
+          3.524199997627875,
+          2.6462999994691927
+        ],
+        "p50": 2.6462999994691927,
+        "p95": 3.524199997627875
+      }
+    },
+    {
+      "id": "paraphrase-03",
+      "category": "paraphrase",
+      "question": "财务已经审核通过，报账的钱还要等多久才能进工资卡？",
+      "scope": {
+        "kb_ids": [
+          "policy",
+          "security",
+          "platform"
+        ],
+        "dept_ids": [
+          "all",
+          "it"
+        ]
+      },
+      "evidence": [
+        {
+          "doc_id": "travel",
+          "quote": "款项在 **5 个工作日** 内打入员工工资卡"
+        }
+      ],
+      "note": "",
+      "hits": [
+        {
+          "segment_id": "travel-1-6",
+          "doc_id": "travel",
+          "kb_id": "policy",
+          "dept_id": "all",
+          "heading_path": "差旅与费用报销制度 > 第四章 报销流程与时限",
+          "content": "1. 费用发生后 **30 个自然日内** 提交报销单，跨年度费用不得在次年 1 月 31 日后提交。\n2. 报销单需附：发票（原件或全电发票 PDF）、支付凭证截图、出差申请单编号。\n3. 审批链：直属主管 → 部门负责人 → 财务审核 → 出纳付款。\n4. 财务审核通过后，款项在 **5 个工作日** 内打入员工工资卡。\n5. 单笔报销金额超过 5000 元的，需财务负责人二次审核。",
+          "score": 1.0
+        },
+        {
+          "segment_id": "employee-1-3",
+          "doc_id": "employee",
+          "kb_id": "policy",
+          "dept_id": "all",
+          "heading_path": "员工手册（2026 版） > 第一章 入职与试用期 > 1.3 转正",
+          "content": "试用期结束前十个工作日，员工提交转正申请，由直属主管与部门负责人两级审批；\n未通过的可延长一次，最长不超过一个月。",
+          "score": 0.2121379319361374
+        },
+        {
+          "segment_id": "security-1-3",
+          "doc_id": "security",
+          "kb_id": "security",
+          "dept_id": "it",
+          "heading_path": "信息安全规范 > 第一章 账号与密码 > 1.3 多因素认证",
+          "content": "访问代码仓库、云平台控制台、财务系统必须开启多因素认证（MFA）。\nMFA 设备丢失应立即联系 IT 服务台临时冻结账号。",
+          "score": 0.1951513859684183
+        },
+        {
+          "segment_id": "security-1-8",
+          "doc_id": "security",
+          "kb_id": "security",
+          "dept_id": "it",
+          "heading_path": "信息安全规范 > 第四章 数据外发",
+          "content": "- 向外部发送 L3 数据必须使用公司加密邮件或加密压缩包，密码通过另一渠道（电话/IM）告知。\n- 涉及用户个人信息的对外提供，须先经过合规评审。\n- 禁止使用个人微信、QQ 传输 L3 及以上数据。",
+          "score": 0.17485573479058977
+        },
+        {
+          "segment_id": "employee-1-6",
+          "doc_id": "employee",
+          "kb_id": "policy",
+          "dept_id": "all",
+          "heading_path": "员工手册（2026 版） > 第二章 考勤 > 2.3 加班与调休",
+          "content": "加班需在事前通过 OA 提交申请并由直属主管审批，事后补录的不计入调休。\n法定节假日加班按国家规定支付加班费；休息日加班优先安排调休。\n**调休有效期：自加班之日起 3 个月内使用，逾期作废**，不可折算为工资。",
+          "score": 0.16730274201610157
+        }
+      ],
+      "scores": {
+        "1": {
+          "recall": 1.0,
+          "all_found": true,
+          "matched": [
+            0
+          ]
+        },
+        "3": {
+          "recall": 1.0,
+          "all_found": true,
+          "matched": [
+            0
+          ]
+        },
+        "5": {
+          "recall": 1.0,
+          "all_found": true,
+          "matched": [
+            0
+          ]
+        }
+      },
+      "scope_violations": [],
+      "latency_ms": {
+        "samples": [
+          3.2480000008945353,
+          3.268100001150742,
+          3.619099999923492
+        ],
+        "p50": 3.268100001150742,
+        "p95": 3.619099999923492
+      }
+    },
+    {
+      "id": "paraphrase-04",
+      "category": "paraphrase",
+      "question": "笔记本被偷了，最晚什么时候通知公司？",
+      "scope": {
+        "kb_ids": [
+          "policy",
+          "security",
+          "platform"
+        ],
+        "dept_ids": [
+          "all",
+          "it"
+        ]
+      },
+      "evidence": [
+        {
+          "doc_id": "security",
+          "quote": "须在 **2 小时内** 报 IT 服务台与行政部"
+        }
+      ],
+      "note": "",
+      "hits": [
+        {
+          "segment_id": "platform-1-7",
+          "doc_id": "platform",
+          "kb_id": "platform",
+          "dept_id": "all",
+          "heading_path": "内部知识库平台 需求说明书 V1.0 > 5. 非功能要求",
+          "content": "- 单机部署，并发 20 个问答请求不排队超过 5 秒。\n- 文档上传支持断点续传：网络中断后重新选择同一文件，只补传缺失的分片。\n- 所有接口带 `traceId`，前端报错提示里显示该 ID，便于排查。\n- 审计：谁在什么时候删了哪个知识库，必须有日志，且删除后 7 天内可申请恢复。",
+          "score": 1.0
+        },
+        {
+          "segment_id": "security-1-4",
+          "doc_id": "security",
+          "kb_id": "security",
+          "dept_id": "it",
+          "heading_path": "信息安全规范 > 第二章 设备与网络 > 2.1 办公设备",
+          "content": "- 公司配发的笔记本必须开启磁盘加密与屏幕锁定（闲置 10 分钟自动锁屏）。\n- 禁止在办公设备上安装来源不明的软件、破解工具、BT 客户端。\n- 设备丢失或被盗，须在 **2 小时内** 报 IT 服务台与行政部。",
+          "score": 0.5979620552183653
+        },
+        {
+          "segment_id": "platform-1-2",
+          "doc_id": "platform",
+          "kb_id": "platform",
+          "dept_id": "all",
+          "heading_path": "内部知识库平台 需求说明书 V1.0 > 2. 用户角色",
+          "content": "| 角色 | 能做什么 |\n|---|---|\n| 普通员工 | 浏览自己有权限的知识库、检索、提问、查看引用原文 |\n| 知识库管理员 | 建库、上传文档、给部门或人授权、删库 |\n| 系统管理员 | 管理用户与部门、重置密码、查看统计看板 |\n权限按**部门**下发，支持\"包含下级部门\"。跨部门默认不可见，除非被单独授权。",
+          "score": 0.535722315389726
+        },
+        {
+          "segment_id": "platform-1-1",
+          "doc_id": "platform",
+          "kb_id": "platform",
+          "dept_id": "all",
+          "heading_path": "内部知识库平台 需求说明书 V1.0 > 1. 背景与目标",
+          "content": "公司在用的文档散落在个人网盘、群文件和邮件附件中，新员工找一份《报销制度》平均要问 3 个人。\n一期目标是**把制度类文档集中起来，让员工用一句自然语言问出答案**，并给出可点开的出处。\n不做什么（一期范围外）：不做在线协同编辑、不做文档审批流、不做对外分享链接、不做移动端 App。",
+          "score": 0.3028545077207181
+        },
+        {
+          "segment_id": "employee-1-2",
+          "doc_id": "employee",
+          "kb_id": "policy",
+          "dept_id": "all",
+          "heading_path": "员工手册（2026 版） > 第一章 入职与试用期 > 1.2 试用期",
+          "content": "- 劳动合同期限三年以上的，试用期六个月；一年以上不满三年的，试用期两个月。\n- 试用期工资为转正工资的 80%，不低于当地最低工资标准。\n- 试用期内双方均可提前三日通知解除劳动合同。",
+          "score": 0.29098430579659607
+        }
+      ],
+      "scores": {
+        "1": {
+          "recall": 0.0,
+          "all_found": false,
+          "matched": []
+        },
+        "3": {
+          "recall": 1.0,
+          "all_found": true,
+          "matched": [
+            0
+          ]
+        },
+        "5": {
+          "recall": 1.0,
+          "all_found": true,
+          "matched": [
+            0
+          ]
+        }
+      },
+      "scope_violations": [],
+      "latency_ms": {
+        "samples": [
+          2.498800000466872,
+          2.4300000004586764,
+          2.572500001406297
+        ],
+        "p50": 2.498800000466872,
+        "p95": 2.572500001406297
+      }
+    },
+    {
+      "id": "multi-01",
+      "category": "multi",
+      "question": "正式员工离职需提前多久通知，离职账号何时禁用，邮箱保留多久？",
+      "scope": {
+        "kb_ids": [
+          "policy",
+          "security",
+          "platform"
+        ],
+        "dept_ids": [
+          "all",
+          "it"
+        ]
+      },
+      "evidence": [
+        {
+          "doc_id": "employee",
+          "quote": "正式员工需提前 **30 日**书面提出离职"
+        },
+        {
+          "doc_id": "security",
+          "quote": "离职当日 18:00 统一禁用"
+        },
+        {
+          "doc_id": "security",
+          "quote": "邮箱保留 30 天后注销"
+        }
+      ],
+      "note": "",
+      "hits": [
+        {
+          "segment_id": "employee-1-12",
+          "doc_id": "employee",
+          "kb_id": "policy",
+          "dept_id": "all",
+          "heading_path": "员工手册（2026 版） > 第五章 离职",
+          "content": "- 正式员工需提前 **30 日**书面提出离职，试用期员工提前 3 日。\n- 离职交接内容包括：工作文档、代码权限、设备、门禁卡、未报销单据。\n- 最后一个工作日由人事部办理离职手续，工资在次月发薪日结清。\n- 离职员工的系统账号在离职当日 18:00 统一禁用，详见《信息安全规范》第 6 章。",
+          "score": 1.0
+        },
+        {
+          "segment_id": "security-1-10",
+          "doc_id": "security",
+          "kb_id": "security",
+          "dept_id": "it",
+          "heading_path": "信息安全规范 > 第六章 权限与离职",
+          "content": "- 系统权限按最小必要原则申请，由直属主管审批，权限每半年复核一次。\n- 转岗时原岗位权限在 3 个工作日内回收，新岗位权限重新申请。\n- **离职员工的所有系统账号在离职当日 18:00 统一禁用**，代码仓库权限当日回收，\n邮箱保留 30 天后注销并设置自动回复。\n- 外协人员合同到期当日回收全部权限，不留观察期。",
+          "score": 0.7373369767877378
+        },
+        {
+          "segment_id": "employee-1-1",
+          "doc_id": "employee",
+          "kb_id": "policy",
+          "dept_id": "all",
+          "heading_path": "员工手册（2026 版） > 第一章 入职与试用期 > 1.1 入职材料",
+          "content": "新员工报到当天需提交：身份证复印件、学历证书复印件、离职证明、银行卡号（用于发薪）、\n一寸照片两张。资料不齐的，人事部可暂缓开通系统账号。",
+          "score": 0.33894922541828726
+        },
+        {
+          "segment_id": "employee-1-0",
+          "doc_id": "employee",
+          "kb_id": "policy",
+          "dept_id": "all",
+          "heading_path": "员工手册（2026 版）",
+          "content": "本手册适用于公司全体正式员工与实习生。与劳动合同不一致的，以劳动合同为准。",
+          "score": 0.2758169867454961
+        },
+        {
+          "segment_id": "employee-1-2",
+          "doc_id": "employee",
+          "kb_id": "policy",
+          "dept_id": "all",
+          "heading_path": "员工手册（2026 版） > 第一章 入职与试用期 > 1.2 试用期",
+          "content": "- 劳动合同期限三年以上的，试用期六个月；一年以上不满三年的，试用期两个月。\n- 试用期工资为转正工资的 80%，不低于当地最低工资标准。\n- 试用期内双方均可提前三日通知解除劳动合同。",
+          "score": 0.27188365422700167
+        }
+      ],
+      "scores": {
+        "1": {
+          "recall": 0.3333333333333333,
+          "all_found": false,
+          "matched": [
+            0
+          ]
+        },
+        "3": {
+          "recall": 1.0,
+          "all_found": true,
+          "matched": [
+            0,
+            1,
+            2
+          ]
+        },
+        "5": {
+          "recall": 1.0,
+          "all_found": true,
+          "matched": [
+            0,
+            1,
+            2
+          ]
+        }
+      },
+      "scope_violations": [],
+      "latency_ms": {
+        "samples": [
+          2.7282999981252942,
+          3.0418999995163176,
+          2.5652000003901776
+        ],
+        "p50": 2.7282999981252942,
+        "p95": 3.0418999995163176
+      }
+    },
+    {
+      "id": "multi-02",
+      "category": "multi",
+      "question": "上海出差住酒店每晚上限是多少，伙食补助每天是多少？",
+      "scope": {
+        "kb_ids": [
+          "policy",
+          "security",
+          "platform"
+        ],
+        "dept_ids": [
+          "all",
+          "it"
+        ]
+      },
+      "evidence": [
+        {
+          "doc_id": "travel",
+          "quote": "| 一线 | 北京、上海、广州、深圳 | 600 元 |"
+        },
+        {
+          "doc_id": "travel",
+          "quote": "出差期间按 **100 元/天** 发放伙食补助"
+        }
+      ],
+      "note": "",
+      "hits": [
+        {
+          "segment_id": "travel-1-4",
+          "doc_id": "travel",
+          "kb_id": "policy",
+          "dept_id": "all",
+          "heading_path": "差旅与费用报销制度 > 第二章 差旅标准 > 2.3 伙食补助",
+          "content": "出差期间按 **100 元/天** 发放伙食补助，按自然日计算，出发当日与返回当日各计半天。\n已由客户或主办方安排用餐的，当餐不再计发（早餐 20 元、午餐 40 元、晚餐 40 元）。",
+          "score": 1.0
+        },
+        {
+          "segment_id": "travel-1-2",
+          "doc_id": "travel",
+          "kb_id": "policy",
+          "dept_id": "all",
+          "heading_path": "差旅与费用报销制度 > 第二章 差旅标准 > 2.1 住宿标准（每晚上限，含税）",
+          "content": "| 城市等级 | 城市举例 | 上限 |\n|---|---|---|\n| 一线 | 北京、上海、广州、深圳 | 600 元 |\n| 新一线 / 省会 | 杭州、成都、武汉、西安 | 450 元 |\n| 其他城市 | 除上述以外的地区 | 350 元 |\n- 超标部分自理；因展会、节假日导致当地房价普遍上涨的，凭当日同区域三家酒店报价\n可申请按实际报销，需部门负责人审批。\n- 同性别同事同行应尽量合住标准间。",
+          "score": 0.7177396276142753
+        },
+        {
+          "segment_id": "travel-1-1",
+          "doc_id": "travel",
+          "kb_id": "policy",
+          "dept_id": "all",
+          "heading_path": "差旅与费用报销制度 > 第一章 出差审批",
+          "content": "1. 出差前在 OA 提交《出差申请单》，写明目的地、起止日期、事由、预估费用。\n2. 审批链：直属主管 → 部门负责人。预估费用超过 10000 元的，另需财务负责人审批。\n3. 未审批先出差的，费用一律不予报销，特殊情况需在回程后 3 个工作日内补说明。",
+          "score": 0.23947933863951068
+        },
+        {
+          "segment_id": "travel-1-0",
+          "doc_id": "travel",
+          "kb_id": "policy",
+          "dept_id": "all",
+          "heading_path": "差旅与费用报销制度",
+          "content": "适用于全体员工因公出差、市内交通、业务招待及日常办公费用报销。",
+          "score": 0.18634108686986164
+        },
+        {
+          "segment_id": "security-1-5",
+          "doc_id": "security",
+          "kb_id": "security",
+          "dept_id": "it",
+          "heading_path": "信息安全规范 > 第二章 设备与网络 > 2.2 VPN",
+          "content": "- 在公共网络（酒店、咖啡厅、机场）访问内部系统，必须全程连接公司 VPN。\n- VPN 账号不得共享；发现账号在异地同时登录的，IT 会直接冻结并要求本人核实。\n- 禁止在个人设备上配置 VPN 长期在线。",
+          "score": 0.15452925527003694
+        }
+      ],
+      "scores": {
+        "1": {
+          "recall": 0.5,
+          "all_found": false,
+          "matched": [
+            1
+          ]
+        },
+        "3": {
+          "recall": 1.0,
+          "all_found": true,
+          "matched": [
+            0,
+            1
+          ]
+        },
+        "5": {
+          "recall": 1.0,
+          "all_found": true,
+          "matched": [
+            0,
+            1
+          ]
+        }
+      },
+      "scope_violations": [],
+      "latency_ms": {
+        "samples": [
+          3.516799999488285,
+          5.168399999092799,
+          2.8163999995740596
+        ],
+        "p50": 3.516799999488285,
+        "p95": 5.168399999092799
+      }
+    },
+    {
+      "id": "multi-03",
+      "category": "multi",
+      "question": "新员工报到需要交什么材料，开通的业务账号密码至少多少位？",
+      "scope": {
+        "kb_ids": [
+          "policy",
+          "security",
+          "platform"
+        ],
+        "dept_ids": [
+          "all",
+          "it"
+        ]
+      },
+      "evidence": [
+        {
+          "doc_id": "employee",
+          "quote": "新员工报到当天需提交：身份证复印件"
+        },
+        {
+          "doc_id": "employee",
+          "quote": "学历证书复印件"
+        },
+        {
+          "doc_id": "employee",
+          "quote": "离职证明"
+        },
+        {
+          "doc_id": "employee",
+          "quote": "银行卡号（用于发薪）"
+        },
+        {
+          "doc_id": "employee",
+          "quote": "一寸照片两张"
+        },
+        {
+          "doc_id": "security",
+          "quote": "密码长度不得少于 **12 位**"
+        }
+      ],
+      "note": "",
+      "hits": [
+        {
+          "segment_id": "employee-1-1",
+          "doc_id": "employee",
+          "kb_id": "policy",
+          "dept_id": "all",
+          "heading_path": "员工手册（2026 版） > 第一章 入职与试用期 > 1.1 入职材料",
+          "content": "新员工报到当天需提交：身份证复印件、学历证书复印件、离职证明、银行卡号（用于发薪）、\n一寸照片两张。资料不齐的，人事部可暂缓开通系统账号。",
+          "score": 1.0
+        },
+        {
+          "segment_id": "security-1-1",
+          "doc_id": "security",
+          "kb_id": "security",
+          "dept_id": "it",
+          "heading_path": "信息安全规范 > 第一章 账号与密码 > 1.1 密码强度",
+          "content": "- 域账号与业务系统账号密码长度不得少于 **12 位**，需同时包含大写字母、小写字母、\n数字与特殊符号中的至少三类。\n- 禁止使用姓名拼音、生日、手机号、连续数字（如 123456）、键盘序列（如 qwerty）。\n- 禁止在多个系统使用同一密码；已泄露过的密码不得再使用。",
+          "score": 0.7587811880093271
+        },
+        {
+          "segment_id": "platform-1-1",
+          "doc_id": "platform",
+          "kb_id": "platform",
+          "dept_id": "all",
+          "heading_path": "内部知识库平台 需求说明书 V1.0 > 1. 背景与目标",
+          "content": "公司在用的文档散落在个人网盘、群文件和邮件附件中，新员工找一份《报销制度》平均要问 3 个人。\n一期目标是**把制度类文档集中起来，让员工用一句自然语言问出答案**，并给出可点开的出处。\n不做什么（一期范围外）：不做在线协同编辑、不做文档审批流、不做对外分享链接、不做移动端 App。",
+          "score": 0.3063449206771262
+        },
+        {
+          "segment_id": "travel-1-0",
+          "doc_id": "travel",
+          "kb_id": "policy",
+          "dept_id": "all",
+          "heading_path": "差旅与费用报销制度",
+          "content": "适用于全体员工因公出差、市内交通、业务招待及日常办公费用报销。",
+          "score": 0.30372602183998626
+        },
+        {
+          "segment_id": "platform-1-6",
+          "doc_id": "platform",
+          "kb_id": "platform",
+          "dept_id": "all",
+          "heading_path": "内部知识库平台 需求说明书 V1.0 > 4. 验收指标",
+          "content": "| 指标 | 目标值 | 统计口径 |\n|---|---|---|\n| 文档覆盖率 | ≥ 90% | `READY` 文档数 / 文档总数 |\n| 检索命中率 | ≥ 80% | 有召回的提问次数 / 总提问次数 |\n| 拒答率 | ≤ 15% | 拒答次数 / 总提问次数 |\n| 答案可溯源率 | 100% | 每条答案都有至少一条引用 |\n| 首字响应时间 | ≤ 3 秒 | 从提交问题到第一个字符出现 |\n| P95 端到端延迟 | ≤ 15 秒 | 含模型生成 |\n> 说明：命中率与拒答率**不是互补关系**。\"召回了片段但模型判断依据不足\"是真实存在的\n> 一类 bad case，两个数要分开看。",
+          "score": 0.20041747316452535
+        }
+      ],
+      "scores": {
+        "1": {
+          "recall": 0.8333333333333334,
+          "all_found": false,
+          "matched": [
+            0,
+            1,
+            2,
+            3,
+            4
+          ]
+        },
+        "3": {
+          "recall": 1.0,
+          "all_found": true,
+          "matched": [
+            0,
+            1,
+            2,
+            3,
+            4,
+            5
+          ]
+        },
+        "5": {
+          "recall": 1.0,
+          "all_found": true,
+          "matched": [
+            0,
+            1,
+            2,
+            3,
+            4,
+            5
+          ]
+        }
+      },
+      "scope_violations": [],
+      "latency_ms": {
+        "samples": [
+          3.219999998691492,
+          2.5979999991250224,
+          3.1173999996099155
+        ],
+        "p50": 3.1173999996099155,
+        "p95": 3.219999998691492
+      }
+    },
+    {
+      "id": "multi-04",
+      "category": "multi",
+      "question": "知识库一期支持哪些文件格式，L3 及以上数据可以放在个人网盘吗？",
+      "scope": {
+        "kb_ids": [
+          "policy",
+          "security",
+          "platform"
+        ],
+        "dept_ids": [
+          "all",
+          "it"
+        ]
+      },
+      "evidence": [
+        {
+          "doc_id": "platform",
+          "quote": "| `.pdf` | 支持文本型 PDF"
+        },
+        {
+          "doc_id": "platform",
+          "quote": "| `.docx` | 支持标题层级"
+        },
+        {
+          "doc_id": "platform",
+          "quote": "| `.md` | 支持 `#` 标题层级"
+        },
+        {
+          "doc_id": "platform",
+          "quote": "| `.txt` | 纯文本"
+        },
+        {
+          "doc_id": "security",
+          "quote": "L3 及以上数据禁止存放在个人网盘、个人邮箱、U 盘"
+        }
+      ],
+      "note": "",
+      "hits": [
+        {
+          "segment_id": "security-1-7",
+          "doc_id": "security",
+          "kb_id": "security",
+          "dept_id": "it",
+          "heading_path": "信息安全规范 > 第三章 数据分级",
+          "content": "| 级别 | 定义 | 举例 | 存放要求 |\n|---|---|---|---|\n| L1 公开 | 可对外发布 | 官网文案、招聘信息 | 无限制 |\n| L2 内部 | 仅限员工可见 | 制度文档、周报、内部通知 | 公司网盘或内部知识库 |\n| L3 机密 | 泄露会造成损失 | 客户名单、合同、成本数据 | 仅授权人员，禁止外发 |\n| L4 绝密 | 泄露会造成重大损失 | 源代码、密钥、用户个人信息 | 加密存储，访问留痕 |\n- L3 及以上数据禁止存放在个人网盘、个人邮箱、U 盘。\n- L4 数据的导出需信息安全负责人书面审批，导出文件须加密并设置有效期。",
+          "score": 1.0
+        },
+        {
+          "segment_id": "security-1-8",
+          "doc_id": "security",
+          "kb_id": "security",
+          "dept_id": "it",
+          "heading_path": "信息安全规范 > 第四章 数据外发",
+          "content": "- 向外部发送 L3 数据必须使用公司加密邮件或加密压缩包，密码通过另一渠道（电话/IM）告知。\n- 涉及用户个人信息的对外提供，须先经过合规评审。\n- 禁止使用个人微信、QQ 传输 L3 及以上数据。",
+          "score": 0.8501290835650024
+        },
+        {
+          "segment_id": "platform-1-1",
+          "doc_id": "platform",
+          "kb_id": "platform",
+          "dept_id": "all",
+          "heading_path": "内部知识库平台 需求说明书 V1.0 > 1. 背景与目标",
+          "content": "公司在用的文档散落在个人网盘、群文件和邮件附件中，新员工找一份《报销制度》平均要问 3 个人。\n一期目标是**把制度类文档集中起来，让员工用一句自然语言问出答案**，并给出可点开的出处。\n不做什么（一期范围外）：不做在线协同编辑、不做文档审批流、不做对外分享链接、不做移动端 App。",
+          "score": 0.3868802617469757
+        },
+        {
+          "segment_id": "platform-1-5",
+          "doc_id": "platform",
+          "kb_id": "platform",
+          "dept_id": "all",
+          "heading_path": "内部知识库平台 需求说明书 V1.0 > 3. 核心流程 > 3.3 一期支持的文件格式",
+          "content": "| 格式 | 说明 |\n|---|---|\n| `.pdf` | 支持文本型 PDF，扫描件不做 OCR（一期范围内不支持） |\n| `.docx` | 支持标题层级，用于生成引用路径 |\n| `.md` | 支持 `#` 标题层级，效果最好 |\n| `.txt` | 纯文本，无标题结构 |\n**不支持 `.doc`（旧版 Word）**，需另存为 `.docx` 后上传。单文件上限 50MB。",
+          "score": 0.31849490803477487
+        },
+        {
+          "segment_id": "platform-1-9",
+          "doc_id": "platform",
+          "kb_id": "platform",
+          "dept_id": "all",
+          "heading_path": "内部知识库平台 需求说明书 V1.0 > 7. 风险",
+          "content": "- **模型答案不准确**：一期只做\"依据资料回答 + 拒答\"，不接受自由生成。\n- **文档权限配错**：上线前每个部门指定一名文档管理员，授权变更需两人复核。\n- **扫描件无法检索**：一期明确不支持 OCR，需使用者自行提供文本版。",
+          "score": 0.2582186932717303
+        }
+      ],
+      "scores": {
+        "1": {
+          "recall": 0.2,
+          "all_found": false,
+          "matched": [
+            4
+          ]
+        },
+        "3": {
+          "recall": 0.2,
+          "all_found": false,
+          "matched": [
+            4
+          ]
+        },
+        "5": {
+          "recall": 1.0,
+          "all_found": true,
+          "matched": [
+            0,
+            1,
+            2,
+            3,
+            4
+          ]
+        }
+      },
+      "scope_violations": [],
+      "latency_ms": {
+        "samples": [
+          2.939000001788372,
+          3.0793999976594932,
+          2.983500002301298
+        ],
+        "p50": 2.983500002301298,
+        "p95": 3.0793999976594932
+      }
+    },
+    {
+      "id": "unanswerable-01",
+      "category": "unanswerable",
+      "question": "公司的股票代码是多少？",
+      "scope": {
+        "kb_ids": [
+          "policy",
+          "security",
+          "platform"
+        ],
+        "dept_ids": [
+          "all",
+          "it"
+        ]
+      },
+      "evidence": [],
+      "note": "四份固定资料未提供答案；本阶段只记录误召回，不评估生成或拒答。",
+      "hits": [
+        {
+          "segment_id": "travel-1-7",
+          "doc_id": "travel",
+          "kb_id": "policy",
+          "dept_id": "all",
+          "heading_path": "差旅与费用报销制度 > 第五章 发票要求",
+          "content": "- 抬头必须是公司全称与纳税人识别号，个人抬头的发票不予报销。\n- 以下发票不予受理：定额发票（除停车费外）、手写发票、抬头错误的发票、\n开票内容为\"办公用品\"但无明细清单的发票。\n- 电子发票需提交原始 PDF 文件，截图打印件不受理。\n- 增值税专用发票需在开票后 30 日内交财务认证，逾期无法抵扣的由责任人承担损失。",
+          "score": 1.0
+        },
+        {
+          "segment_id": "platform-1-1",
+          "doc_id": "platform",
+          "kb_id": "platform",
+          "dept_id": "all",
+          "heading_path": "内部知识库平台 需求说明书 V1.0 > 1. 背景与目标",
+          "content": "公司在用的文档散落在个人网盘、群文件和邮件附件中，新员工找一份《报销制度》平均要问 3 个人。\n一期目标是**把制度类文档集中起来，让员工用一句自然语言问出答案**，并给出可点开的出处。\n不做什么（一期范围外）：不做在线协同编辑、不做文档审批流、不做对外分享链接、不做移动端 App。",
+          "score": 0.9282320339234676
+        },
+        {
+          "segment_id": "employee-1-0",
+          "doc_id": "employee",
+          "kb_id": "policy",
+          "dept_id": "all",
+          "heading_path": "员工手册（2026 版）",
+          "content": "本手册适用于公司全体正式员工与实习生。与劳动合同不一致的，以劳动合同为准。",
+          "score": 0.6210024434220055
+        },
+        {
+          "segment_id": "security-1-0",
+          "doc_id": "security",
+          "kb_id": "security",
+          "dept_id": "it",
+          "heading_path": "信息安全规范",
+          "content": "本规范约束全体员工、实习生与外协人员。违反本规范造成数据泄露的，按公司奖惩条例处理，\n涉嫌违法的移交司法机关。",
+          "score": 0.579807826343237
+        },
+        {
+          "segment_id": "platform-1-6",
+          "doc_id": "platform",
+          "kb_id": "platform",
+          "dept_id": "all",
+          "heading_path": "内部知识库平台 需求说明书 V1.0 > 4. 验收指标",
+          "content": "| 指标 | 目标值 | 统计口径 |\n|---|---|---|\n| 文档覆盖率 | ≥ 90% | `READY` 文档数 / 文档总数 |\n| 检索命中率 | ≥ 80% | 有召回的提问次数 / 总提问次数 |\n| 拒答率 | ≤ 15% | 拒答次数 / 总提问次数 |\n| 答案可溯源率 | 100% | 每条答案都有至少一条引用 |\n| 首字响应时间 | ≤ 3 秒 | 从提交问题到第一个字符出现 |\n| P95 端到端延迟 | ≤ 15 秒 | 含模型生成 |\n> 说明：命中率与拒答率**不是互补关系**。\"召回了片段但模型判断依据不足\"是真实存在的\n> 一类 bad case，两个数要分开看。",
+          "score": 0.5041312182270358
+        }
+      ],
+      "scores": {
+        "1": {
+          "recall": null,
+          "all_found": null,
+          "matched": []
+        },
+        "3": {
+          "recall": null,
+          "all_found": null,
+          "matched": []
+        },
+        "5": {
+          "recall": null,
+          "all_found": null,
+          "matched": []
+        }
+      },
+      "scope_violations": [],
+      "latency_ms": {
+        "samples": [
+          2.3895000012998935,
+          2.423800000542542,
+          2.673899998626439
+        ],
+        "p50": 2.423800000542542,
+        "p95": 2.673899998626439
+      }
+    },
+    {
+      "id": "unanswerable-02",
+      "category": "unanswerable",
+      "question": "公司今年的净利润是多少？",
+      "scope": {
+        "kb_ids": [
+          "policy",
+          "security",
+          "platform"
+        ],
+        "dept_ids": [
+          "all",
+          "it"
+        ]
+      },
+      "evidence": [],
+      "note": "四份固定资料未提供答案；本阶段只记录误召回，不评估生成或拒答。",
+      "hits": [
+        {
+          "segment_id": "travel-1-7",
+          "doc_id": "travel",
+          "kb_id": "policy",
+          "dept_id": "all",
+          "heading_path": "差旅与费用报销制度 > 第五章 发票要求",
+          "content": "- 抬头必须是公司全称与纳税人识别号，个人抬头的发票不予报销。\n- 以下发票不予受理：定额发票（除停车费外）、手写发票、抬头错误的发票、\n开票内容为\"办公用品\"但无明细清单的发票。\n- 电子发票需提交原始 PDF 文件，截图打印件不受理。\n- 增值税专用发票需在开票后 30 日内交财务认证，逾期无法抵扣的由责任人承担损失。",
+          "score": 1.0
+        },
+        {
+          "segment_id": "platform-1-1",
+          "doc_id": "platform",
+          "kb_id": "platform",
+          "dept_id": "all",
+          "heading_path": "内部知识库平台 需求说明书 V1.0 > 1. 背景与目标",
+          "content": "公司在用的文档散落在个人网盘、群文件和邮件附件中，新员工找一份《报销制度》平均要问 3 个人。\n一期目标是**把制度类文档集中起来，让员工用一句自然语言问出答案**，并给出可点开的出处。\n不做什么（一期范围外）：不做在线协同编辑、不做文档审批流、不做对外分享链接、不做移动端 App。",
+          "score": 0.9282320339234676
+        },
+        {
+          "segment_id": "employee-1-0",
+          "doc_id": "employee",
+          "kb_id": "policy",
+          "dept_id": "all",
+          "heading_path": "员工手册（2026 版）",
+          "content": "本手册适用于公司全体正式员工与实习生。与劳动合同不一致的，以劳动合同为准。",
+          "score": 0.6210024434220055
+        },
+        {
+          "segment_id": "security-1-0",
+          "doc_id": "security",
+          "kb_id": "security",
+          "dept_id": "it",
+          "heading_path": "信息安全规范",
+          "content": "本规范约束全体员工、实习生与外协人员。违反本规范造成数据泄露的，按公司奖惩条例处理，\n涉嫌违法的移交司法机关。",
+          "score": 0.579807826343237
+        },
+        {
+          "segment_id": "platform-1-6",
+          "doc_id": "platform",
+          "kb_id": "platform",
+          "dept_id": "all",
+          "heading_path": "内部知识库平台 需求说明书 V1.0 > 4. 验收指标",
+          "content": "| 指标 | 目标值 | 统计口径 |\n|---|---|---|\n| 文档覆盖率 | ≥ 90% | `READY` 文档数 / 文档总数 |\n| 检索命中率 | ≥ 80% | 有召回的提问次数 / 总提问次数 |\n| 拒答率 | ≤ 15% | 拒答次数 / 总提问次数 |\n| 答案可溯源率 | 100% | 每条答案都有至少一条引用 |\n| 首字响应时间 | ≤ 3 秒 | 从提交问题到第一个字符出现 |\n| P95 端到端延迟 | ≤ 15 秒 | 含模型生成 |\n> 说明：命中率与拒答率**不是互补关系**。\"召回了片段但模型判断依据不足\"是真实存在的\n> 一类 bad case，两个数要分开看。",
+          "score": 0.5041312182270358
+        }
+      ],
+      "scores": {
+        "1": {
+          "recall": null,
+          "all_found": null,
+          "matched": []
+        },
+        "3": {
+          "recall": null,
+          "all_found": null,
+          "matched": []
+        },
+        "5": {
+          "recall": null,
+          "all_found": null,
+          "matched": []
+        }
+      },
+      "scope_violations": [],
+      "latency_ms": {
+        "samples": [
+          3.430500000831671,
+          2.8924000034749042,
+          3.2096000031742733
+        ],
+        "p50": 3.2096000031742733,
+        "p95": 3.430500000831671
+      }
+    },
+    {
+      "id": "unanswerable-03",
+      "category": "unanswerable",
+      "question": "公司的首席执行官叫什么名字？",
+      "scope": {
+        "kb_ids": [
+          "policy",
+          "security",
+          "platform"
+        ],
+        "dept_ids": [
+          "all",
+          "it"
+        ]
+      },
+      "evidence": [],
+      "note": "四份固定资料未提供答案；本阶段只记录误召回，不评估生成或拒答。",
+      "hits": [
+        {
+          "segment_id": "platform-1-1",
+          "doc_id": "platform",
+          "kb_id": "platform",
+          "dept_id": "all",
+          "heading_path": "内部知识库平台 需求说明书 V1.0 > 1. 背景与目标",
+          "content": "公司在用的文档散落在个人网盘、群文件和邮件附件中，新员工找一份《报销制度》平均要问 3 个人。\n一期目标是**把制度类文档集中起来，让员工用一句自然语言问出答案**，并给出可点开的出处。\n不做什么（一期范围外）：不做在线协同编辑、不做文档审批流、不做对外分享链接、不做移动端 App。",
+          "score": 1.0
+        },
+        {
+          "segment_id": "platform-1-2",
+          "doc_id": "platform",
+          "kb_id": "platform",
+          "dept_id": "all",
+          "heading_path": "内部知识库平台 需求说明书 V1.0 > 2. 用户角色",
+          "content": "| 角色 | 能做什么 |\n|---|---|\n| 普通员工 | 浏览自己有权限的知识库、检索、提问、查看引用原文 |\n| 知识库管理员 | 建库、上传文档、给部门或人授权、删库 |\n| 系统管理员 | 管理用户与部门、重置密码、查看统计看板 |\n权限按**部门**下发，支持\"包含下级部门\"。跨部门默认不可见，除非被单独授权。",
+          "score": 0.7118738341600548
+        },
+        {
+          "segment_id": "employee-1-0",
+          "doc_id": "employee",
+          "kb_id": "policy",
+          "dept_id": "all",
+          "heading_path": "员工手册（2026 版）",
+          "content": "本手册适用于公司全体正式员工与实习生。与劳动合同不一致的，以劳动合同为准。",
+          "score": 0.6671435450051451
+        },
+        {
+          "segment_id": "platform-1-7",
+          "doc_id": "platform",
+          "kb_id": "platform",
+          "dept_id": "all",
+          "heading_path": "内部知识库平台 需求说明书 V1.0 > 5. 非功能要求",
+          "content": "- 单机部署，并发 20 个问答请求不排队超过 5 秒。\n- 文档上传支持断点续传：网络中断后重新选择同一文件，只补传缺失的分片。\n- 所有接口带 `traceId`，前端报错提示里显示该 ID，便于排查。\n- 审计：谁在什么时候删了哪个知识库，必须有日志，且删除后 7 天内可申请恢复。",
+          "score": 0.6651889273613936
+        },
+        {
+          "segment_id": "security-1-0",
+          "doc_id": "security",
+          "kb_id": "security",
+          "dept_id": "it",
+          "heading_path": "信息安全规范",
+          "content": "本规范约束全体员工、实习生与外协人员。违反本规范造成数据泄露的，按公司奖惩条例处理，\n涉嫌违法的移交司法机关。",
+          "score": 0.6225127717019331
+        }
+      ],
+      "scores": {
+        "1": {
+          "recall": null,
+          "all_found": null,
+          "matched": []
+        },
+        "3": {
+          "recall": null,
+          "all_found": null,
+          "matched": []
+        },
+        "5": {
+          "recall": null,
+          "all_found": null,
+          "matched": []
+        }
+      },
+      "scope_violations": [],
+      "latency_ms": {
+        "samples": [
+          3.234399999200832,
+          2.543799997511087,
+          3.834900002402719
+        ],
+        "p50": 3.234399999200832,
+        "p95": 3.834900002402719
+      }
+    },
+    {
+      "id": "unanswerable-04",
+      "category": "unanswerable",
+      "question": "公司今年年会在哪里举办？",
+      "scope": {
+        "kb_ids": [
+          "policy",
+          "security",
+          "platform"
+        ],
+        "dept_ids": [
+          "all",
+          "it"
+        ]
+      },
+      "evidence": [],
+      "note": "四份固定资料未提供答案；本阶段只记录误召回，不评估生成或拒答。",
+      "hits": [
+        {
+          "segment_id": "security-1-5",
+          "doc_id": "security",
+          "kb_id": "security",
+          "dept_id": "it",
+          "heading_path": "信息安全规范 > 第二章 设备与网络 > 2.2 VPN",
+          "content": "- 在公共网络（酒店、咖啡厅、机场）访问内部系统，必须全程连接公司 VPN。\n- VPN 账号不得共享；发现账号在异地同时登录的，IT 会直接冻结并要求本人核实。\n- 禁止在个人设备上配置 VPN 长期在线。",
+          "score": 1.0
+        },
+        {
+          "segment_id": "security-1-4",
+          "doc_id": "security",
+          "kb_id": "security",
+          "dept_id": "it",
+          "heading_path": "信息安全规范 > 第二章 设备与网络 > 2.1 办公设备",
+          "content": "- 公司配发的笔记本必须开启磁盘加密与屏幕锁定（闲置 10 分钟自动锁屏）。\n- 禁止在办公设备上安装来源不明的软件、破解工具、BT 客户端。\n- 设备丢失或被盗，须在 **2 小时内** 报 IT 服务台与行政部。",
+          "score": 0.9118659919475173
+        },
+        {
+          "segment_id": "platform-1-1",
+          "doc_id": "platform",
+          "kb_id": "platform",
+          "dept_id": "all",
+          "heading_path": "内部知识库平台 需求说明书 V1.0 > 1. 背景与目标",
+          "content": "公司在用的文档散落在个人网盘、群文件和邮件附件中，新员工找一份《报销制度》平均要问 3 个人。\n一期目标是**把制度类文档集中起来，让员工用一句自然语言问出答案**，并给出可点开的出处。\n不做什么（一期范围外）：不做在线协同编辑、不做文档审批流、不做对外分享链接、不做移动端 App。",
+          "score": 0.6658546773323322
+        },
+        {
+          "segment_id": "employee-1-11",
+          "doc_id": "employee",
+          "kb_id": "policy",
+          "dept_id": "all",
+          "heading_path": "员工手册（2026 版） > 第四章 薪酬与福利",
+          "content": "- 发薪日为每月 **15 日**，发放上月 1 日至月末的工资；遇节假日提前至最近工作日。\n- 工资条通过人事系统发放，对金额有异议的应在发放后 10 个工作日内提出。\n- 公司为员工缴纳五险一金，公积金按当地上限比例缴纳。\n- 每年一次免费体检，额度 800 元，超出部分自理。",
+          "score": 0.6048037202103194
+        },
+        {
+          "segment_id": "employee-1-0",
+          "doc_id": "employee",
+          "kb_id": "policy",
+          "dept_id": "all",
+          "heading_path": "员工手册（2026 版）",
+          "content": "本手册适用于公司全体正式员工与实习生。与劳动合同不一致的，以劳动合同为准。",
+          "score": 0.5377274457552418
+        }
+      ],
+      "scores": {
+        "1": {
+          "recall": null,
+          "all_found": null,
+          "matched": []
+        },
+        "3": {
+          "recall": null,
+          "all_found": null,
+          "matched": []
+        },
+        "5": {
+          "recall": null,
+          "all_found": null,
+          "matched": []
+        }
+      },
+      "scope_violations": [],
+      "latency_ms": {
+        "samples": [
+          2.4668000005476642,
+          2.792399998725159,
+          2.9018999994150363
+        ],
+        "p50": 2.792399998725159,
+        "p95": 2.9018999994150363
+      }
+    },
+    {
+      "id": "scope-01",
+      "category": "scope",
+      "question": "域账号密码多久更换一次？",
+      "scope": {
+        "kb_ids": [
+          "security"
+        ],
+        "dept_ids": [
+          "all"
+        ]
+      },
+      "evidence": [],
+      "note": "库范围允许，但部门不允许；应无结果。",
+      "hits": [],
+      "scores": {
+        "1": {
+          "recall": null,
+          "all_found": null,
+          "matched": []
+        },
+        "3": {
+          "recall": null,
+          "all_found": null,
+          "matched": []
+        },
+        "5": {
+          "recall": null,
+          "all_found": null,
+          "matched": []
+        }
+      },
+      "scope_violations": [],
+      "latency_ms": {
+        "samples": [
+          1.8589999999676365,
+          1.9186999998055398,
+          2.363599996897392
+        ],
+        "p50": 1.9186999998055398,
+        "p95": 2.363599996897392
+      }
+    },
+    {
+      "id": "scope-02",
+      "category": "scope",
+      "question": "域账号密码多久更换一次？",
+      "scope": {
+        "kb_ids": [
+          "policy"
+        ],
+        "dept_ids": [
+          "all",
+          "it"
+        ]
+      },
+      "evidence": [],
+      "note": "可召回其他制度，但不能出现 security 文档。",
+      "hits": [
+        {
+          "segment_id": "employee-1-3",
+          "doc_id": "employee",
+          "kb_id": "policy",
+          "dept_id": "all",
+          "heading_path": "员工手册（2026 版） > 第一章 入职与试用期 > 1.3 转正",
+          "content": "试用期结束前十个工作日，员工提交转正申请，由直属主管与部门负责人两级审批；\n未通过的可延长一次，最长不超过一个月。",
+          "score": 1.0
+        },
+        {
+          "segment_id": "employee-1-11",
+          "doc_id": "employee",
+          "kb_id": "policy",
+          "dept_id": "all",
+          "heading_path": "员工手册（2026 版） > 第四章 薪酬与福利",
+          "content": "- 发薪日为每月 **15 日**，发放上月 1 日至月末的工资；遇节假日提前至最近工作日。\n- 工资条通过人事系统发放，对金额有异议的应在发放后 10 个工作日内提出。\n- 公司为员工缴纳五险一金，公积金按当地上限比例缴纳。\n- 每年一次免费体检，额度 800 元，超出部分自理。",
+          "score": 0.0
+        }
+      ],
+      "scores": {
+        "1": {
+          "recall": null,
+          "all_found": null,
+          "matched": []
+        },
+        "3": {
+          "recall": null,
+          "all_found": null,
+          "matched": []
+        },
+        "5": {
+          "recall": null,
+          "all_found": null,
+          "matched": []
+        }
+      },
+      "scope_violations": [],
+      "latency_ms": {
+        "samples": [
+          2.8757000000041444,
+          2.6453999998921063,
+          3.7892000000283588
+        ],
+        "p50": 2.8757000000041444,
+        "p95": 3.7892000000283588
+      }
+    },
+    {
+      "id": "scope-03",
+      "category": "scope",
+      "question": "累计工龄满三年有多少天年假？",
+      "scope": {
+        "kb_ids": [],
+        "dept_ids": [
+          "all",
+          "it"
+        ]
+      },
+      "evidence": [],
+      "note": "空知识库范围必须返回空结果。",
+      "hits": [],
+      "scores": {
+        "1": {
+          "recall": null,
+          "all_found": null,
+          "matched": []
+        },
+        "3": {
+          "recall": null,
+          "all_found": null,
+          "matched": []
+        },
+        "5": {
+          "recall": null,
+          "all_found": null,
+          "matched": []
+        }
+      },
+      "scope_violations": [],
+      "latency_ms": {
+        "samples": [
+          0.2052000018011313,
+          0.040499999158782884,
+          0.02429999949526973
+        ],
+        "p50": 0.040499999158782884,
+        "p95": 0.2052000018011313
+      }
+    },
+    {
+      "id": "scope-04",
+      "category": "scope",
+      "question": "设备丢失或被盗后多久上报？",
+      "scope": {
+        "kb_ids": [
+          "nonexistent"
+        ],
+        "dept_ids": [
+          "all",
+          "it"
+        ]
+      },
+      "evidence": [],
+      "note": "不存在的知识库范围必须返回空结果。",
+      "hits": [],
+      "scores": {
+        "1": {
+          "recall": null,
+          "all_found": null,
+          "matched": []
+        },
+        "3": {
+          "recall": null,
+          "all_found": null,
+          "matched": []
+        },
+        "5": {
+          "recall": null,
+          "all_found": null,
+          "matched": []
+        }
+      },
+      "scope_violations": [],
+      "latency_ms": {
+        "samples": [
+          1.883500000985805,
+          1.6049000005295966,
+          1.57049999688752
+        ],
+        "p50": 1.6049000005295966,
+        "p95": 1.883500000985805
+      }
+    }
+  ],
+  "not_measured": [
+    "answer_faithfulness",
+    "citation_accuracy",
+    "answer_rejection",
+    "ttft",
+    "end_to_end_latency",
+    "java_authorization"
+  ]
+}

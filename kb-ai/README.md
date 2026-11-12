@@ -431,7 +431,7 @@ export KB_AI_EMBEDDING_BASE_URL=http://127.0.0.1:11434/v1
 ## 测试
 
 ```bash
-# 单测（185 条，走真实 FastAPI TestClient + 本地桩 Java + 本地 OpenAI 兼容桩，不 mock 被测代码）
+# 单测（299 条，真实 FastAPI TestClient、本地 Java/模型桩与 SQLite）
 C:\Users\ASUS\.workbuddy\binaries\python\envs\default\Scripts\python.exe -m pytest -q
 # 注意：pytest.ini 里已经有 -q，命令行再加一个 -q 就是 -qq，**汇总行会被吞掉**
 # （表现是"只有一排点、不知道过了几条"）。要计数就别再传 -q。
