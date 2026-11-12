@@ -103,7 +103,7 @@ async function onLogout() {
         <span class="brand-mark" aria-hidden="true">知</span>
         <span class="brand-copy">
           <strong>企业知识库</strong>
-          <small>内部知识工作台</small>
+          <small>{{ demoMode ? '项目演示' : '内部知识工作台' }}</small>
         </span>
       </div>
 
@@ -151,7 +151,13 @@ async function onLogout() {
             </button>
           </template>
           <div class="account-menu" role="menu">
-            <button class="el-dropdown-menu__item" type="button" role="menuitem" @click="openPassword">
+            <button
+              v-if="!demoMode"
+              class="el-dropdown-menu__item"
+              type="button"
+              role="menuitem"
+              @click="openPassword"
+            >
               修改密码
             </button>
             <button
@@ -192,6 +198,9 @@ async function onLogout() {
           <span class="crumb-sep" aria-hidden="true">/</span>
           <strong>{{ route.meta.title || '概览' }}</strong>
         </div>
+        <el-tag v-if="demoMode" size="small" type="info" effect="plain">
+          只读演示 · 可问答、预览与下载
+        </el-tag>
 
         <div class="spacer" />
 
@@ -209,7 +218,7 @@ async function onLogout() {
       </main>
     </section>
 
-    <ChangePasswordDialog v-model="pwdVisible" />
+    <ChangePasswordDialog v-if="!demoMode" v-model="pwdVisible" />
   </div>
 </template>
 

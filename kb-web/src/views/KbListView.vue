@@ -40,6 +40,7 @@ const rows = ref([])
 const total = ref(0)
 const errorMessage = ref('')
 const router = useRouter()
+const demoMode = import.meta.env.VITE_DEMO_MODE === 'true'
 
 const query = reactive({ keyword: '', visibility: '', pageNum: 1, pageSize: 10 })
 
@@ -232,7 +233,9 @@ onMounted(load)
       </el-select>
       <el-button class="btn-search-kb" @click="onSearch">查询</el-button>
       <el-button class="btn-reset-kb" @click="onReset">重置</el-button>
-      <el-button type="primary" class="btn-create-kb" @click="openCreate">新建知识库</el-button>
+      <el-button v-if="!demoMode" type="primary" class="btn-create-kb" @click="openCreate">
+        新建知识库
+      </el-button>
     </div>
 
     <p class="page-lede">

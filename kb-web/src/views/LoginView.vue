@@ -7,6 +7,7 @@ import { useUserStore } from '@/stores/user'
 const route = useRoute()
 const router = useRouter()
 const user = useUserStore()
+const demoMode = import.meta.env.VITE_DEMO_MODE === 'true'
 
 const formRef = ref()
 const form = reactive({ username: '', password: '' })
@@ -54,13 +55,17 @@ async function onSubmit() {
         <span class="brand-mark" aria-hidden="true">知</span>
         <div>
           <strong>企业知识库</strong>
-          <small>内部知识工作台</small>
+          <small>{{ demoMode ? '项目演示' : '内部知识工作台' }}</small>
         </div>
       </div>
 
       <div class="aside-main">
-        <h1>把公司知道的事，<br />放在找得到的地方。</h1>
-        <p>
+        <h1 v-if="demoMode">用示例资料提问，<br />查看回答与出处。</h1>
+        <h1 v-else>把公司知道的事，<br />放在找得到的地方。</h1>
+        <p v-if="demoMode">
+          使用示例资料体验知识库问答，点击引用核对原文，也可以预览和下载资料。
+        </p>
+        <p v-else>
           制度、手册、项目资料与日常问答，都在同一套权限里。
           你看到的内容，只来自你有权访问的知识库。
         </p>
@@ -69,7 +74,7 @@ async function onSubmit() {
       <dl class="aside-index">
         <div>
           <dt>知识库</dt>
-          <dd>按部门与角色授权</dd>
+          <dd>{{ demoMode ? '浏览示例资料' : '按部门与角色授权' }}</dd>
         </div>
         <div>
           <dt>文档</dt>
@@ -81,14 +86,14 @@ async function onSubmit() {
         </div>
       </dl>
 
-      <p class="aside-foot">仅限内部授权员工使用</p>
+      <p class="aside-foot">{{ demoMode ? '面向同学的项目演示' : '仅限内部授权员工使用' }}</p>
     </aside>
 
     <main class="login-panel">
       <div class="login-inner">
         <div class="panel-head">
           <h2>登录</h2>
-          <p>使用你的内部账号继续</p>
+          <p>{{ demoMode ? '使用演示账号继续' : '使用你的内部账号继续' }}</p>
         </div>
 
         <el-form
@@ -127,7 +132,7 @@ async function onSubmit() {
           </el-button>
         </el-form>
 
-        <details class="demo">
+        <details v-if="!demoMode" class="demo">
           <summary class="demo-head">
             <span>演示账号</span>
             <span class="demo-toggle">展开</span>
@@ -151,8 +156,13 @@ async function onSubmit() {
             </table>
           </div>
         </details>
+        <p v-else class="panel-foot">
+          演示账号：demo；密码请向演示者获取。可体验示例资料问答、引用预览与下载。
+        </p>
 
-        <p class="panel-foot">遇到账号问题，请联系知识库管理员。</p>
+        <p class="panel-foot">
+          {{ demoMode ? '遇到账号问题，请联系演示者。' : '遇到账号问题，请联系知识库管理员。' }}
+        </p>
       </div>
     </main>
   </div>
