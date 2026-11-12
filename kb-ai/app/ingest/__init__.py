@@ -14,6 +14,7 @@
 from .chunk import Chunk, split
 from .parse import Block, ParsedDocument
 from .parse import parse as parse_document
-from .service import new_task_id, process
+from .jobs import new_task_id
+from .service import process
 
 __all__ = ["Block", "Chunk", "ParsedDocument", "new_task_id", "parse_document", "process", "split"]

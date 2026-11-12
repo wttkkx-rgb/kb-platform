@@ -46,6 +46,9 @@ public interface KbService {
      */
     KbDetailVO detail(Long id);
 
+    /** 后台文档处理使用的库配置，返回 null 表示该库已删除。 */
+    KbDetailVO findForIngest(Long id);
+
     /**
      * 编辑（§3.3.4）。需该库 <b>MANAGE</b> 权限。字段全部可选，只更新传入的。
      *

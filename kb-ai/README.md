@@ -49,7 +49,8 @@ curl -X POST http://127.0.0.1:8000/ai/retrieve -H 'Content-Type: application/jso
 | `KB_AI_JAVA_BASE_URL` | `http://127.0.0.1:8081` | 回调的 base；`callbackUrl` 给相对路径时用它拼 |
 | `KB_AI_INTERNAL_TOKEN` | 无 | **必填，≥16 字节**，与 Java 的 `kb.internal.token` 必须逐字相同 |
 | `KB_AI_CALLBACK_TIMEOUT` | 10 | 单次回调超时（秒），连接超时固定 3s |
-| `KB_AI_EMBEDDING_PROVIDER` | `none` | 目前只认 `none`；非 `none` 时必须同时给 model / base_url / api_key |
+| `KB_AI_EMBEDDING_PROVIDER` | `none` | `none` 使用 BM25；`openai` 调用兼容的向量接口，模型与地址必填，Key 可选 |
+| `KB_AI_INGEST_LEASE_SECONDS` | 60 | 任务处理租约秒数，心跳每三分之一个租约续期，至少 1 秒 |
 | `KB_AI_LLM_PROVIDER` | `none` | `none` = 只有请求头带齐 `X-Ai-*` 时才调模型；`openai` = 用系统级 `KB_AI_LLM_*`。两者都没有 → 生成路径 503 |
 | `KB_AI_LLM_MODEL` / `KB_AI_LLM_BASE_URL` / `KB_AI_LLM_API_KEY` | 无 | 系统级 LLM 凭据（全站一把）。`PROVIDER=openai` 时**模型与地址必填、Key 可空**（本地推理服务通常不要 Key）。它与"Java 在请求头里传的平台凭据"是**两条路**，规则见下 |
 | `KB_AI_LLM_REASONING_EFFORT` | 空（不发这个字段） | 透传给上游的 OpenAI 标准参数，取值 `none` / `minimal` / `low` / `medium` / `high`。**它不是"关思考"的通用开关** —— 本机实测 Ollama + `qwen3:4b` 的六种写法（裸请求、`think:false`、消息里 `/no_think`、`chat_template_kwargs`、`reasoning_effort=none`）**没有一种真的关掉思考**，最后一种只是把思考文本从 `reasoning` 字段搬进 `content`，正文变成"首先，用户的问题是…"。要快就**换一个不思考的模型**（qwen2.5 / llama3.1 这类） |
@@ -100,6 +101,14 @@ tools/              mutate_purge.py / mutate_segment.py / mutate_embedding.py：
   失败还带 0 会把库里的值抹掉。
 - 失败也要回调（`status=FAILED` + `errorMessage`）：不回调的话文档永远停在 PARSING，
   界面上一直转圈，而 Java 侧不会有任何报错 —— 它只是在等一条永远不来的通知。
+
+任务受理前写入 SQLite 的 `ingest_job` 表。同一 `docId + indexVersion` 复用任务，首次受理的处理参数保持固定，重复投递已完成任务会重发原结果。知识库或部门归属冲突时返回 409。
+
+解析 worker 每秒检查任务，使用租约和心跳保持处理权。进程中断后，租约到期的任务可以被接管，旧 worker 的索引提交会校验处理权。每个任务库串行处理，暂时处理故障最多尝试 3 次，文档格式等永久错误直接报告失败。
+
+最终结果先保存到任务表，再回调 Java。回调通信失败按 2、4、8、16、32、60 秒延后重发，之后保持 60 秒间隔，处理阶段复用已保存结果。`/health` 的 `ingestJobs` 返回各状态的计数。清理知识库或文档时会取消关联的待处理任务。
+
+Java 在开发和部署配置中启用恢复轮询，每分钟重投更新时间超过五分钟的非终态文档，每批最多 20 个。它沿用文档原部门与索引版本，可以恢复旧版遗留的在途记录。缺失源文件或部门信息时记录失败原因，便于重新上传。临时通信故障保留已保存文件和新索引版本，等待再次投递。
 
 ### `POST /ai/retrieve`（§4.2）
 
@@ -394,7 +403,7 @@ export KB_AI_EMBEDDING_BASE_URL=http://127.0.0.1:11434/v1
 
 | 缺口 | 后果 | 什么时候必须补 |
 |-|-|-|
-| 后台任务用 `BackgroundTasks`，跑在同一进程 | 进程重启/崩溃 → 在途任务丢失，**文档永远 PARSING 且无痕迹** | 上生产前换持久队列（Celery/RQ/自己的任务表） |
+| 任务库采用 SQLite 串行处理 | 处理吞吐受单任务并发上限约束 | 业务量增长后可扩展 worker 并发或独立队列 |
 | 生成**没有重试**（刻意） | 上游偶发 429/5xx 时这一轮直接失败，用户要手动再问一次 | 要自动重试就得先解决"重发不幂等"——见下方"一律不重试" |
 | **开流前失败时检索日志 `hit` 记 0** | Java 一帧都没收到，不知道有没有召回；统计看板会把这种轮次算成"未命中"，**系统性低估命中率** | 有模型之后这种轮次会很少；真要修得让 kb-ai 在 503 的响应头/体里回传候选数 |
 | 没有 OCR | 扫描件解析出 0 正文 → 422 而不是"就绪却搜不到" | 需要扫描件时 |

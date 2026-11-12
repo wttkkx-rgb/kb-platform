@@ -145,6 +145,8 @@ def replace_document(
     doc_id: str,
     index_version: int,
     chunks: Sequence[dict[str, Any]],
+    *,
+    write_guard=None,
 ) -> int:
     """用新版本覆盖某个文档的全部切片，**并清掉它的其它版本**。
 
@@ -159,6 +161,8 @@ def replace_document(
     now = time.strftime("%Y-%m-%d %H:%M:%S")
     with connect(db_path) as conn:
         conn.execute("BEGIN IMMEDIATE")
+        if write_guard is not None:
+            write_guard(conn)
         current = conn.execute(
             "SELECT MAX(index_version) FROM ("
             "SELECT index_version FROM document_index WHERE doc_id = ? UNION ALL "

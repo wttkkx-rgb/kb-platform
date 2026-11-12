@@ -45,6 +45,9 @@ logging:
     com.itwangkai.kb: info
 
 kb:
+  ingest:
+    recovery:
+      enabled: true
   jwt:
     secret: ${KB_JWT_SECRET}
     expire-seconds: 7200

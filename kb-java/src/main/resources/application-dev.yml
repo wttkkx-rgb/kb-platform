@@ -90,6 +90,9 @@ logging:
 
 # ===== JWT（文档 §3.1.1：密码 BCrypt 入库，校验通过签发 JWT）=====
 kb:
+  ingest:
+    recovery:
+      enabled: true
   jwt:
     # 【安全提醒】下面这个值是**开发默认值**，公开在本仓库的 dev 配置里，仅供本机联调。
     # 真实环境必须覆盖，覆盖方式（Spring 宽松绑定：双下划线等价于点）：

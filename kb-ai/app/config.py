@@ -18,6 +18,7 @@ Java 的 `InternalTokenFilter` 会拒绝（401 + 10002），后果是：**文档
 from __future__ import annotations
 
 import os
+import math
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -147,6 +148,7 @@ class Settings:
 
     trace_id_header: str = TRACE_ID_HEADER
     internal_token_header: str = INTERNAL_TOKEN_HEADER
+    ingest_lease_seconds: float = 60.0
 
     @property
     def db_path(self) -> Path:
@@ -154,6 +156,8 @@ class Settings:
 
     def validate(self) -> None:
         """启动前自检。宁可起不来，也不要带着一个错配置跑到用户点问答才炸。"""
+        if not math.isfinite(self.ingest_lease_seconds) or self.ingest_lease_seconds < 1:
+            raise RuntimeError("KB_AI_INGEST_LEASE_SECONDS 必须是至少 1 秒的有限数值")
         if not self.internal_token:
             raise RuntimeError(
                 "缺少配置 KB_AI_INTERNAL_TOKEN —— kb-ai 回调 Java 的 /internal/** 必须带"
@@ -284,6 +288,7 @@ def _build_from_env() -> Settings:
         java_base_url=_env_str("KB_AI_JAVA_BASE_URL", "http://127.0.0.1:8081"),
         internal_token=_env_str("KB_AI_INTERNAL_TOKEN"),
         callback_timeout_seconds=_env_float("KB_AI_CALLBACK_TIMEOUT", 10.0),
+        ingest_lease_seconds=_env_float("KB_AI_INGEST_LEASE_SECONDS", 60.0),
         embedding_provider=_env_str("KB_AI_EMBEDDING_PROVIDER", "none").lower(),
         embedding_model=_env_str("KB_AI_EMBEDDING_MODEL"),
         embedding_base_url=_env_str("KB_AI_EMBEDDING_BASE_URL"),

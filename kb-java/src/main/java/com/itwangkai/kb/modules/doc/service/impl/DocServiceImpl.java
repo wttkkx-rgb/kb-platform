@@ -2,7 +2,6 @@ package com.itwangkai.kb.modules.doc.service.impl;
 
 import com.itwangkai.kb.ai.AiClient;
 import com.itwangkai.kb.ai.AiPurgeNotifier;
-import com.itwangkai.kb.ai.dto.AiIngestReq;
 import com.itwangkai.kb.ai.dto.AiIngestResp;
 import com.itwangkai.kb.ai.dto.AiSegment;
 import com.itwangkai.kb.common.context.LoginUser;
@@ -38,6 +37,7 @@ import com.itwangkai.kb.modules.doc.dto.ReindexVO;
 import com.itwangkai.kb.modules.doc.entity.KbDoc;
 import com.itwangkai.kb.modules.doc.mapper.KbDocMapper;
 import com.itwangkai.kb.modules.doc.service.DocService;
+import com.itwangkai.kb.modules.doc.support.IngestRequestFactory;
 import com.itwangkai.kb.modules.kb.dto.KbDetailVO;
 import com.itwangkai.kb.modules.kb.service.KbService;
 import com.itwangkai.kb.modules.perm.service.KbPermissionService;
@@ -97,11 +97,9 @@ import java.util.zip.ZipInputStream;
  * V6 给 {@code kb_doc} 补了 {@code dept_id} 之后才真的能重建，代价是
  * <b>V6 之前上传的文档（{@code dept_id IS NULL}）不能重建索引</b>，得重新上传。
  *
- * <p><b>4. 两者都不是事务性操作，靠显式补偿收敛。</b>
- * {@code upload} 失败时删文件 + 逻辑删刚插的那行；{@code reindex} 失败时把文档退回
- * 重建之前那一版。共同的理由是"方法体里有外部 HTTP 调用，不该放在事务里"，
- * 而在这个场景下<b>回滚甚至是有害的</b>（Python 已受理但 Java 回滚 → 回调被判成
- * 版本不存在而丢弃 → 文档卡住）。详见 {@link #reindex} 的方法注释。
+ * <p><b>4. 元数据提交后投递解析任务。</b>
+ * 网络结果未确认时保留文件和待处理版本，由恢复轮询继续投递。
+ * 明确拒收或投递前的本地错误使用补偿逻辑，调用方可以重新提交。
  */
 @Slf4j
 @Service
@@ -129,17 +127,6 @@ public class DocServiceImpl implements DocService {
     /** 上传时 {@code kb_doc.index_version} 的起点。与 DDL 的 {@code DEFAULT 1} 一致 */
     private static final int INITIAL_INDEX_VERSION = 1;
 
-    /**
-     * 回调地址，<b>只用相对路径</b>（待定项 ⑩ 的答案）。
-     *
-     * <p>Java 不拼自己的绝对地址，是因为它<b>不知道自己对外是哪个地址</b> ——
-     * 本机是 {@code 127.0.0.1:8081}、nginx 后面是 {@code /api} 前缀、容器里是服务名。
-     * 让 kb-ai 用它的 {@code KB_AI_JAVA_BASE_URL} 去拼（它本来就知道 Java 在哪，
-     * 因为回调是它发出来的），比在 Java 里维护一份"我自己的地址"可靠得多 ——
-     * 后者一定会和实际部署漂移，而漂移的症状是"回调打到了另一个环境"。
-     * kb-ai 的 {@code Settings#callback_url()} 对相对路径正是这么处理的。
-     */
-    private static final String CALLBACK_PATH = "/internal/ai/callback/ingest";
 
     /**
      * 允许上传的后缀 → {@code kb_doc.file_type} 的归一映射。
@@ -234,6 +221,7 @@ public class DocServiceImpl implements DocService {
      * 而这个类唯一的用途是判断"能不能解析"，用哪个都一样 —— 那就用现成的，少一个对象。
      */
     private final ObjectMapper objectMapper;
+    private final IngestRequestFactory ingestRequests;
 
     // ------------------------------------------------------------------
     // 读
@@ -431,15 +419,18 @@ public class DocServiceImpl implements DocService {
         }
 
         // ---- 3. 投递解析任务 ----
-        // 【这一行只在内存里改，不落库】buildIngestReq 读的是 doc.getIndexVersion()，
+        // 【这一行只在内存里改，不落库】解析请求使用 doc.getIndexVersion()，
         // 而 doc 是第 1 步查出来的**旧行**（版本还是 N）。新版本号已经由
         // resetForReindex 写进库了，这里把它同步到内存对象上，否则投递出去的
         // indexVersion 是 N —— Python 的回调也会带 N，被版本判据当旧版本丢掉。
         doc.setIndexVersion(newVersion);
         try {
             KbDetailVO kb = kbService.detail(row.getKbId());
-            AiIngestResp resp = aiClient.ingest(buildIngestReq(doc, kb, current, doc.getDeptId()));
-            if (resp == null || !Boolean.TRUE.equals(resp.getAccepted())) {
+            AiIngestResp resp = aiClient.ingest(ingestRequests.build(doc, kb, permissionService.accessibleDeptIds(current)));
+            if (resp == null || resp.getAccepted() == null) {
+                throw new BizException(ResultCode.AI_UNAVAILABLE, "解析任务受理结果未确认，将继续重投");
+            }
+            if (!resp.getAccepted()) {
                 // accepted = false 是**正常响应**（kb-ai 可能因为版本重复而拒收），
                 // 但对我们来说这次重建就是没开始 —— 没有人在处理这份文档。
                 throw new BizException(ResultCode.MQ_SEND_FAILED, "解析任务未被受理，请稍后重试");
@@ -448,6 +439,10 @@ public class DocServiceImpl implements DocService {
                     id, row.getKbId(), doc.getDeptId(), currentVersion, newVersion,
                     resp.getTaskId(), current.id());
         } catch (RuntimeException e) {
+            if (isDispatchUncertain(e)) {
+                log.warn("重建任务受理结果未确认，保留新版本等待恢复重投 docId={} version={}", id, newVersion);
+                return new ReindexVO(DocConverter.str(id), DocStatus.PENDING.name(), newVersion);
+            }
             compensateReindexFailure(id, row, currentVersion, newVersion, e);
             if (e instanceof BizException biz && biz.getResultCode() == ResultCode.MQ_SEND_FAILED) {
                 throw biz;
@@ -716,8 +711,11 @@ public class DocServiceImpl implements DocService {
 
         try {
             AiIngestResp resp = aiClient.ingest(
-                    buildIngestReq(doc, draft.kb(), draft.current(), draft.deptId()));
-            if (resp == null || !Boolean.TRUE.equals(resp.getAccepted())) {
+                    ingestRequests.build(doc, draft.kb(), permissionService.accessibleDeptIds(draft.current())));
+            if (resp == null || resp.getAccepted() == null) {
+                throw new BizException(ResultCode.AI_UNAVAILABLE, "解析任务受理结果未确认，将继续重投");
+            }
+            if (!resp.getAccepted()) {
                 // accepted = false 是**正常响应**，不是异常（kb-ai 可能因为版本过期/重复而拒收）。
                 // 但对我们来说这次上传就是失败了 —— 没有人在处理这份文档。
                 log.error("ingest 未被受理 docId={} kbId={} taskId={}",
@@ -728,6 +726,10 @@ public class DocServiceImpl implements DocService {
                     doc.getId(), draft.kbId(), draft.fileType(), draft.fileSize(),
                     draft.fileMd5(), resp.getTaskId(), draft.current().id());
         } catch (RuntimeException e) {
+            if (isDispatchUncertain(e)) {
+                log.warn("上传文件已保存，解析投递结果未确认，等待恢复重投 docId={}", doc.getId());
+                return doc;
+            }
             // 【失败即无残留】不把状态标成 FAILED 再返回 200：上传失败意味着这一行
             // 根本不该存在，而 FAILED 是"解析失败了"的终态 —— 混用之后，
             // 一条"投递就没成功"的文档在界面上看起来像"解析失败"，而点重试也只是
@@ -1366,36 +1368,9 @@ public class DocServiceImpl implements DocService {
         }
     }
 
-    /** 组装 {@code /ai/ingest} 的请求体（§4.1）。字段名一个都不能改，理由见 {@code AiIngestReq} */
-    private AiIngestReq buildIngestReq(KbDoc doc, KbDetailVO kb, LoginUser current, Long deptId) {
-        AiIngestReq req = new AiIngestReq();
-        req.setDocId(DocConverter.str(doc.getId()));
-        req.setKbId(DocConverter.str(doc.getKbId()));
-        // 每次投递都**现取**地址，不缓存。本地实现下它虽然稳定，但对象存储实现下
-        // 它是短期预签名 URL —— 保持同一口径，换实现时这里不用回来改。
-        req.setFileUrl(storage.fetchableUrl(doc.getOssKey()));
-        req.setFileType(doc.getFileType());
-        req.setDocTitle(doc.getTitle());
-        // 切片的部门归属 = 上传人的部门。这是本接口唯一能拿到的、有明确语义的值：
-        // "这份文档由哪个部门产出"。注意它不等于"谁能看这份文档"——
-        // 那是知识库维度的 kbIds 在管（两个条件是 **AND**，见 kb-ai 的 visible_rows）。
-        req.setDeptId(String.valueOf(deptId));
-        // 【已知的语义不精确，写清楚免得将来误以为是 bug】
-        // acl_dept_ids 在 kb-ai 那边**只写进元数据、不参与过滤**
-        // （app/store/db.py 的 visible_rows 注释里明写了这条取舍）。
-        // 现在拿"上传人的可见部门"填它是能自圆其说的，但一旦它开始参与过滤，
-        // 这个值就是错的 —— 它应该表示"能读这个库的部门集合"，
-        // 而 kb_info 没有 dept_id 列，这个集合目前算不出来。
-        req.setAclDeptIds(toStrings(permissionService.accessibleDeptIds(current)));
-        req.setChunkSize(kb.chunkSize());
-        req.setChunkOverlap(kb.chunkOverlap());
-        req.setIndexVersion(doc.getIndexVersion());
-        req.setCallbackUrl(CALLBACK_PATH);
-        return req;
-    }
-
-    private static List<String> toStrings(List<Long> ids) {
-        return ids.stream().map(String::valueOf).toList();
+    private static boolean isDispatchUncertain(RuntimeException failure) {
+        return failure instanceof BizException biz
+                && (biz.getResultCode() == ResultCode.AI_TIMEOUT || biz.getResultCode() == ResultCode.AI_UNAVAILABLE);
     }
 
     /** {@code file_type} → MIME。认不出的给二进制流，不兜底成 text/plain（理由见方法体） */

@@ -38,7 +38,7 @@ def test_untrusted_calls_never_reach_business(anonymous_client, db_path, monkeyp
     def forbidden(*args, **kwargs):
         raise RuntimeError("Unauthenticated request reached business code")
 
-    monkeypatch.setattr(ingest.service, "process", forbidden)
+    monkeypatch.setattr(ingest.jobs, "enqueue", forbidden)
     monkeypatch.setattr(retrieve, "search", forbidden)
     monkeypatch.setattr(chat, "search", forbidden)
     monkeypatch.setattr(db, "get_chunk", forbidden)
@@ -60,7 +60,7 @@ def test_untrusted_calls_never_reach_business(anonymous_client, db_path, monkeyp
 @pytest.mark.parametrize("method,path,payload", ROUTES)
 def test_valid_service_identity_reaches_business(anonymous_client, monkeypatch, method, path, payload):
     from app.api import ingest
-    monkeypatch.setattr(ingest.service, "process", lambda *args: None)
+    monkeypatch.setattr(ingest.worker, "run_job", lambda *args: None)
     response = anonymous_client.request(
         method, path, **({"json": payload} if payload is not None else {}),
         headers={INTERNAL_TOKEN_HEADER: get_settings().internal_token},

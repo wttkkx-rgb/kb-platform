@@ -17,6 +17,7 @@ import com.itwangkai.kb.modules.doc.dto.ReindexVO;
 import com.itwangkai.kb.modules.doc.entity.KbDoc;
 import com.itwangkai.kb.modules.doc.mapper.KbDocMapper;
 import com.itwangkai.kb.modules.doc.service.impl.DocServiceImpl;
+import com.itwangkai.kb.modules.doc.support.IngestRequestFactory;
 import com.itwangkai.kb.modules.kb.dto.KbDetailVO;
 import com.itwangkai.kb.modules.kb.service.KbService;
 import com.itwangkai.kb.modules.perm.service.KbPermissionService;
@@ -31,6 +32,7 @@ import tools.jackson.databind.ObjectMapper;
 import java.util.List;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatCode;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyInt;
@@ -99,7 +101,7 @@ class DocServiceImplUnitTest {
                 // 分片上传的暂存区。这个类的用例都不走分片那条路，
                 // 给 mock 是为了不在模块目录下真建一个 ./.data/uploads
                 mock(UploadStaging.class),
-                new ObjectMapper());
+                new ObjectMapper(), new IngestRequestFactory(storageService));
         UserContext.set(new LoginUser(2L, "zhangsan", "张三", 1001L, List.of("USER")));
         // buildIngestReq 会把"当前用户可见的部门"填进 aclDeptIds。不 stub 的话它返回 null，
         // toStrings(null) 直接 NPE —— 这是 mock 才有的坑，真实现永远返回非 null 列表。
@@ -265,6 +267,22 @@ class DocServiceImplUnitTest {
                 .isInstanceOf(BizException.class)
                 .extracting(e -> ((BizException) e).getResultCode())
                 .isEqualTo(ResultCode.MQ_SEND_FAILED);
+    }
+
+    @Test
+    @DisplayName("投递响应超时保留新版本，恢复轮询可以安全重投")
+    void reindexKeepsNewVersionWhenDispatchAcknowledgementIsLost() {
+        when(kbDocMapper.selectStatusById(DOC_ID)).thenReturn(row("READY", 1));
+        when(kbDocMapper.selectById(DOC_ID)).thenReturn(doc(1001L, OSS_KEY));
+        when(kbDocMapper.resetForReindex(anyLong(), anyString(), any(), anyInt(), anyString())).thenReturn(1);
+        when(kbService.detail(KB_ID)).thenReturn(detail());
+        when(storageService.fetchableUrl(OSS_KEY)).thenReturn(FILE_URL);
+        when(aiClient.ingest(any())).thenThrow(new BizException(ResultCode.AI_TIMEOUT));
+
+        assertThatCode(() -> service.reindex(DOC_ID)).doesNotThrowAnyException();
+        verify(kbDocMapper).resetForReindex(DOC_ID, "READY", 1, 2, "PENDING");
+        verify(kbDocMapper, never()).restoreAfterFailedReindex(
+                anyLong(), anyString(), any(), anyString(), any(), any(), any());
     }
 
     // ==================================================================

@@ -52,14 +52,19 @@ def clean_store():
     """
     from app.config import get_settings
     from app.store import bm25, db
+    from app.ingest import jobs
 
     settings = get_settings()
     db.init_schema(settings.db_path)
+    jobs.init_schema(settings.db_path)
     with db.connect(settings.db_path) as conn:
         conn.execute("DELETE FROM chunk")
         conn.execute("DELETE FROM document_index")
+        conn.execute("DELETE FROM ingest_job")
     bm25.clear()
     yield
+    with db.connect(settings.db_path) as conn:
+        conn.execute("DELETE FROM ingest_job")
 
 
 @pytest.fixture

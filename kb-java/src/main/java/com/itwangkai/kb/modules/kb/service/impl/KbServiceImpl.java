@@ -181,6 +181,12 @@ public class KbServiceImpl implements KbService {
     }
 
     @Override
+    public KbDetailVO findForIngest(Long id) {
+        KbListRow row = kbInfoMapper.selectRowById(id);
+        return row == null ? null : KbConverter.toDetailVO(row);
+    }
+
+    @Override
     @Transactional
     public KbUpdateVO update(Long id, KbUpdateReq req) {
         LoginUser current = UserContext.require();

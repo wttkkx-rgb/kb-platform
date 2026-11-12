@@ -12,6 +12,7 @@ import com.itwangkai.kb.infra.storage.UploadStaging;
 import com.itwangkai.kb.modules.doc.dto.DocUploadForm;
 import com.itwangkai.kb.modules.doc.mapper.KbDocMapper;
 import com.itwangkai.kb.modules.doc.service.impl.DocServiceImpl;
+import com.itwangkai.kb.modules.doc.support.IngestRequestFactory;
 import com.itwangkai.kb.modules.kb.dto.KbDetailVO;
 import com.itwangkai.kb.modules.kb.service.KbService;
 import com.itwangkai.kb.modules.perm.service.KbPermissionService;
@@ -90,7 +91,7 @@ class DocUploadLimitTest {
         service = new DocServiceImpl(
                 kbDocMapper, permissionService, mock(UserService.class),
                 kbService, storage, aiClient, mock(AiPurgeNotifier.class), props,
-                mock(UploadStaging.class), new ObjectMapper());
+                mock(UploadStaging.class), new ObjectMapper(), new IngestRequestFactory(storage));
 
         // 让"校验到大小"之前的所有步骤都通过：登录态 + 有部门的用户 + 可见的库
         UserContext.set(new LoginUser(USER_ID, "zhangsan", "张三", 1001L, List.of("USER")));

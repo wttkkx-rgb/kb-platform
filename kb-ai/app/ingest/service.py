@@ -6,18 +6,12 @@
 （`kb.ai.read-timeout`）—— 把它做成同步的，大文档必然撞超时，而超时的语义是
 "Java 收到 40001（超时）"，Python 那边其实还在跑、还会回调，状态就乱了。
 
-【后台任务的实现代价（必须知道）】
-用的是 FastAPI/Starlette 的 `BackgroundTasks`：任务跑在**同一个进程**里，
-进程重启（或崩溃）时在途的任务会丢，且不会留下任何痕迹 —— 文档会永远停在 PARSING。
-真实生产要换成持久队列（Celery / RQ / 自己写张任务表）。
-
-本轮不引入队列，是因为排队系统会带来一整套新东西（broker、worker 进程、
-重试语义、部署），而那些是"上生产"的事；现在的目标是**先把链路打通并验出来**。
-这个缺口写在 kb-ai/README 的「已知缺口」里，不藏着。
+任务由 jobs.py 在 SQLite 持久化，worker.py 负责租约、重启恢复和结果重发。
+处理函数复用解析与索引流程，提交前检查处理权，最终结果先保存再回调 Java。
 
 【回调为什么要重试，而 Java→Python 那条路却不重试】
 判据只有一条：**重发安不安全**。
-  - Java 的 `/ai/ingest` **不能**重试（同一份文档投递两次 = 向量写两遍）；
+  - `/ai/ingest` 按文档与索引版本复用持久任务，重复投递返回原 taskId；
   - 而 kb-ai → Java 的 `#36` 回调**可以**重试：Java 侧 `DocIngestServiceImpl` 有
     幂等判据（同一 `docId` + `indexVersion` 重复回调会被认成 DUPLICATE，
     不改状态、返回 `applied: false`）。重发不会让状态跳错。
@@ -30,7 +24,7 @@ from __future__ import annotations
 
 import logging
 import time
-import uuid
+from collections.abc import Callable
 
 import httpx
 
@@ -40,6 +34,7 @@ from ..errors import ApiError
 from ..store import bm25, db
 from . import chunk as chunker
 from .parse import parse as parse_document
+from .jobs import LeaseLost
 
 logger = logging.getLogger(__name__)
 
@@ -49,11 +44,8 @@ CALLBACK_ATTEMPTS = 3
 _CALLBACK_BACKOFF_SECONDS = (0.5, 1.0)
 
 
-def new_task_id() -> str:
-    return uuid.uuid4().hex[:16]
-
-
-def process(req: dict, settings: Settings, trace_id: str | None) -> None:
+def process(req: dict, settings: Settings, trace_id: str | None, *,
+            result_sink: Callable[[dict, bool], None] | None = None, write_guard=None) -> None:
     """跑完整条 ingest 的外壳：绑定 traceId 后交给 `_process_inner`。
 
     **为什么要在这里自己 bind traceId**：本函数跑在 `BackgroundTasks` 里，
@@ -64,23 +56,24 @@ def process(req: dict, settings: Settings, trace_id: str | None) -> None:
     """
     token = tracing.bind(trace_id) if trace_id else None
     try:
-        _process_inner(req, settings, trace_id)
+        _process_inner(req, settings, trace_id, result_sink=result_sink, write_guard=write_guard)
     finally:
         if token is not None:
             tracing.unbind(token)
 
 
-def _process_inner(req: dict, settings: Settings, trace_id: str | None) -> None:
-    """真正的处理。**不抛异常** —— 失败也要回调 Java，否则文档永远停在 PARSING。"""
+def _process_inner(req: dict, settings: Settings, trace_id: str | None, *, result_sink=None, write_guard=None) -> None:
+    """解析与提交索引，持久任务保存结果后再由 worker 回调。"""
     started = time.perf_counter()
     doc_id = req["docId"]
     index_version = int(req["indexVersion"])
-    chunk_size = int(req.get("chunkSize") or settings.default_chunk_size)
-    chunk_overlap = int(req.get("chunkOverlap") or settings.default_chunk_overlap)
+    chunk_size = int(req["chunkSize"] if req.get("chunkSize") is not None else settings.default_chunk_size)
+    chunk_overlap = int(req["chunkOverlap"] if req.get("chunkOverlap") is not None else settings.default_chunk_overlap)
 
     status = "READY"
     error_message: str | None = None
     chunk_count: int | None = None
+    retryable = False
 
     try:
         # 1) 解析
@@ -137,11 +130,13 @@ def _process_inner(req: dict, settings: Settings, trace_id: str | None) -> None:
                 doc_id, provider.name, provider.dimension, len(embedded),
             )
 
-        chunk_count = db.replace_document(settings.db_path, doc_id, index_version, rows)
+        chunk_count = db.replace_document(settings.db_path, doc_id, index_version, rows, write_guard=write_guard)
         # 提交成功才失效；拒绝的旧任务不能驱逐新版本缓存。
         bm25.invalidate(row["segment_id"] for row in rows)
         logger.info("ingest 落库完成 docId=%s indexVersion=%s chunks=%d", doc_id, index_version, chunk_count)
 
+    except LeaseLost:
+        raise
     except db.StaleIndexVersion as exc:
         status = "FAILED"
         error_message = "索引版本已过期，本次任务未写入"
@@ -149,10 +144,12 @@ def _process_inner(req: dict, settings: Settings, trace_id: str | None) -> None:
     except ApiError as exc:
         status = "FAILED"
         error_message = exc.message
+        retryable = exc.status_code >= 500
         logger.warning("ingest 失败 docId=%s：%s", doc_id, exc.message)
     except Exception as exc:  # 兜底：任何未预期的异常也要变成 FAILED 回调，不留悬空状态
         status = "FAILED"
         error_message = f"内部错误：{type(exc).__name__}"
+        retryable = True
         logger.exception("ingest 未预期失败 docId=%s", doc_id)
 
     cost_ms = int((time.perf_counter() - started) * 1000)
@@ -170,6 +167,10 @@ def _process_inner(req: dict, settings: Settings, trace_id: str | None) -> None:
     if chunk_count is not None:
         payload["chunkCount"] = chunk_count
 
+    if result_sink is not None:
+        result_sink(payload, retryable)
+        return
+
     ok = notify_java(settings, req["callbackUrl"], payload, trace_id)
     if not ok:
         # 这一条是本服务最需要被看见的失败：状态没推回去 = 文档永远 PARSING，
@@ -180,7 +181,8 @@ def _process_inner(req: dict, settings: Settings, trace_id: str | None) -> None:
         )
 
 
-def notify_java(settings: Settings, callback_url: str, payload: dict, trace_id: str | None) -> bool:
+def notify_java(settings: Settings, callback_url: str, payload: dict, trace_id: str | None, *,
+                allow_missing_document: bool = False) -> bool:
     """把状态推给 Java 的 `/internal/**`。返回**这次回调是否需要人工关注**。
 
     Java 的响应是统一返回体 `{code,message,data,traceId}`，`data` 是
@@ -232,12 +234,19 @@ def notify_java(settings: Settings, callback_url: str, payload: dict, trace_id: 
                 try:
                     body = response.json()
                 except ValueError:
-                    logger.warning("回调 Java 返回了非 JSON 响应：%s", response.text[:200])
-                    return True
+                    logger.warning("回调 Java 未返回有效 JSON，保留待发送结果")
+                    return False
+                if not isinstance(body, dict):
+                    return False
                 if body.get("code") == 0:
                     data = body.get("data") or {}
+                    if not isinstance(data, dict):
+                        return False
                     accepted = data.get("accepted")
                     if accepted is False:
+                        if allow_missing_document and data.get("reason") == "DOC_NOT_FOUND":
+                            logger.info("文档已删除，结束回调任务 docId=%s", payload.get("docId"))
+                            return True
                         # Java 侧**不受理**。目前只有 DOC_NOT_FOUND（文档已删，或 docId 不对）。
                         # 重试确实没用，但它也不该被当成一次成功悄悄放过 ——
                         # 按 `IngestCallbackVO` 的口径，accepted=false 的处置是"告警排查"：
@@ -248,6 +257,11 @@ def notify_java(settings: Settings, callback_url: str, payload: dict, trace_id: 
                             "（不受理=调用方数据有问题，重试不会自愈）",
                             payload.get("docId"), payload.get("status"), data.get("reason"),
                         )
+                        return False
+                    if accepted is not True:
+                        return False
+                    if data.get("applied") is False and data.get("reason") == "CONCURRENT_UPDATE":
+                        logger.info("回调遇到并发状态更新，保留结果稍后重发 docId=%s", payload.get("docId"))
                         return False
                     logger.info(
                         "回调 Java 成功 docId=%s status=%s applied=%s reason=%s",

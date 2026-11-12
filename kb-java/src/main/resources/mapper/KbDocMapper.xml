@@ -270,4 +270,12 @@
         LIMIT 1
     </select>
 
+    <select id="selectStaleIngest" resultType="com.itwangkai.kb.modules.doc.entity.KbDoc">
+        SELECT d.* FROM kb_doc d
+        INNER JOIN kb_info k ON k.id = d.kb_id AND k.deleted = 0
+        WHERE d.deleted = 0 AND d.status IN ('PENDING','PARSING','EMBEDDING')
+          AND d.updated_at &lt; #{before}
+        ORDER BY d.updated_at,d.id
+        LIMIT #{limit}
+    </select>
 </mapper>

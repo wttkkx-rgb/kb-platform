@@ -482,24 +482,23 @@ class DocUploadApiWebTest {
     }
 
     // ==================================================================
-    // 三、投递失败：必须回滚到"什么都没发生"
+    // 三、投递未确认保留待处理数据，明确拒收执行补偿
     // ==================================================================
 
     @Test
-    @DisplayName("kb-ai 回 500 → 50002，并且**记录撤回、文件删掉**（不留一个永远 PENDING 的半成品）")
-    void deliveryFailureRollsEverythingBack() throws Exception {
+    @DisplayName("kb-ai 暂时不可用时保留文件和 PENDING 记录，供恢复轮询重投")
+    void temporaryDeliveryFailurePreservesPendingDocument() throws Exception {
         String title = TITLE_PREFIX + STUB_FAIL_MARKER;
         TestHttp.Resp r = upload(KB_RD, "boom.md", CONTENT.getBytes(StandardCharsets.UTF_8),
                 title, Map.of());
 
-        assertThat(r.status()).as("50002 是业务码，HTTP 仍是 200").isEqualTo(200);
-        assertThat(r.body()).contains("\"code\":50002");
-        // 回滚是**逻辑删除**：那行还在库里（deleted=1），但列表看不到它。
-        // 断言"deleted=1"而不是"title 查无此行"—— 后者会漏掉"根本没回滚、只是没插成功"的假绿。
+        assertThat(r.status()).isEqualTo(200);
+        assertThat(r.body()).contains("\"code\":0", "\"status\":\"PENDING\"");
         assertThat(jdbc.queryForObject(
                 "SELECT deleted FROM kb_doc WHERE title = ?", Integer.class, title))
-                .as("投递失败后记录必须被撤回（逻辑删除）").isEqualTo(1);
-        assertThat(storageFileCount()).as("文件也要删掉，不许留孤儿").isEqualTo(storageFileCountBefore());
+                .isZero();
+        assertThat(jdbc.queryForObject("SELECT index_version FROM kb_doc WHERE title=?", Integer.class, title)).isEqualTo(1);
+        assertThat(storageFileCount()).as("原文件需要保留以便重投").isEqualTo(storageFileCountBefore() + 1);
     }
 
     @Test

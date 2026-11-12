@@ -14,7 +14,7 @@ from fastapi import APIRouter, BackgroundTasks, Depends
 from .. import tracing
 from ..config import Settings, get_settings
 from ..errors import bad_request
-from ..ingest import service
+from ..ingest import jobs, worker
 from ..schemas import IngestReq, IngestResp
 
 logger = logging.getLogger(__name__)
@@ -45,12 +45,17 @@ def ingest(
         raise bad_request("deptId 不能为空 —— 它是切片元数据里的权限过滤字段，缺了检索层就没法过滤部门")
 
     trace_id = tracing.require()
-    task_id = service.new_task_id()
-
-    # model_dump() 出来的键就是 camelCase（pydantic 用字段名当键），
-    # 与 §4.1 逐字一致，后台任务里直接按这些键取。
     payload = req.model_dump()
-    background.add_task(service.process, payload, settings, trace_id)
+    payload["chunkSize"] = req.chunkSize if req.chunkSize is not None else settings.default_chunk_size
+    payload["chunkOverlap"] = req.chunkOverlap if req.chunkOverlap is not None else settings.default_chunk_overlap
+    if payload["chunkSize"] <= 0 or not 0 <= payload["chunkOverlap"] < payload["chunkSize"]:
+        raise bad_request("切片长度必须为正，重叠长度必须在 0 到切片长度之间")
+    try:
+        task_id = jobs.enqueue(settings.db_path, payload, trace_id)
+    except jobs.ConflictingJob as exc:
+        from ..errors import ApiError
+        raise ApiError(409, "ingest_conflict", str(exc)) from exc
+    background.add_task(worker.run_job, settings, task_id)
 
     logger.info(
         "ingest 受理 taskId=%s docId=%s kbId=%s type=%s indexVersion=%s traceId=%s",

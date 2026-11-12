@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import logging
 import sys
+from contextlib import asynccontextmanager
 
 from fastapi import APIRouter, Depends, FastAPI, Request
 
@@ -26,6 +27,7 @@ from .api import segment as segment_api
 from .auth import require_internal_token
 from .config import Settings, get_settings
 from .embedding import build_provider
+from .ingest import jobs, worker
 from .llm.capability import system_provider as llm_system_provider
 from .store import bm25, db
 
@@ -86,6 +88,17 @@ def create_app() -> FastAPI:
     _configure_logging()
     settings = get_settings()  # 配置不对在这里就抛，进程起不来
     db.init_schema(settings.db_path)
+    jobs.init_schema(settings.db_path)
+
+    @asynccontextmanager
+    async def lifespan(app: FastAPI):
+        runner = worker.IngestWorker(get_settings())
+        app.state.ingest_worker = runner
+        runner.start()
+        try:
+            yield
+        finally:
+            runner.stop()
 
     logger = logging.getLogger(__name__)
     logger.info(
@@ -109,13 +122,14 @@ def create_app() -> FastAPI:
     if not llm_system_provider(settings).configured:
         logger.warning(
             "系统级 llm 配置 = none：只有请求头带齐 X-Ai-Base-Url + X-Ai-Model 时才会真调模型"
-            "（每用户 Key，待定项 ⑬ 的方案 A）；两者都没有时 /ai/chat 的**生成**路径返回 503，"
+            "（Java 代传平台聊天模型配置）；两者都没有时 /ai/chat 的生成路径返回 503，"
             "**拒答路径照常可用**。"
         )
 
     app = FastAPI(
         title="kb-ai",
         version=__version__,
+        lifespan=lifespan,
         description="企业智能知识库Agent平台的 AI 计算服务：文档解析切片、检索、生成（RAG）。",
     )
     errors.install(app)
@@ -152,6 +166,7 @@ def create_app() -> FastAPI:
             "llm": {"provider": llm.name, "configured": llm.configured},
             "store": summary,
             "bm25TokenCache": bm25.cache_size(),
+            "ingestJobs": jobs.summary(settings.db_path),
         }
 
     return app

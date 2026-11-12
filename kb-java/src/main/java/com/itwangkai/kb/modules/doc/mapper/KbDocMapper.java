@@ -9,6 +9,7 @@ import org.apache.ibatis.annotations.Mapper;
 import org.apache.ibatis.annotations.Param;
 
 import java.util.List;
+import java.time.LocalDateTime;
 
 /**
  * 文档元数据 Mapper（{@code kb_doc}）。
@@ -23,6 +24,9 @@ import java.util.List;
  */
 @Mapper
 public interface KbDocMapper extends BaseMapper<KbDoc> {
+
+    /** 后台恢复使用，按更新时间选择仍在处理中的文档。 */
+    List<KbDoc> selectStaleIngest(@Param("before") LocalDateTime before, @Param("limit") int limit);
 
     // ------------------------------------------------------------------
     // 读：列表 / 详情 / 状态

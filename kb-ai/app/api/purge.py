@@ -44,6 +44,7 @@ from fastapi import APIRouter, Depends
 from .. import tracing
 from ..config import Settings, get_settings
 from ..schemas import PurgeReq, PurgeResp
+from ..ingest import jobs
 from ..store import bm25, db
 
 logger = logging.getLogger(__name__)
@@ -53,6 +54,7 @@ router = APIRouter()
 
 @router.post("/purge", response_model=PurgeResp)
 def purge(req: PurgeReq, settings: Settings = Depends(get_settings)) -> PurgeResp:
+    jobs.cancel(settings.db_path, req.kbId, req.docIds)
     result = db.purge_kb(settings.db_path, req.kbId, req.docIds)
 
     # 清完顺手丢掉这些切片的分词缓存（与 ingest 覆盖写库时同一套做法）。
