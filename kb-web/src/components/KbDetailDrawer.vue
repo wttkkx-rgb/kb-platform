@@ -2,16 +2,8 @@
 import { computed, ref, watch } from 'vue'
 import { ElMessage } from 'element-plus'
 import { kbApi } from '@/api'
+import { formatTime } from '@/utils/format'
 
-/**
- * 知识库详情抽屉（文档 §3.3.3）。
- *
- * 详情比列表项多出 `chunkSize` / `chunkOverlap` / `embeddingModel` 三个切片参数 ——
- * 这是**有意的**：列表是给人扫的，切片参数只有这里才用得上（见后端 KbVO 的注释）。
- * 所以详情不能靠列表行数据糊出来，必须真的调一次接口。
- *
- * 权限：详情只要求该库 READ，所以能看见列表就一定打得开详情。
- */
 const props = defineProps({
   modelValue: { type: Boolean, default: false },
   kbId: { type: String, default: '' },
@@ -23,7 +15,6 @@ const detail = ref(null)
 
 const VISIBILITY_LABEL = { PRIVATE: '私有', INTERNAL: '全员可读' }
 
-/** 未就绪文档数：后端只给了 docCount 与 readyCount，差值就是"还没处理完的" */
 const pendingCount = computed(() => {
   const d = detail.value
   if (!d) return 0
@@ -39,8 +30,6 @@ watch(
     try {
       detail.value = await kbApi.detail(props.kbId)
     } catch (e) {
-      // http.js 已经用后端 message 弹过提示了（见 KbFormDialog 里的同一说明），
-      // 这里只负责把抽屉关掉，不再叠加第二条红字。
       if (!e?.displayMessage) ElMessage.error(e?.message || '读详情失败')
       emit('update:modelValue', false)
     } finally {
@@ -59,13 +48,28 @@ watch(
   >
     <div v-loading="loading" class="detail-body">
       <template v-if="detail">
+        <div class="stat-strip">
+          <div class="stat-box">
+            <span class="stat-label">文档总数</span>
+            <strong class="stat-val">{{ detail.docCount ?? 0 }}</strong>
+          </div>
+          <div class="stat-box">
+            <span class="stat-label">已就绪</span>
+            <strong class="stat-val is-emerald">{{ detail.readyCount ?? 0 }}</strong>
+          </div>
+          <div class="stat-box">
+            <span class="stat-label">切片总数</span>
+            <strong class="stat-val is-pine">{{ detail.chunkCount ?? 0 }}</strong>
+          </div>
+        </div>
+
         <el-descriptions :column="1" border size="default">
           <el-descriptions-item label="名称">{{ detail.name }}</el-descriptions-item>
           <el-descriptions-item label="英文标识">
-            <span class="mono">{{ detail.code || '—' }}</span>
+            <code class="mono">{{ detail.code || '—' }}</code>
           </el-descriptions-item>
           <el-descriptions-item label="可见性">
-            <el-tag :type="detail.visibility === 'INTERNAL' ? 'warning' : 'info'" size="small">
+            <el-tag :type="detail.visibility === 'INTERNAL' ? 'success' : 'info'" size="small" effect="plain">
               {{ VISIBILITY_LABEL[detail.visibility] || detail.visibility }}
             </el-tag>
           </el-descriptions-item>
@@ -75,19 +79,17 @@ watch(
           <el-descriptions-item label="创建人">
             {{ detail.ownerName || '（账号已删除）' }}
           </el-descriptions-item>
-          <el-descriptions-item label="创建时间">{{ detail.createdAt }}</el-descriptions-item>
-          <el-descriptions-item label="最后更新">{{ detail.updatedAt }}</el-descriptions-item>
+          <el-descriptions-item label="创建时间">{{ formatTime(detail.createdAt) }}</el-descriptions-item>
+          <el-descriptions-item label="最后更新">{{ formatTime(detail.updatedAt) }}</el-descriptions-item>
         </el-descriptions>
 
-        <h4 class="sec">文档与切片</h4>
+        <h4 class="sec">处理进度</h4>
         <el-descriptions :column="1" border size="default">
-          <el-descriptions-item label="文档总数">{{ detail.docCount ?? 0 }}</el-descriptions-item>
           <el-descriptions-item label="已就绪">{{ detail.readyCount ?? 0 }}</el-descriptions-item>
           <el-descriptions-item label="未处理">
             <el-tag v-if="pendingCount > 0" type="warning" size="small">{{ pendingCount }}</el-tag>
             <span v-else>0</span>
           </el-descriptions-item>
-          <el-descriptions-item label="切片总数">{{ detail.chunkCount ?? 0 }}</el-descriptions-item>
         </el-descriptions>
 
         <h4 class="sec">切片参数</h4>
@@ -113,10 +115,53 @@ watch(
   min-height: 200px;
 }
 
+.stat-strip {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 1px;
+  margin-bottom: 18px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-surface);
+  background: var(--line);
+  overflow: hidden;
+}
+
+.stat-box {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 14px 16px;
+  background: var(--paper-soft);
+}
+
+.stat-label {
+  color: var(--ink-3);
+  font-size: 13px;
+  font-weight: 500;
+}
+
+.stat-val {
+  color: var(--ink);
+  font-family: var(--font-ui);
+  font-size: 22px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  line-height: 1.1;
+}
+
+.stat-val.is-pine {
+  color: var(--pine);
+}
+
+.stat-val.is-emerald {
+  color: var(--emerald);
+}
+
 .sec {
-  margin: 22px 0 10px;
+  margin: 20px 0 10px;
+  color: var(--ink);
   font-family: var(--font-display);
-  font-size: 16px;
+  font-size: 15px;
   font-weight: 600;
 }
 

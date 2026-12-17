@@ -6,34 +6,11 @@ import { kbApi } from '@/api'
 import KbFormDialog from '@/components/KbFormDialog.vue'
 import KbDetailDrawer from '@/components/KbDetailDrawer.vue'
 import KbAuthorizeDialog from '@/components/KbAuthorizeDialog.vue'
+import { formatTime } from '@/utils/format'
 
 /**
- * 知识库列表（文档 §3.3.1 / §3.3.2）。接口 `GET /api/kb` 已经落地，
- * 所以这里**不再有** #23 之前那套「后端还没实现 → notImplemented」分支。
- *
- * ★ 权限按钮：**按后端下发的 `myPermLevel` 显示，不再一律显示。**
- *
- * 这里改过一次口径，过程值得留着：
- *
- *   - 之前列表项里**没有**"我对这个库是什么权限"这个字段，只有"我有权访问的库"。
- *     「有权访问」和「有权管理」是两件事 —— 编辑/删除/授权都要该库的 MANAGE。
- *     当时只有两个选择：按 `ownerName` 猜（会**误藏**：被授到 MANAGE 但不是创建人的人
- *     看不到入口，连试都试不了），或者一律显示（会**误显示**：点了才被 403 拒）。
- *     选了后者，理由写在页面底的 `.perm-note` 里。
- *   - 现在后端在列表项里加了 `myPermLevel`（`MANAGE` / `WRITE` / `READ`），
- *     这是个**契约补充**（文档 §3.3.2 的字段表里没有它），
- *     于是两种误判都不用再选 —— 直接按真实权限显示。
- *
- * 但要注意：**隐藏按钮只是界面提示，不是安全措施。**
- * 真正的闸门在后端（`KbPermissionService#requireManage` → 10003），
- * 谁都能直接发请求。所以后端那侧"越权必须被拒"的断言一条都不能因为
- * "按钮已经藏了"而删掉 —— 那会把一个真实的安全边界换成一段 UI 巧合。
- *
- * 另外，`myPermLevel` 为 null 时按"无管理权"处理（正常不会有，见 KbVO 的说明）。
- *
- * 注意：错误提示**不在这里再弹一遍**。`api/http.js` 对真实 HTTP 错误
- * （403/404/5xx）已经用后端返回的 message 弹过 toast 了，这里再弹就是两条一样的信息。
- * 唯一自己处理的是业务码 `20002` —— 它不是错误，是"要不要级联删除"的分支条件。
+ * 知识库列表（文档 §3.3.1 / §3.3.2）。
+ * 操作权限按后端下发 `myPermLevel` 精确控制，后端权限校验兜底。
  */
 const loading = ref(false)
 const rows = ref([])
@@ -43,8 +20,6 @@ const router = useRouter()
 const demoMode = import.meta.env.VITE_DEMO_MODE === 'true'
 
 const query = reactive({ keyword: '', visibility: '', pageNum: 1, pageSize: 10 })
-
-/* ---------------- 三个子弹窗 ---------------- */
 
 const formVisible = ref(false)
 const formMode = ref('create')
@@ -63,8 +38,6 @@ function openCreate() {
 }
 
 function openEdit(row) {
-  // 编辑弹窗自己会去调 detail 拉切片参数 —— 列表项 KbVO 里没有这些字段，
-  // 拿 row 填表会把已有配置显示成空。
   formMode.value = 'edit'
   formKbId.value = String(row.id)
   formVisible.value = true
@@ -80,32 +53,13 @@ function openAuthorize(row) {
   authVisible.value = true
 }
 
-/**
- * 跳到文档列表并带上这个库（§3.5.5 的 `kbId` 过滤）。
- *
- * **不需要管理权**：看文档只要该库 READ，而列表里出现的每个库我都至少是 READ ——
- * 所以这个入口对所有人都显示。能不能上传/删除由文档页自己按权限再判一次。
- */
 function openDocs(row) {
   router.push({ name: 'docs', query: { kbId: String(row.id) } })
 }
 
-/**
- * 我对这个库有没有管理权（改配置 / 删除 / 加授权）。
- *
- * 只认 `MANAGE`。`WRITE` 现在和 `READ` 在管理动作上是同一档
- * （后端 `canManage` 只放 MANAGE 过），但它不是没意义 —— 文档 §3.5 的
- * 文档上传/编辑要求 WRITE，等那批接口落地时，这里的判断要跟着拆成两个。
- * 所以**不要**把条件写成 `!== 'READ'` 之类"反向排除"，那种写法在加了新级别之后会静默放宽。
- *
- * `myPermLevel` 缺失（null/undefined）一律当无权限 —— 界面往收紧方向退，
- * 宁可少显示一个按钮，也别给一个后端不认的入口。
- */
 function canManage(row) {
   return row?.myPermLevel === 'MANAGE'
 }
-
-/* ---------------- 列表 ---------------- */
 
 async function load() {
   loading.value = true
@@ -122,8 +76,6 @@ async function load() {
   } catch (e) {
     rows.value = []
     total.value = 0
-    // http.js 已经弹过 toast，这里再放一条常驻的，是为了让用户知道
-    // "表格是空的"是因为加载失败，不是因为没有数据。
     errorMessage.value = e?.displayMessage || e?.message || '加载失败'
   } finally {
     loading.value = false
@@ -142,28 +94,11 @@ function onReset() {
   load()
 }
 
-/** 增删改之后刷新。当前页只剩最后一条被删掉时要往前退一页，否则会停在空列表上。 */
 async function afterMutate(removedOne = false) {
   if (removedOne && rows.value.length === 1 && query.pageNum > 1) query.pageNum -= 1
   await load()
 }
 
-/* ---------------- 删除：两段式 ---------------- */
-
-/**
- * 后端 `DELETE /api/kb/{id}` 的语义是两段的，前端必须照它的顺序来：
- *
- *   1. `force=false`：库内还有文档 → 返回业务码 `20002`（**HTTP 200**，什么都不删）。
- *   2. 这时**才**问用户要不要级联，确认后 `force=true`。
- *
- * 为什么不在点删除之前先看 `row.docCount` 决定？因为那个计数可能已经过期
- * （别人刚上传了文档），拿旧数据决定要不要弹级联框，会出现"明明有文档却没问"。
- * 让服务端当唯一判据，前端只负责解释它给的码。
- *
- * 第一次调用要 `silent`：`20002` 是预期内的一步，不 silent 的话
- * http.js 会先弹一条红色「知识库下仍有文档，禁止删除」，紧接着才是询问框 ——
- * 用户会以为出错了。
- */
 async function onDelete(row) {
   try {
     await kbApi.remove(row.id, false, true)
@@ -171,7 +106,6 @@ async function onDelete(row) {
     await afterMutate(true)
     return
   } catch (e) {
-    // 不是 20002 的都是真错误（10003 无权限、10004 不存在…），http.js 已经弹过了
     if (e?.code !== 20002) return
   }
 
@@ -186,13 +120,11 @@ async function onDelete(row) {
         type: 'warning',
         confirmButtonText: '级联删除',
         cancelButtonText: '取消',
-        // 故意不用 dangerouslyUseHTMLString：这段文案里拼了 row.name（用户可控），
-        // 开 HTML 渲染就等于开一个 XSS 面。customClass 只是给验证脚本一个抓手。
         customClass: 'kb-cascade-confirm',
       },
     )
   } catch {
-    return // 用户点了取消
+    return
   }
 
   try {
@@ -210,32 +142,39 @@ onMounted(load)
 <template>
   <div class="kb-view">
     <div class="toolbar">
-      <h2 class="title">知识库</h2>
+      <div class="title-group">
+        <h1 class="title">知识库</h1>
+        <span class="page-count">{{ total }} 个</span>
+      </div>
       <div class="spacer" />
 
-      <el-input
-        v-model="query.keyword"
-        class="kb-keyword"
-        placeholder="按名称搜索"
-        clearable
-        style="width: 200px"
-        @keyup.enter="onSearch"
-      />
-      <el-select
-        v-model="query.visibility"
-        class="kb-visibility"
-        clearable
-        placeholder="全部可见性"
-        style="width: 140px"
-      >
-        <el-option label="私有" value="PRIVATE" />
-        <el-option label="全员可读" value="INTERNAL" />
-      </el-select>
-      <el-button class="btn-search-kb" @click="onSearch">查询</el-button>
-      <el-button class="btn-reset-kb" @click="onReset">重置</el-button>
-      <el-button v-if="!demoMode" type="primary" class="btn-create-kb" @click="openCreate">
-        新建知识库
-      </el-button>
+      <div class="toolbar-filters">
+        <el-input
+          v-model="query.keyword"
+          class="kb-keyword"
+          placeholder="按名称搜索"
+          prefix-icon="Search"
+          clearable
+          style="width: 210px"
+          @keyup.enter="onSearch"
+        />
+        <el-select
+          v-model="query.visibility"
+          class="kb-visibility"
+          clearable
+          placeholder="全部可见性"
+          style="width: 140px"
+        >
+          <el-option label="私有" value="PRIVATE" />
+          <el-option label="全员可读" value="INTERNAL" />
+        </el-select>
+        <el-button class="btn-search-kb" @click="onSearch">查询</el-button>
+        <el-button class="btn-reset-kb" @click="onReset">重置</el-button>
+        <el-button v-if="!demoMode" type="primary" class="btn-create-kb" @click="openCreate">
+          <el-icon><Plus /></el-icon>
+          <span>新建知识库</span>
+        </el-button>
+      </div>
     </div>
 
     <p class="page-lede">
@@ -248,7 +187,7 @@ onMounted(load)
       show-icon
       :closable="false"
       :title="errorMessage"
-      style="margin-bottom: 12px"
+      style="margin-bottom: 14px"
     />
 
     <div class="page-card">
@@ -259,29 +198,41 @@ onMounted(load)
         size="default"
         empty-text="还没有知识库。新建一个，或让管理员给你授权。"
       >
-        <el-table-column prop="name" label="名称" min-width="170" show-overflow-tooltip>
+        <el-table-column prop="name" label="名称" min-width="200" show-overflow-tooltip>
           <template #default="{ row }">
-            <span class="kb-name">{{ row.name }}</span>
+            <div class="kb-name-copy">
+              <span class="kb-name">{{ row.name }}</span>
+              <div class="kb-mobile-meta muted">
+                <span>{{ row.visibility === 'INTERNAL' ? '全员可读' : '私有' }}</span>
+                <span>· {{ row.docCount ?? 0 }} 篇</span>
+              </div>
+            </div>
           </template>
         </el-table-column>
-        <el-table-column prop="code" label="英文标识" min-width="100">
+        <el-table-column prop="code" label="英文标识" min-width="168">
           <template #default="{ row }">
-            <span class="mono">{{ row.code || '—' }}</span>
+            <code class="mono">{{ row.code || '—' }}</code>
           </template>
         </el-table-column>
-        <el-table-column label="可见性" width="96">
+        <el-table-column label="可见性" width="104">
           <template #default="{ row }">
             <el-tag :type="row.visibility === 'INTERNAL' ? 'success' : 'info'" size="small" effect="plain">
               {{ row.visibility === 'INTERNAL' ? '全员可读' : '私有' }}
             </el-tag>
           </template>
         </el-table-column>
-        <el-table-column prop="ownerName" label="创建人" width="104" show-overflow-tooltip>
+        <el-table-column prop="ownerName" label="创建人" width="110" show-overflow-tooltip>
           <template #default="{ row }">{{ row.ownerName || '—' }}</template>
         </el-table-column>
-        <el-table-column prop="docCount" label="文档数" width="70" />
-        <el-table-column prop="createdAt" label="创建时间" min-width="145" />
-        <el-table-column label="操作" width="216" fixed="right">
+        <el-table-column prop="docCount" label="文档数" width="84">
+          <template #default="{ row }">
+            <span class="doc-count-num">{{ row.docCount ?? 0 }}</span>
+          </template>
+        </el-table-column>
+        <el-table-column label="创建时间" min-width="150">
+          <template #default="{ row }">{{ formatTime(row.createdAt) }}</template>
+        </el-table-column>
+        <el-table-column label="操作" width="218" fixed="right">
           <template #default="{ row }">
             <div class="kb-row-actions" :data-kb-id="String(row.id)">
               <el-button link type="primary" size="small" class="btn-kb-detail" @click="openDetail(row)">
@@ -330,8 +281,7 @@ onMounted(load)
       />
 
       <p class="perm-note">
-        列表只包含你有权访问的知识库。「更多」中的授权、编辑、删除需要该库的管理权限。
-        按钮只是界面提示，后端仍会逐次校验。
+        仅有管理权限的知识库可在「更多」中授权、编辑或删除。
       </p>
     </div>
 
@@ -350,19 +300,36 @@ onMounted(load)
 .toolbar {
   display: flex;
   align-items: center;
-  gap: 8px;
-  margin-bottom: 12px;
+  gap: 10px 14px;
+  margin-bottom: 10px;
   flex-wrap: wrap;
+}
+
+.title-group {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.toolbar-filters {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.toolbar-filters > .el-button + .el-button {
+  margin-left: 0;
 }
 
 .title {
   margin: 0;
   color: var(--ink);
   font-family: var(--font-ui);
-  font-size: 28px;
+  font-size: 24px;
   font-weight: 600;
   line-height: 1.25;
-  letter-spacing: -0.01em;
+  letter-spacing: -0.02em;
 }
 
 .spacer {
@@ -370,43 +337,54 @@ onMounted(load)
 }
 
 .page-lede {
-  max-width: 66ch;
+  max-width: 65ch;
   margin: 0 0 18px;
   color: var(--ink-3);
-  font-size: 13px;
-  line-height: 1.8;
+  font-size: 13.5px;
+  line-height: 1.75;
 }
 
 .pager {
   margin: 0;
-  padding: 13px 16px;
+  padding: 14px 18px;
   border-top: 1px solid var(--line-soft);
   justify-content: flex-end;
 }
 
 .perm-note {
   margin: 0;
-  padding: 11px 16px;
+  padding: 12px 18px;
   border-top: 1px solid var(--line-soft);
   background: var(--paper-soft);
   color: var(--ink-3);
-  font-size: 12px;
-  line-height: 1.8;
+  font-size: 13px;
+  line-height: 1.75;
 }
 
-.perm-note b {
-  color: var(--ink-2);
-  font-weight: 600;
+.kb-name-copy {
+  min-width: 0;
+  flex: 1;
 }
 
 .kb-name {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
   color: var(--ink);
-  font-weight: 500;
+  font-weight: 600;
 }
 
-.id-cell {
-  color: var(--ink-3);
-  font-size: 11px;
+.kb-mobile-meta {
+  display: none;
+}
+
+.doc-count-num {
+  font-family: var(--font-ui);
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
+  color: var(--ink);
+  font-weight: 500;
 }
 
 .kb-row-actions {
@@ -459,8 +437,10 @@ onMounted(load)
 }
 
 .mono {
+  color: var(--ink-3);
   font-family: var(--font-mono);
-  font-size: 11px;
+  font-size: 12.5px;
+  white-space: nowrap;
 }
 
 @media (max-width: 640px) {
@@ -474,21 +454,32 @@ onMounted(load)
   }
 
   .title {
-    font-size: 26px;
+    font-size: 22px;
   }
 
-  .toolbar .el-input,
-  .toolbar .el-select {
+  .toolbar-filters {
+    width: 100%;
+  }
+
+  .toolbar-filters .el-input,
+  .toolbar-filters .el-select {
     width: 100% !important;
   }
 
-  .toolbar .btn-create-kb {
+  .toolbar-filters .btn-create-kb {
     width: 100%;
   }
 
   .pager {
     justify-content: flex-start;
     overflow-x: auto;
+  }
+
+  .kb-mobile-meta {
+    display: flex;
+    gap: 4px;
+    margin-top: 2px;
+    font-size: 12px;
   }
 }
 </style>

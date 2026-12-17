@@ -1,40 +1,94 @@
 <script setup>
-import { computed, onMounted, ref } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
+import { useRouter } from 'vue-router'
 import { kbApi, chatApi } from '@/api'
 import { useUserStore } from '@/stores/user'
 
 /**
- * 业务首页（2026-10-24 由「概览自检页」改造而来）。
+ * 业务首页。
  *
- * 这一页只做员工真正用得上的三件事：
- *   1. 一行欢迎语（名字 + 角色 + 今天日期）；
- *   2. 能直接开始提问的入口；
- *   3. 我的知识空间（可访问库 / 历史会话 / 平台模型说明）与最近的知识库。
- *
- * 数据全部来自对当前登录人已经做过权限过滤的只读接口，不暴露任何管理数据。
- * 个人内容与最近清单使用相同的白色工作表面，快捷入口保持紧凑。
+ * 这一页只做员工真正用得上的事：
+ *   1. 简洁问候与快捷入口；
+ *   2. 可选知识库范围的聚焦提问工作台；
+ *   3. 最近的知识库（看文档 / 问此库）与我的知识空间统计。
  */
 const user = useUserStore()
+const router = useRouter()
 
-const today = (() => {
-  const d = new Date()
-  const week = ['日', '一', '二', '三', '四', '五', '六'][d.getDay()]
-  return `${d.getFullYear()} 年 ${d.getMonth() + 1} 月 ${d.getDate()} 日 · 星期${week}`
-})()
-
+const kbLoading = ref(true)
 const kbTotal = ref(null)
 const kbRecent = ref([])
 const sessionTotal = ref(null)
+const quickQuestion = ref('')
+const selectedKbId = ref('')
+const askInputRef = ref()
 
-const displayRoles = computed(() =>
-  (user.roles || []).map((r) => (r === 'KB_ADMIN' ? '知识库管理员' : r)).join('、') || '普通用户',
-)
+const SAMPLE_PROMPTS = [
+  { text: '公司的年假怎么休？', icon: 'Calendar' },
+  { text: '报销流程怎么走？', icon: 'Tickets' },
+  { text: '新人入职需要准备哪些材料？', icon: 'UserFilled' },
+]
+
+const greeting = computed(() => {
+  const hour = new Date().getHours()
+  if (hour < 6) return '凌晨好'
+  if (hour < 12) return '上午好'
+  if (hour < 14) return '中午好'
+  if (hour < 18) return '下午好'
+  return '晚上好'
+})
+
+const maxRecentDocCount = computed(() => {
+  const counts = kbRecent.value.map((item) => Number(item.docCount || 0))
+  return Math.max(1, ...counts)
+})
+
+function docRatio(row) {
+  const count = Number(row?.docCount || 0)
+  if (count <= 0) return '8%'
+  return `${Math.max(14, Math.round((count / maxRecentDocCount.value) * 100))}%`
+}
 
 function visibilityLabel(row) {
   return row.visibility === 'INTERNAL' ? '全员可读' : '私有'
 }
 
+function askQuery(qText, explicitKbId) {
+  const query = {}
+  if (qText) query.q = qText
+  const scopeId = explicitKbId !== undefined ? explicitKbId : selectedKbId.value
+  if (scopeId) query.kbId = String(scopeId)
+  return Object.keys(query).length ? { path: '/chat', query } : '/chat'
+}
+
+function submitQuickAsk() {
+  router.push(askQuery(quickQuestion.value.trim()))
+}
+
+function askPreset(prompt) {
+  router.push(askQuery(prompt))
+}
+
+let pendingSlashFocus = false
+
+function onShortcutKeydown(event) {
+  if (event.key !== '/' || event.ctrlKey || event.metaKey || event.altKey) return
+  const target = event.target
+  const tag = target?.tagName
+  if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || target?.isContentEditable) return
+  event.preventDefault()
+  pendingSlashFocus = true
+}
+
+function onShortcutKeyup(event) {
+  if (!pendingSlashFocus || event.key !== '/') return
+  pendingSlashFocus = false
+  askInputRef.value?.focus()
+}
+
 onMounted(async () => {
+  window.addEventListener('keydown', onShortcutKeydown)
+  window.addEventListener('keyup', onShortcutKeyup)
   // 首页的数据是“锦上添花”，任何一块拿不到都不该把首页打成错误页。
   try {
     const kbs = await kbApi.page({ pageNum: 1, pageSize: 5 })
@@ -42,6 +96,8 @@ onMounted(async () => {
     kbRecent.value = (kbs?.list || []).slice(0, 4)
   } catch {
     kbTotal.value = null
+  } finally {
+    kbLoading.value = false
   }
   try {
     const sessions = await chatApi.sessions({ pageNum: 1, pageSize: 5 })
@@ -50,120 +106,169 @@ onMounted(async () => {
     sessionTotal.value = null
   }
 })
+
+onBeforeUnmount(() => {
+  window.removeEventListener('keydown', onShortcutKeydown)
+  window.removeEventListener('keyup', onShortcutKeyup)
+})
 </script>
 
 <template>
   <div class="home">
     <header class="home-hero">
       <div class="hero-copy">
-        <h1>你好，{{ user.displayName || user.username }}</h1>
-        <p>
-          制度、手册和项目资料都在这里。可以直接提问，也可以按知识库浏览文档；
-          你能看到的范围，由部门与授权决定。
-        </p>
+        <h1>{{ greeting }}，{{ user.displayName || user.username }}</h1>
+        <p>制度、手册与项目资料统一沉淀，按部门及角色授权检索。</p>
       </div>
-      <div class="hero-meta">
-        <span class="hero-date">{{ today }}</span>
-        <span class="hero-role">{{ displayRoles }}</span>
+      <div class="hero-actions">
+        <router-link to="/kb" class="hero-link">浏览知识库</router-link>
+        <router-link to="/docs" class="hero-link">查看文档</router-link>
       </div>
     </header>
 
-    <section class="ask-band">
-      <div class="ask-copy">
-        <h2>从一句问题开始</h2>
-        <p>例如「年假有几天」「报销流程怎么走」，回答会附上出处。</p>
+    <section class="ask-studio" :class="{ 'has-input': Boolean(quickQuestion.trim()) }">
+      <div class="ask-head">
+        <div class="ask-copy">
+          <h2>从一句问题开始</h2>
+        </div>
       </div>
-      <router-link to="/chat" class="ask-action">
-        去提问
-        <el-icon><ArrowRight /></el-icon>
-      </router-link>
+
+      <form class="ask-form" @submit.prevent="submitQuickAsk">
+        <el-input
+          ref="askInputRef"
+          v-model="quickQuestion"
+          class="ask-input"
+          size="large"
+          placeholder="输入你想查找的制度、流程或项目问题…"
+          prefix-icon="Search"
+          clearable
+        />
+        <el-button type="primary" size="large" native-type="submit" class="ask-action">
+          <span>{{ quickQuestion.trim() ? '立即提问' : '进入问答' }}</span>
+          <el-icon aria-hidden="true"><ArrowRight /></el-icon>
+        </el-button>
+      </form>
+
+      <div class="ask-bottom">
+        <div v-if="kbRecent.length" class="ask-scope" role="group" aria-label="限定提问知识库范围">
+          <span class="ask-bar-label">范围：</span>
+          <button
+            type="button"
+            class="scope-pill"
+            :class="{ 'is-active': !selectedKbId }"
+            @click="selectedKbId = ''"
+          >
+            全部可见库
+          </button>
+          <button
+            v-for="kb in kbRecent.slice(0, 3)"
+            :key="kb.id"
+            type="button"
+            class="scope-pill"
+            :class="{ 'is-active': selectedKbId === String(kb.id) }"
+            @click="selectedKbId = String(kb.id)"
+          >
+            {{ kb.name }}
+          </button>
+        </div>
+
+        <div class="ask-presets">
+          <span class="ask-bar-label">试试这样问：</span>
+          <button
+            v-for="prompt in SAMPLE_PROMPTS"
+            :key="prompt.text"
+            type="button"
+            class="preset-chip"
+            @click="askPreset(prompt.text)"
+          >
+            {{ prompt.text }}
+          </button>
+        </div>
+      </div>
     </section>
 
-    <div class="home-grid">
-      <section class="ledger">
-        <div class="section-head">
-          <h2>我的知识空间</h2>
-          <span class="section-note">只统计你有权访问的内容</span>
-        </div>
-
-        <router-link to="/kb" class="ledger-row">
-          <span class="ledger-label">可访问知识库</span>
-          <span class="ledger-value">{{ kbTotal === null ? '—' : kbTotal }}<small>个</small></span>
-          <el-icon class="ledger-arrow"><ArrowRight /></el-icon>
-        </router-link>
-        <router-link to="/chat" class="ledger-row">
-          <span class="ledger-label">我的历史会话</span>
-          <span class="ledger-value">{{ sessionTotal === null ? '—' : sessionTotal }}<small>个</small></span>
-          <el-icon class="ledger-arrow"><ArrowRight /></el-icon>
-        </router-link>
-        <div class="ledger-row">
-          <span class="ledger-label">平台聊天模型</span>
-          <span class="ledger-value ledger-state">管理员统一维护</span>
-        </div>
-      </section>
-
+    <div class="workspace-grid">
       <section class="recent">
         <div class="section-head">
           <h2>最近的知识库</h2>
-          <router-link to="/kb" class="section-link">全部</router-link>
+          <router-link to="/kb" class="section-link">
+            <span>全部知识库</span>
+            <el-icon aria-hidden="true"><ArrowRight /></el-icon>
+          </router-link>
         </div>
 
-        <ul v-if="kbRecent.length" class="recent-list">
-          <li v-for="kb in kbRecent" :key="kb.id">
-            <router-link :to="{ name: 'docs', query: { kbId: String(kb.id) } }" class="recent-item">
-              <span class="recent-name">{{ kb.name }}</span>
-              <span class="recent-meta">
-                {{ visibilityLabel(kb) }}
-                <i aria-hidden="true">·</i>
-                {{ kb.docCount || 0 }} 篇
-                <i aria-hidden="true">·</i>
-                {{ kb.ownerName || '—' }}
-              </span>
-              <el-icon class="recent-arrow"><ArrowRight /></el-icon>
-            </router-link>
-          </li>
-        </ul>
-        <p v-else class="recent-empty">
-          还没有可访问的知识库。管理员可以在「知识库」页新建，或给你授权。
-        </p>
+        <el-skeleton v-if="kbLoading" :rows="3" animated class="recent-skeleton" />
+
+        <template v-else-if="kbRecent.length">
+          <ul class="recent-list">
+            <li v-for="kb in kbRecent" :key="kb.id" class="recent-item">
+              <router-link :to="{ name: 'docs', query: { kbId: String(kb.id) } }" class="recent-hit">
+                <div class="recent-top">
+                  <span class="recent-name">{{ kb.name }}</span>
+                </div>
+                <div class="recent-meta">
+                  <span>{{ kb.docCount || 0 }} 篇文档</span>
+                  <i aria-hidden="true">·</i>
+                  <span>{{ visibilityLabel(kb) }}</span>
+                  <i aria-hidden="true">·</i>
+                  <span>创建人 {{ kb.ownerName || '—' }}</span>
+                </div>
+                <span class="recent-bar" aria-hidden="true">
+                  <span class="recent-bar-fill" :style="{ width: docRatio(kb) }" />
+                </span>
+              </router-link>
+
+              <div class="recent-actions">
+                <router-link :to="{ name: 'docs', query: { kbId: String(kb.id) } }" class="recent-btn">
+                  看文档
+                </router-link>
+                <router-link :to="askQuery('', String(kb.id))" class="recent-btn is-ask">
+                  <span>问此库</span>
+                  <el-icon aria-hidden="true"><ArrowRight /></el-icon>
+                </router-link>
+              </div>
+            </li>
+          </ul>
+
+          <router-link v-if="kbRecent.length < 3" to="/kb" class="recent-more">
+            <span>共有 {{ kbTotal ?? kbRecent.length }} 个可访问知识库，前往管理与上传文档</span>
+            <el-icon aria-hidden="true"><ArrowRight /></el-icon>
+          </router-link>
+        </template>
+        <div v-else class="recent-empty">
+          <p>暂无可访问的知识库。</p>
+          <router-link to="/kb" class="empty-cta">前往知识库页</router-link>
+        </div>
+      </section>
+
+      <section class="ledger">
+        <div class="section-head">
+          <h2>我的知识空间</h2>
+        </div>
+
+        <div class="metric-pair">
+          <router-link to="/kb" class="metric-tile">
+            <div class="ledger-value">{{ kbTotal === null ? '—' : kbTotal }}<small>个</small></div>
+            <div class="metric-label">可访问知识库</div>
+          </router-link>
+
+          <router-link to="/chat" class="metric-tile">
+            <div class="ledger-value">{{ sessionTotal === null ? '—' : sessionTotal }}<small>个</small></div>
+            <div class="metric-label">历史会话</div>
+          </router-link>
+        </div>
+
+        <div class="space-service">
+          <div class="service-head">
+            <span class="service-title">平台问答服务</span>
+            <span class="ledger-state">管理员统一配置</span>
+          </div>
+          <p class="service-desc">
+            全员共用平台对话与向量模型，检索范围随账号权限自动生效。
+          </p>
+        </div>
       </section>
     </div>
-
-    <section class="quick">
-      <div class="section-head">
-        <h2>常用入口</h2>
-      </div>
-      <div class="quick-row">
-        <router-link to="/docs" class="quick-item">
-          <el-icon><Document /></el-icon>
-          <span>
-            <strong>文档</strong>
-            <small>浏览、预览与下载</small>
-          </span>
-        </router-link>
-        <router-link to="/kb" class="quick-item">
-          <el-icon><Collection /></el-icon>
-          <span>
-            <strong>知识库</strong>
-            <small>建库、传文档、授权</small>
-          </span>
-        </router-link>
-        <router-link to="/stats" class="quick-item">
-          <el-icon><DataLine /></el-icon>
-          <span>
-            <strong>统计看板</strong>
-            <small>使用量与文档覆盖</small>
-          </span>
-        </router-link>
-        <router-link v-if="user.isAdmin" to="/system-status" class="quick-item">
-          <el-icon><Monitor /></el-icon>
-          <span>
-            <strong>系统自检</strong>
-            <small>连通性与能力清单</small>
-          </span>
-        </router-link>
-      </div>
-    </section>
   </div>
 </template>
 
@@ -171,7 +276,7 @@ onMounted(async () => {
 .home {
   display: flex;
   flex-direction: column;
-  gap: 0;
+  gap: 14px;
 }
 
 /* ------------------------------------------------------------------ */
@@ -182,185 +287,236 @@ onMounted(async () => {
   display: flex;
   align-items: flex-end;
   justify-content: space-between;
-  gap: 32px;
-  padding-bottom: 4px;
+  gap: 18px;
 }
 
 .hero-copy h1 {
   margin: 0;
   color: var(--ink);
-  font-family: var(--font-display);
-  font-size: 32px;
+  font-size: 26px;
   font-weight: 600;
-  line-height: 1.24;
-  letter-spacing: -0.015em;
+  line-height: 1.25;
+  letter-spacing: -0.025em;
 }
 
 .hero-copy p {
-  max-width: 56ch;
-  margin: 12px 0 0;
-  color: var(--ink-2);
+  max-width: 65ch;
+  margin: 6px 0 0;
+  color: var(--ink-3);
   font-size: 14px;
-  line-height: 1.9;
+  line-height: 1.6;
 }
 
-.hero-meta {
+.hero-actions {
   display: flex;
-  flex-direction: column;
-  align-items: flex-end;
+  align-items: center;
+  gap: 18px;
   flex: none;
-  gap: 5px;
-  padding-bottom: 4px;
-  text-align: right;
 }
 
-.hero-date {
+.hero-link {
   color: var(--ink-2);
-  font-family: var(--font-display);
-  font-size: 14px;
+  font-size: 13.5px;
   font-weight: 500;
+  text-underline-offset: 4px;
+  transition: color 0.15s ease;
 }
 
-.hero-role {
-  color: var(--ink-3);
-  font-size: 11px;
-  letter-spacing: 0.04em;
-}
-
-/* ------------------------------------------------------------------ */
-/* 模型配置提示 */
-/* ------------------------------------------------------------------ */
-
-.notice {
-  display: flex;
-  align-items: center;
-  gap: 12px;
-  margin-top: 20px;
-  padding: 13px 16px;
-  border: 1px solid var(--line);
-  border-radius: var(--radius-surface);
-  background: var(--surface);
-  transition: border-color 0.16s ease, background-color 0.16s ease;
-}
-
-.notice:hover {
-  border-color: var(--line-strong);
-  background: var(--surface-strong);
-}
-
-.notice-mark {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  flex: none;
-  width: 20px;
-  height: 20px;
-  color: var(--gold);
-  font-size: 18px;
-}
-
-.notice-text {
-  display: flex;
-  flex-direction: column;
-  min-width: 0;
-  gap: 1px;
-}
-
-.notice-text strong {
-  color: var(--ink);
-  font-size: 13px;
-  font-weight: 600;
-}
-
-.notice-text small {
-  color: var(--ink-3);
-  font-size: 12px;
-}
-
-.notice-action {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  margin-left: auto;
-  flex: none;
+.hero-link:hover {
   color: var(--pine);
-  font-size: 12px;
-  font-weight: 500;
+  text-decoration: underline;
 }
 
 /* ------------------------------------------------------------------ */
-/* 提问入口                                                           */
+/* 提问工作台                                                          */
 /* ------------------------------------------------------------------ */
 
-.ask-band {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 32px;
-  margin-top: 24px;
-  padding: 26px 28px;
-  border: 1px solid #d6e7dd;
-  border-radius: var(--radius-surface);
+.ask-studio {
+  padding: 20px 22px 16px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-lg);
   background: var(--surface);
+  box-shadow: var(--shadow-card);
+  transition: border-color 0.18s ease;
+}
+
+.ask-studio:focus-within,
+.ask-studio.has-input {
+  border-color: var(--line-strong);
+}
+
+.ask-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 16px;
+}
+
+.ask-copy {
+  min-width: 0;
 }
 
 .ask-copy h2 {
   margin: 0;
   color: var(--ink);
-  font-family: var(--font-display);
-  font-size: 22px;
+  font-size: 17px;
   font-weight: 600;
-  line-height: 1.4;
+  line-height: 1.35;
 }
 
 .ask-copy p {
-  margin: 5px 0 0;
+  margin: 4px 0 0;
   color: var(--ink-3);
-  font-size: 13px;
-  line-height: 1.7;
+  font-size: 13.5px;
+  line-height: 1.55;
+}
+
+.ask-form {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 12px;
+  padding: 4px 4px 4px 8px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  background: var(--paper-soft);
+  transition: border-color 0.18s ease, background-color 0.18s ease, box-shadow 0.18s var(--ease-out-expo);
+}
+
+.ask-form:focus-within {
+  border-color: var(--pine);
+  background: var(--surface);
+  box-shadow: 0 0 0 3px var(--pine-glow);
+}
+
+.ask-input {
+  flex: 1;
+  min-width: 0;
+}
+
+.ask-input :deep(.el-input__wrapper) {
+  min-height: 40px;
+  padding: 0 8px;
+  background: transparent;
+  box-shadow: none !important;
 }
 
 .ask-action {
   display: inline-flex;
   align-items: center;
-  gap: 7px;
+  gap: 6px;
   flex: none;
   height: 40px;
   padding: 0 18px;
-  border: 1px solid var(--pine);
   border-radius: var(--radius);
-  background: var(--pine);
-  color: #ffffff;
+  font-weight: 600;
+}
+
+.ask-action:not(.is-disabled):hover .el-icon {
+  transform: translateX(2px);
+}
+
+.ask-action .el-icon {
+  transition: transform 0.16s var(--ease-out-expo);
+}
+
+.ask-bottom {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 10px 20px;
+  margin-top: 14px;
+  padding-top: 12px;
+  border-top: 1px solid var(--line-soft);
+}
+
+.ask-scope {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+
+.ask-presets {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px 14px;
+}
+
+.ask-bar-label {
+  color: var(--ink-3);
+  font-size: 13px;
+}
+
+.scope-pill {
+  max-width: 170px;
+  overflow: hidden;
+  padding: 4px 10px;
+  border: 1px solid transparent;
+  border-radius: var(--radius);
+  background: transparent;
+  color: var(--ink-3);
+  font: inherit;
   font-size: 13px;
   font-weight: 500;
-  letter-spacing: 0.02em;
-  transition: background-color 0.16s ease, border-color 0.16s ease;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: background-color 0.15s ease, color 0.15s ease, border-color 0.15s ease;
 }
 
-.ask-action:hover {
-  border-color: var(--pine-dark);
-  background: var(--pine-dark);
-  color: #ffffff;
+.scope-pill:hover {
+  background: var(--paper-soft);
+  color: var(--ink);
+}
+
+.scope-pill.is-active {
+  border-color: var(--pine-border);
+  background: var(--pine-soft);
+  color: var(--pine);
+  font-weight: 600;
+}
+
+.preset-chip {
+  padding: 2px 0;
+  border: 0;
+  background: transparent;
+  color: var(--ink-2);
+  font-family: inherit;
+  font-size: 13px;
+  text-underline-offset: 4px;
+  cursor: pointer;
+  transition: color 0.15s ease;
+}
+
+.preset-chip:hover {
+  color: var(--pine);
+  text-decoration: underline;
 }
 
 /* ------------------------------------------------------------------ */
-/* 个人内容与最近知识库 */
+/* 非对称双栏工作区                                                    */
 /* ------------------------------------------------------------------ */
 
-.home-grid {
+.workspace-grid {
   display: grid;
-  grid-template-columns: minmax(0, 0.9fr) minmax(0, 1.1fr);
-  gap: 24px;
-  margin-top: 24px;
+  grid-template-columns: minmax(0, 1.32fr) minmax(0, 0.88fr);
+  gap: 16px;
+  align-items: stretch;
 }
 
-.ledger,
-.recent {
+.recent,
+.ledger {
+  display: flex;
+  flex-direction: column;
   min-width: 0;
-  padding: 22px 24px;
+  padding: 20px 22px;
   border: 1px solid var(--line);
-  border-radius: var(--radius-surface);
+  border-radius: var(--radius-lg);
   background: var(--surface);
+  box-shadow: var(--shadow-card);
 }
 
 .section-head {
@@ -369,129 +525,87 @@ onMounted(async () => {
   justify-content: space-between;
   gap: 12px;
   flex-wrap: wrap;
-  padding-bottom: 14px;
+  padding-bottom: 12px;
   border-bottom: 1px solid var(--line);
 }
 
 .section-head h2 {
   margin: 0;
   color: var(--ink);
-  font-family: var(--font-display);
-  font-size: 18px;
+  font-size: 16px;
   font-weight: 600;
-  letter-spacing: 0.01em;
+  letter-spacing: -0.005em;
 }
 
 .section-note {
   color: var(--ink-3);
-  font-size: 12px;
-  letter-spacing: 0.02em;
-}
-
-.section-link {
-  color: var(--pine);
-  font-size: 12px;
-  text-underline-offset: 3px;
-}
-
-.section-link:hover {
-  text-decoration: underline;
-}
-
-.ledger-row {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) auto 14px;
-  align-items: center;
-  gap: 14px;
-  padding: 16px 2px;
-  border-bottom: 1px solid var(--line-soft);
-  transition: color 0.16s ease;
-}
-
-.ledger-row:hover {
-  color: var(--pine);
-}
-
-.ledger-label {
-  color: var(--ink-2);
   font-size: 13px;
 }
 
-.ledger-value {
-  color: var(--ink);
-  font-family: var(--font-display);
-  font-size: 24px;
-  font-weight: 600;
-  font-variant-numeric: tabular-nums lining-nums;
-  line-height: 1;
-}
-
-.ledger-value small {
-  margin-left: 3px;
-  color: var(--ink-3);
-  font-family: var(--font-ui);
-  font-size: 12px;
-  font-weight: 400;
-}
-
-.ledger-state {
+.section-link {
   display: inline-flex;
   align-items: center;
-  gap: 7px;
-  font-family: var(--font-ui);
-  font-size: 12px;
+  gap: 4px;
+  color: var(--pine);
+  font-size: 13px;
   font-weight: 500;
+  transition: color 0.15s ease;
 }
 
-.ledger-state i {
-  width: 5px;
-  height: 5px;
-  border-radius: 50%;
-  background: var(--gold);
+.section-link:hover {
+  color: var(--pine-dark);
+  text-decoration: underline;
+  text-underline-offset: 4px;
 }
 
-.ledger-state.ready {
-  color: var(--pine);
-}
-
-.ledger-state.ready i {
-  background: var(--success);
-}
-
-.ledger-arrow {
-  color: var(--line-strong);
-  font-size: 12px;
-  transition: color 0.16s ease, transform 0.16s ease;
-}
-
-.ledger-row:hover .ledger-arrow {
-  color: var(--pine);
-  transform: translateX(2px);
+.recent-skeleton {
+  margin-top: 12px;
 }
 
 .recent-list {
+  display: flex;
+  flex-direction: column;
   margin: 0;
   padding: 0;
   list-style: none;
 }
 
 .recent-item {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) auto;
-  grid-template-areas:
-    'name arrow'
-    'meta arrow';
-  gap: 2px 12px;
-  padding: 13px 2px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 14px 4px;
   border-bottom: 1px solid var(--line-soft);
+  transition: background-color 0.14s ease;
+}
+
+.recent-item:last-child {
+  border-bottom: 0;
+}
+
+.recent-item:hover {
+  background: var(--paper-soft);
+}
+
+.recent-hit {
+  display: block;
+  flex: 1;
+  min-width: 0;
+}
+
+.recent-top {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
 }
 
 .recent-name {
-  grid-area: name;
   overflow: hidden;
   color: var(--ink);
-  font-size: 13px;
-  font-weight: 500;
+  font-size: 14px;
+  font-weight: 600;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
@@ -501,147 +615,256 @@ onMounted(async () => {
 }
 
 .recent-meta {
-  grid-area: meta;
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  margin-top: 3px;
   color: var(--ink-3);
-  font-size: 12px;
-  letter-spacing: 0.01em;
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
 }
 
 .recent-meta i {
-  margin: 0 5px;
+  margin: 0 6px;
   font-style: normal;
   color: var(--line-strong);
 }
 
-.recent-arrow {
-  grid-area: arrow;
-  align-self: center;
-  color: var(--line-strong);
-  font-size: 12px;
+.recent-bar {
+  display: block;
+  width: 140px;
+  max-width: 100%;
+  height: 3px;
+  margin-top: 7px;
+  border-radius: 2px;
+  background: var(--sunken);
+  overflow: hidden;
 }
 
-.recent-empty {
-  margin: 16px 0 0;
-  color: var(--ink-3);
-  font-size: 12px;
-  line-height: 1.8;
+.recent-bar-fill {
+  display: block;
+  height: 100%;
+  background: var(--pine);
+  opacity: 0.78;
+  transition: width 0.3s var(--ease-out-expo), opacity 0.16s ease;
 }
 
-/* ------------------------------------------------------------------ */
-/* 常用入口                                                           */
-/* ------------------------------------------------------------------ */
-
-.quick {
-  margin-top: 28px;
+.recent-item:hover .recent-bar-fill {
+  opacity: 1;
 }
 
-.quick-row {
-  display: grid;
-  grid-template-columns: repeat(4, minmax(0, 1fr));
-  gap: 0;
-  border-bottom: 1px solid var(--line-soft);
-}
-
-.quick-item {
-  display: flex;
-  align-items: flex-start;
-  gap: 10px;
-  padding: 16px 18px 16px 0;
-  border-right: 1px solid var(--line-soft);
-}
-
-.quick-item + .quick-item {
-  padding-left: 18px;
-}
-
-.quick-item:last-child {
-  border-right: 0;
-}
-
-.quick-item .el-icon {
+.recent-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 14px;
   flex: none;
-  margin-top: 2px;
-  color: var(--pine);
-  font-size: 18px;
 }
 
-.quick-item span {
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-  min-width: 0;
-}
-
-.quick-item strong {
-  color: var(--ink);
+.recent-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  color: var(--ink-3);
   font-size: 13px;
+  font-weight: 500;
+  white-space: nowrap;
+  transition: color 0.15s ease;
+}
+
+.recent-btn:hover {
+  color: var(--ink);
+  text-decoration: underline;
+  text-underline-offset: 4px;
+}
+
+.recent-btn.is-ask {
+  color: var(--pine);
   font-weight: 600;
 }
 
-.quick-item small {
-  color: var(--ink-3);
-  font-size: 12px;
-  line-height: 1.6;
+.recent-btn.is-ask:hover {
+  color: var(--pine-dark);
 }
 
-.quick-item:hover strong,
-.quick-item:hover .el-icon {
+.recent-more {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  margin-top: auto;
+  padding-top: 12px;
+  border-top: 1px solid var(--line-soft);
+  color: var(--ink-3);
+  font-size: 13px;
+  line-height: 1.5;
+  transition: color 0.16s ease;
+}
+
+.recent-more:hover {
   color: var(--pine);
+}
+
+.recent-more .el-icon {
+  flex: none;
+  transition: transform 0.16s var(--ease-out-expo);
+}
+
+.recent-more:hover .el-icon {
+  transform: translateX(3px);
+}
+
+.recent-empty {
+  margin-top: 14px;
+  padding: 16px;
+  border: 1px dashed var(--line-strong);
+  border-radius: var(--radius);
+  background: var(--paper-soft);
+  color: var(--ink-3);
+  font-size: 13.5px;
+  line-height: 1.7;
+}
+
+.recent-empty p {
+  margin: 0 0 8px;
+}
+
+.empty-cta {
+  color: var(--pine);
+  font-size: 13.5px;
+  font-weight: 600;
+}
+
+/* 右侧知识空间统计与服务口径（纯细线分割，无嵌套卡片） */
+.metric-pair {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  border-bottom: 1px solid var(--line-soft);
+}
+
+.metric-tile {
+  display: flex;
+  flex-direction: column;
+  padding: 18px 12px 18px 2px;
+  transition: background-color 0.15s ease;
+}
+
+.metric-tile + .metric-tile {
+  padding-left: 18px;
+  border-left: 1px solid var(--line-soft);
+}
+
+.metric-tile:hover .ledger-value {
+  color: var(--pine);
+}
+
+.ledger-value {
+  color: var(--ink);
+  font-size: 32px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums lining-nums;
+  letter-spacing: -0.025em;
+  line-height: 1;
+  transition: color 0.16s ease;
+}
+
+.ledger-value small {
+  margin-left: 4px;
+  color: var(--ink-3);
+  font-size: 13px;
+  font-weight: 400;
+  letter-spacing: 0;
+}
+
+.metric-label {
+  margin-top: 10px;
+  color: var(--ink);
+  font-size: 14px;
+  font-weight: 600;
+}
+
+.metric-sub {
+  margin-top: 3px;
+  color: var(--ink-3);
+  font-size: 13px;
+  line-height: 1.45;
+}
+
+.space-service {
+  margin-top: auto;
+  padding-top: 16px;
+}
+
+.service-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.service-title {
+  color: var(--ink);
+  font-size: 14px;
+  font-weight: 600;
+}
+
+.ledger-state {
+  color: var(--ink-3);
+  font-size: 13px;
+  font-weight: 500;
+}
+
+.service-desc {
+  margin: 6px 0 0;
+  color: var(--ink-3);
+  font-size: 13px;
+  line-height: 1.6;
 }
 
 /* ------------------------------------------------------------------ */
 /* 响应式                                                             */
 /* ------------------------------------------------------------------ */
 
-@media (max-width: 1080px) {
-  .home-grid {
+@media (max-width: 1140px) {
+  .workspace-grid {
     grid-template-columns: 1fr;
-    gap: 20px;
   }
 
-  .quick-row {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-  }
-
-  .quick-item:nth-child(2) {
-    border-right: 0;
-  }
-
-  .quick-item:nth-child(3),
-  .quick-item:nth-child(4) {
-    border-top: 1px solid var(--line-soft);
+  .space-service {
+    margin-top: 14px;
   }
 }
 
 @media (max-width: 700px) {
+  .home {
+    gap: 14px;
+  }
+
   .home-hero {
     flex-direction: column;
     align-items: flex-start;
-    gap: 16px;
+    gap: 10px;
   }
 
   .hero-copy h1 {
-    font-size: 28px;
+    font-size: 22px;
   }
 
-  .ledger,
-  .recent {
-    padding: 20px;
+  .hero-actions {
+    width: 100%;
+    flex-wrap: wrap;
   }
 
-  .hero-meta {
-    flex-direction: row;
-    align-items: baseline;
-    gap: 12px;
-    padding: 0;
-    text-align: left;
+  .ask-studio,
+  .recent,
+  .ledger {
+    padding: 16px;
   }
 
-  .ask-band {
+  .ask-form {
     flex-direction: column;
-    align-items: flex-start;
-    gap: 18px;
-    padding: 20px;
+    align-items: stretch;
+    padding: 8px;
   }
 
   .ask-action {
@@ -649,19 +872,23 @@ onMounted(async () => {
     justify-content: center;
   }
 
-  .quick-row {
+  .recent-item {
+    flex-direction: column;
+    align-items: stretch;
+  }
+
+  .recent-actions {
+    justify-content: flex-end;
+  }
+
+  .metric-pair {
     grid-template-columns: 1fr;
   }
 
-  .quick-item,
-  .quick-item + .quick-item {
-    padding: 13px 0;
-    border-right: 0;
+  .metric-tile + .metric-tile {
+    padding-left: 2px;
+    border-left: 0;
     border-top: 1px solid var(--line-soft);
-  }
-
-  .quick-item:first-child {
-    border-top: 0;
   }
 }
 </style>

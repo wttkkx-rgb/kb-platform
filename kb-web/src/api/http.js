@@ -142,7 +142,7 @@ http.interceptors.response.use(
  * 列表和详情同时失败时，用户不需要看两遍一模一样的红条。
  */
 let recentlyShown = ''
-function notifyError(message, traceId, code) {
+function notifyError(message, _traceId, code) {
   const key = `${code}|${message}`
   if (key === recentlyShown) return
   recentlyShown = key
@@ -150,8 +150,7 @@ function notifyError(message, traceId, code) {
     recentlyShown = ''
   }, 2000)
 
-  const suffix = traceId ? `（traceId ${traceId}）` : ''
-  ElMessage.error(`${message}${suffix}`)
+  ElMessage.error(message)
 }
 
 export default http

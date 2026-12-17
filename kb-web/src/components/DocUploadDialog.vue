@@ -21,6 +21,7 @@ const props = defineProps({
   modelValue: { type: Boolean, default: false },
   kbId: { type: String, default: '' },
   kbName: { type: String, default: '' },
+  kbs: { type: Array, default: () => [] },
 })
 const emit = defineEmits(['update:modelValue', 'uploaded'])
 
@@ -28,6 +29,7 @@ const emit = defineEmits(['update:modelValue', 'uploaded'])
 const MAX_MB = 50
 const ALLOWED = ['pdf', 'docx', 'md', 'markdown', 'txt']
 
+const selectedKbId = ref('')
 const fileList = ref([])
 const title = ref('')
 const tags = ref('')
@@ -35,11 +37,13 @@ const uploading = ref(false)
 /** uid -> 0..100 */
 const progress = ref({})
 
-/**
- * 只有单选时才有意义：批量上传时后端给每个文档取各自的文件名当标题，
- * 硬塞同一个 title 会造出一串同名文档，列表上完全分不清谁是谁。
- */
+const isMulti = computed(() => fileList.value.length > 1)
 const single = computed(() => fileList.value.length === 1)
+const activeKbId = computed(() => selectedKbId.value || props.kbId)
+const activeKbName = computed(() => {
+  const hit = (props.kbs || []).find((k) => String(k.id) === String(activeKbId.value))
+  return hit?.name || props.kbName || ''
+})
 
 function extOf(name) {
   const i = name.lastIndexOf('.')
@@ -114,6 +118,7 @@ function onRemove(file) {
 }
 
 function reset() {
+  selectedKbId.value = props.kbId || (props.kbs?.length === 1 ? String(props.kbs[0].id) : '')
   fileList.value = []
   title.value = ''
   tags.value = ''
@@ -129,6 +134,10 @@ watch(
 )
 
 async function startUpload() {
+  if (!activeKbId.value) {
+    ElMessage.warning('请先选择目标知识库')
+    return
+  }
   const items = [...fileList.value]
   if (!items.length) {
     ElMessage.warning('请先选择文件')
@@ -147,7 +156,7 @@ async function startUpload() {
     }
 
     const fd = new FormData()
-    fd.append('kbId', props.kbId)
+    fd.append('kbId', activeKbId.value)
     fd.append('file', it.raw)
     if (single.value && title.value.trim()) fd.append('title', title.value.trim())
     if (tags.value.trim()) fd.append('tags', tags.value.trim())
@@ -244,9 +253,20 @@ async function startUpload() {
     :show-close="!uploading"
     @update:model-value="(v) => emit('update:modelValue', v)"
   >
-    <p class="target">
-      目标知识库：<b>{{ kbName || kbId || '（未选择）' }}</b>
-    </p>
+    <div class="target">
+      <span class="target-label">目标知识库：</span>
+      <el-select
+        v-if="kbs && kbs.length > 0 && !kbId"
+        v-model="selectedKbId"
+        class="upload-kb-select"
+        placeholder="请选择有编辑权限的知识库"
+        :disabled="uploading"
+        style="width: 280px"
+      >
+        <el-option v-for="k in kbs" :key="k.id" :label="k.name" :value="String(k.id)" />
+      </el-select>
+      <b v-else>{{ activeKbName || activeKbId || '（未选择）' }}</b>
+    </div>
 
     <el-upload
       drag
@@ -312,8 +332,8 @@ async function startUpload() {
         <el-input
           v-model="title"
           class="upload-title"
-          :disabled="!single"
-          :placeholder="single ? '留空则用文件名' : '批量上传时各自取文件名'"
+          :disabled="isMulti"
+          :placeholder="isMulti ? '批量上传时各自取文件名' : '留空则用文件名'"
           maxlength="200"
           show-word-limit
         />
@@ -322,15 +342,14 @@ async function startUpload() {
         <el-input
           v-model="tags"
           class="upload-tags"
-          placeholder="逗号分隔，可留空（原样落库，不做切分）"
+          placeholder="多个标签用逗号分隔，可留空"
           maxlength="200"
         />
       </el-form-item>
     </el-form>
 
     <p class="muted foot">
-      上传成功只代表文件<b>已收下</b>，解析与切片是异步的：列表状态会从「解析中」变为「已就绪」，
-      这里会自动刷新。若投递失败，那条记录会被撤回，重新上传即可。
+      上传成功后系统会自动完成解析与切片，列表状态将由「解析中」自动刷新为「已就绪」。
     </p>
 
     <template #footer>
@@ -339,7 +358,7 @@ async function startUpload() {
         type="primary"
         class="btn-do-upload"
         :loading="uploading"
-        :disabled="!kbId || !fileList.length"
+        :disabled="!activeKbId || !fileList.length"
         @click="startUpload"
       >
         开始上传
@@ -350,8 +369,16 @@ async function startUpload() {
 
 <style scoped>
 .target {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
   margin: 0 0 12px;
   font-size: 13px;
+}
+
+.target-label {
+  color: var(--ink-2);
 }
 
 .picked-inside {
@@ -371,14 +398,25 @@ async function startUpload() {
   font-weight: 500;
   color: var(--pine);
   background: var(--pine-soft);
-  border: 1px dashed var(--pine);
+  border: 1px dashed var(--pine-border);
   border-radius: var(--radius);
   cursor: pointer;
   user-select: none;
+  transition: border-color 0.16s ease, background-color 0.16s ease, transform 0.16s var(--ease-out-expo);
+}
+
+.picked-hint:hover {
+  border-color: var(--pine);
+  transform: translateY(-1px);
+}
+
+.picked-hint:hover .hint-icon {
+  transform: scale(1.12);
 }
 
 .hint-icon {
   font-size: 16px;
+  transition: transform 0.16s var(--ease-out-expo);
 }
 
 .file-icon {
@@ -387,11 +425,19 @@ async function startUpload() {
 }
 
 .picked-item {
-  padding: 6px 8px;
-  border: 1px solid var(--line-soft);
+  padding: 8px 10px;
+  border: 1px solid var(--line);
   border-radius: var(--radius);
-  margin-bottom: 6px;
+  margin-bottom: 8px;
   background: var(--surface-strong);
+  box-shadow: var(--shadow-xs);
+  transition: border-color 0.15s ease, box-shadow 0.16s ease, transform 0.16s var(--ease-out-expo);
+}
+
+.picked-item:hover {
+  border-color: var(--pine-border);
+  box-shadow: var(--shadow-card);
+  transform: translateY(-1px);
 }
 
 .picked-head {

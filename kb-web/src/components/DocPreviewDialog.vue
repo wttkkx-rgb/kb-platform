@@ -368,7 +368,11 @@ function openPdf() {
   align-items: center;
   gap: 10px;
   flex-wrap: wrap;
-  margin-bottom: 10px;
+  margin-bottom: 12px;
+  padding: 8px 12px;
+  border: 1px solid var(--line-soft);
+  border-radius: var(--radius);
+  background: var(--paper-soft);
   min-height: 24px;
 }
 
@@ -459,9 +463,9 @@ function openPdf() {
 .preview-markdown :deep(blockquote) {
   margin: 12px 0;
   padding: 10px 14px;
-  border: 1px solid var(--line-soft);
+  border: 1px solid var(--pine-border);
   border-radius: var(--radius);
-  background: var(--paper-soft);
+  background: var(--pine-soft);
   color: var(--ink-2);
 }
 

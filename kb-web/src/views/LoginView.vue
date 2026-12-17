@@ -1,5 +1,5 @@
 <script setup>
-import { reactive, ref } from 'vue'
+import { computed, onBeforeUnmount, reactive, ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { ElMessage } from 'element-plus'
 import { useUserStore } from '@/stores/user'
@@ -12,6 +12,46 @@ const demoMode = import.meta.env.VITE_DEMO_MODE === 'true'
 const formRef = ref()
 const form = reactive({ username: '', password: '' })
 const failReason = ref('')
+const activeDemo = ref('')
+const justFilled = ref(false)
+let fillTimer = null
+
+const WORKSPACE_PILLARS = [
+  {
+    title: '按部门与角色隔离可见范围',
+    detail: '公开库全员可读，私有库严格限定授权成员，未授权资料不参与检索。',
+  },
+  {
+    title: '结论附带来源与原文核对',
+    detail: '支持按引用跳转原文段落与下载源文件，依据不足时明确提示。',
+  },
+  {
+    title: '统一管理问答模型接入',
+    detail: '管理员维护平台对话模型配置，员工无需单独设置密钥即可直接提问。',
+  },
+]
+
+const DEMO_ACCOUNTS = [
+  {
+    username: 'admin',
+    label: '管理员',
+    roleHint: '全权限 · 系统管理与模型设置',
+  },
+  {
+    username: 'zhangsan',
+    label: '技术部',
+    roleHint: '技术部员工 · 部门与公开库',
+  },
+  {
+    username: 'lisi',
+    label: '人资部',
+    roleHint: '人资部员工 · 制度与公开库',
+  },
+]
+
+const activeAccountInfo = computed(() =>
+  DEMO_ACCOUNTS.find((item) => item.username === activeDemo.value) || null,
+)
 
 const rules = {
   username: [{ required: true, message: '请输入账号', trigger: 'blur' }],
@@ -29,6 +69,26 @@ function loginDestination() {
     || (target.meta.adminOnly && !user.isAdmin)) return '/'
   return target.fullPath
 }
+
+function fillDemo(username, password) {
+  form.username = username
+  form.password = password
+  activeDemo.value = username
+  failReason.value = ''
+  formRef.value?.clearValidate()
+  justFilled.value = false
+  if (fillTimer) clearTimeout(fillTimer)
+  requestAnimationFrame(() => {
+    justFilled.value = true
+    fillTimer = setTimeout(() => {
+      justFilled.value = false
+    }, 650)
+  })
+}
+
+onBeforeUnmount(() => {
+  if (fillTimer) clearTimeout(fillTimer)
+})
 
 async function onSubmit() {
   // validate() 失败时 reject 的是字段校验结果对象（不是 Error），统一压成 false
@@ -50,50 +110,48 @@ async function onSubmit() {
 
 <template>
   <div class="login-page">
-    <aside class="login-aside">
-      <div class="aside-brand">
-        <span class="brand-mark" aria-hidden="true">知</span>
-        <div>
-          <strong>企业知识库</strong>
-          <small>{{ demoMode ? '项目演示' : '内部知识工作台' }}</small>
+    <div class="login-shell">
+      <aside class="login-showcase">
+        <div class="brand-lockup">
+          <span class="brand-gem" aria-hidden="true">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M4 19.5v-15A2.5 2.5 0 0 1 6.5 2H20v20H6.5a2.5 2.5 0 0 1 0-5H20" />
+              <path d="M9 7.5h6M9 11.5h4" />
+            </svg>
+          </span>
+          <div class="brand-text">
+            <strong>企业知识库</strong>
+            <small>{{ demoMode ? '项目演示空间' : '智能知识协作空间' }}</small>
+          </div>
         </div>
-      </div>
 
-      <div class="aside-main">
-        <h1 v-if="demoMode">用示例资料提问，<br />查看回答与出处。</h1>
-        <h1 v-else>把公司知道的事，<br />放在找得到的地方。</h1>
-        <p v-if="demoMode">
-          使用示例资料体验知识库问答，点击引用核对原文，也可以预览和下载资料。
+        <div class="showcase-intro">
+          <h1 v-if="demoMode">用示例资料提问，查看回答与出处。</h1>
+          <h1 v-else>把公司知道的事，放进找得到的空间。</h1>
+          <p v-if="demoMode">
+            体验知识库问答与原文预览，支持按引用核对出处与下载原件。
+          </p>
+          <p v-else>
+            制度、手册与项目资料统一沉淀，只展示你有权访问的知识范围。
+          </p>
+        </div>
+
+        <ul v-if="!demoMode" class="showcase-pillars" aria-label="核心能力">
+          <li v-for="item in WORKSPACE_PILLARS" :key="item.title" class="showcase-pillar">
+            <strong>{{ item.title }}</strong>
+            <span>{{ item.detail }}</span>
+          </li>
+        </ul>
+
+        <p v-else class="showcase-facts">
+          按部门与角色隔离可见范围 · 支持原文在线预览下载 · 每条结论均可追溯来源
         </p>
-        <p v-else>
-          制度、手册、项目资料与日常问答，都在同一套权限里。
-          你看到的内容，只来自你有权访问的知识库。
-        </p>
-      </div>
+      </aside>
 
-      <dl class="aside-index">
-        <div>
-          <dt>知识库</dt>
-          <dd>{{ demoMode ? '浏览示例资料' : '按部门与角色授权' }}</dd>
-        </div>
-        <div>
-          <dt>文档</dt>
-          <dd>在线预览与原文下载</dd>
-        </div>
-        <div>
-          <dt>问答</dt>
-          <dd>回答带出处，可追溯</dd>
-        </div>
-      </dl>
-
-      <p class="aside-foot">{{ demoMode ? '面向同学的项目演示' : '仅限内部授权员工使用' }}</p>
-    </aside>
-
-    <main class="login-panel">
-      <div class="login-inner">
+      <main class="login-panel">
         <div class="panel-head">
           <h2>登录</h2>
-          <p>{{ demoMode ? '使用演示账号继续' : '使用你的内部账号继续' }}</p>
+          <p>{{ demoMode ? '使用演示账号进入示例知识空间' : '输入内部账号进入智能工作台' }}</p>
         </div>
 
         <el-form
@@ -101,7 +159,9 @@ async function onSubmit() {
           :model="form"
           :rules="rules"
           label-position="top"
+          :hide-required-asterisk="true"
           class="login-form"
+          :class="{ 'is-just-filled': justFilled }"
           @submit.prevent
         >
           <el-form-item label="账号" prop="username">
@@ -109,6 +169,8 @@ async function onSubmit() {
               v-model="form.username"
               placeholder="请输入用户名"
               autocomplete="username"
+              prefix-icon="User"
+              clearable
             />
           </el-form-item>
           <el-form-item label="密码" prop="password">
@@ -118,231 +180,289 @@ async function onSubmit() {
               placeholder="请输入密码"
               show-password
               autocomplete="current-password"
+              prefix-icon="Lock"
               @keyup.enter="onSubmit"
             />
           </el-form-item>
 
-          <div v-if="failReason" class="fail" role="alert">
-            <strong>登录失败</strong>
-            <span>{{ failReason }}</span>
-          </div>
+          <Transition name="glass-fade">
+            <div v-if="failReason" class="fail" role="alert">
+              <el-icon aria-hidden="true"><WarningFilled /></el-icon>
+              <div class="fail-copy">
+                <strong>登录失败</strong>
+                <span>{{ failReason }}</span>
+              </div>
+            </div>
+          </Transition>
 
-          <el-button type="primary" class="submit" :loading="user.loading" @click="onSubmit">
-            登录
+          <el-button
+            type="primary"
+            class="submit"
+            :loading="user.loading"
+            @click="onSubmit"
+          >
+            <span>{{ user.loading ? '正在验证身份…' : '登录工作台' }}</span>
+            <el-icon v-if="!user.loading" class="submit-arrow" aria-hidden="true"><ArrowRight /></el-icon>
           </el-button>
         </el-form>
 
-        <details v-if="!demoMode" class="demo">
-          <summary class="demo-head">
-            <span>演示账号</span>
-            <span class="demo-toggle">展开</span>
-          </summary>
-          <div class="demo-body">
-            <table>
-              <tbody>
-                <tr>
-                  <td><code>admin</code></td>
-                  <td>系统管理员 · <code>admin123456</code></td>
-                </tr>
-                <tr>
-                  <td><code>zhangsan</code></td>
-                  <td>技术部 · 普通用户 · 同上密码</td>
-                </tr>
-                <tr>
-                  <td><code>lisi</code></td>
-                  <td>人力资源部 · 普通用户 · 同上密码</td>
-                </tr>
-              </tbody>
-            </table>
+        <section v-if="!demoMode" class="demo-dock" aria-label="演示账号快捷填入">
+          <div class="demo-dock-head">
+            <span class="demo-dock-title">体验账号</span>
+            <span class="demo-dock-pwd">默认密码 <code>admin123456</code></span>
           </div>
-        </details>
+
+          <div class="demo-segments" role="group" aria-label="选择演示账号一键填入">
+            <button
+              v-for="item in DEMO_ACCOUNTS"
+              :key="item.username"
+              type="button"
+              class="demo-seg"
+              :class="{ 'is-picked': activeDemo === item.username }"
+              @click="fillDemo(item.username, 'admin123456')"
+            >
+              <span>{{ item.label }}</span>
+              <code>{{ item.username }}</code>
+            </button>
+          </div>
+
+          <p v-if="activeAccountInfo" class="demo-status">
+            <el-icon class="demo-check" aria-hidden="true"><CircleCheckFilled /></el-icon>
+            <span>已填入 {{ activeAccountInfo.username }}（{{ activeAccountInfo.roleHint }}）</span>
+          </p>
+        </section>
+
         <p v-else class="panel-foot">
-          演示账号：demo；密码请向演示者获取。可体验示例资料问答、引用预览与下载。
+          演示账号：<code>demo</code>，密码请向演示者获取。
         </p>
 
         <p class="panel-foot">
-          {{ demoMode ? '遇到账号问题，请联系演示者。' : '遇到账号问题，请联系知识库管理员。' }}
+          {{ demoMode ? '遇到账号问题，请联系演示者。' : '遇到账号或权限问题，请联系知识库管理员。' }}
         </p>
-      </div>
-    </main>
+      </main>
+    </div>
   </div>
 </template>
 
 <style scoped>
 .login-page {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: center;
   min-height: 100dvh;
+  padding: 28px 24px;
   background: var(--paper);
 }
 
-/* ------------------------------------------------------------------ */
-/* 产品说明与品牌 */
-/* ------------------------------------------------------------------ */
-
-.login-aside {
-  display: flex;
-  flex-direction: column;
-  padding: 48px 56px 40px;
-  color: var(--ink-2);
+/* 居中实底建筑双栏工作台 */
+.login-shell {
+  display: grid;
+  grid-template-columns: minmax(0, 1.04fr) minmax(0, 0.96fr);
+  width: 100%;
+  max-width: 960px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-lg);
+  overflow: hidden;
   background: var(--surface);
-  border-right: 1px solid var(--line);
+  box-shadow: var(--shadow-dialog);
 }
 
-.aside-brand {
+/* ------------------------------------------------------------------ */
+/* 左：产品实景说明区                                                  */
+/* ------------------------------------------------------------------ */
+
+.login-showcase {
+  display: flex;
+  flex-direction: column;
+  padding: 36px 34px 30px;
+  border-right: 1px solid var(--line);
+  background: var(--paper-soft);
+}
+
+.brand-lockup {
   display: flex;
   align-items: center;
   gap: 12px;
 }
 
-.brand-mark {
+.brand-gem {
   display: inline-flex;
   align-items: center;
   justify-content: center;
+  flex: none;
   width: 40px;
   height: 40px;
+  padding: 8px;
   border-radius: var(--radius);
-  background: var(--pine);
+  background: var(--obsidian);
   color: #ffffff;
-  font-family: var(--font-ui);
-  font-size: 20px;
-  font-weight: 600;
-  line-height: 1;
 }
 
-.aside-brand div {
+.brand-gem svg {
+  width: 100%;
+  height: 100%;
+}
+
+.brand-text {
   display: flex;
   flex-direction: column;
-  gap: 2px;
+  gap: 1px;
 }
 
-.aside-brand strong {
+.brand-text strong {
   color: var(--ink);
-  font-family: var(--font-ui);
-  font-size: 18px;
-  font-weight: 600;
+  font-size: 17px;
+  font-weight: 700;
+  letter-spacing: -0.02em;
 }
 
-.aside-brand small {
+.brand-text small {
   color: var(--ink-3);
-  font-size: 12px;
+  font-size: 13px;
 }
 
-.aside-main {
-  margin: auto 0;
-  padding: 56px 0 48px;
+.showcase-intro {
+  margin-top: 24px;
 }
 
-.aside-main h1 {
-  max-width: 13em;
+.showcase-intro h1 {
   margin: 0;
   color: var(--ink);
-  font-family: var(--font-ui);
-  font-size: 38px;
+  font-size: 24px;
   font-weight: 600;
-  line-height: 1.5;
-  letter-spacing: -0.01em;
+  line-height: 1.32;
+  letter-spacing: -0.025em;
 }
 
-.aside-main p {
-  max-width: 30em;
-  margin: 22px 0 0;
-  color: var(--ink-3);
+.showcase-intro p {
+  margin: 10px 0 0;
+  color: var(--ink-2);
   font-size: 14px;
-  line-height: 1.95;
+  line-height: 1.65;
 }
 
-.aside-index {
-  display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: 0;
-  margin: 0;
-  padding: 0;
+/* 纯排版细线要点列表（无模拟假界面卡片） */
+.showcase-pillars {
+  margin: auto 0 0;
+  padding: 20px 0 0;
   border-top: 1px solid var(--line);
+  list-style: none;
 }
 
-.aside-index > div {
-  padding: 14px 18px 0 0;
+.showcase-pillar {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 14px 0;
 }
 
-.aside-index > div + div {
-  padding-left: 18px;
-  border-left: 1px solid var(--line);
+.showcase-pillar + .showcase-pillar {
+  border-top: 1px solid var(--line-soft);
 }
 
-.aside-index dt {
+.showcase-pillar strong {
   color: var(--ink);
-  font-family: var(--font-ui);
   font-size: 14px;
   font-weight: 600;
+  line-height: 1.4;
 }
 
-.aside-index dd {
-  margin: 4px 0 0;
+.showcase-pillar span {
   color: var(--ink-3);
-  font-size: 12px;
-  line-height: 1.7;
+  font-size: 13px;
+  line-height: 1.6;
 }
 
-.aside-foot {
-  margin: 26px 0 0;
+.showcase-facts {
+  margin: auto 0 0;
+  padding-top: 20px;
   color: var(--ink-3);
-  font-size: 12px;
+  font-size: 13px;
+  line-height: 1.6;
+}
+
+.glass-fade-enter-active,
+.glass-fade-leave-active {
+  transition: opacity 0.16s var(--ease-out-expo), transform 0.16s var(--ease-out-expo);
+}
+
+.glass-fade-enter-from {
+  opacity: 0;
+  transform: translateY(4px);
+}
+
+.glass-fade-leave-to {
+  opacity: 0;
+  transform: translateY(-4px);
 }
 
 /* ------------------------------------------------------------------ */
-/* 右：登录表单                                                       */
+/* 右：登录表单                                                        */
 /* ------------------------------------------------------------------ */
 
 .login-panel {
   display: flex;
-  align-items: center;
+  flex-direction: column;
   justify-content: center;
-  padding: 48px 44px;
-  background: var(--paper);
-}
-
-.login-inner {
-  width: 100%;
-  max-width: 440px;
-  padding: 36px;
-  border: 1px solid var(--line);
-  border-radius: var(--radius-surface);
+  padding: 36px 38px 30px;
   background: var(--surface);
 }
 
 .panel-head {
-  margin-bottom: 28px;
+  margin-bottom: 20px;
 }
 
 .panel-head h2 {
   margin: 0;
   color: var(--ink);
-  font-family: var(--font-ui);
-  font-size: 28px;
+  font-size: 26px;
   font-weight: 600;
-  letter-spacing: -0.01em;
+  letter-spacing: -0.02em;
 }
 
 .panel-head p {
-  margin: 7px 0 0;
+  margin: 5px 0 0;
   color: var(--ink-3);
   font-size: 13px;
 }
 
 .login-form :deep(.el-form-item) {
-  margin-bottom: 20px;
+  margin-bottom: 16px;
 }
 
 .login-form :deep(.el-form-item__label) {
-  margin-bottom: 7px;
+  margin-bottom: 6px;
   color: var(--ink-2);
-  font-size: 12px;
+  font-size: 12.5px;
   font-weight: 600;
+  transition: color 0.15s ease;
+}
+
+.login-form :deep(.el-form-item:focus-within .el-form-item__label) {
+  color: var(--pine);
+}
+
+@keyframes fill-flash {
+  0% {
+    box-shadow: inset 0 0 0 1.5px var(--pine), 0 0 0 3px var(--pine-glow);
+  }
+  100% {
+    box-shadow: inset 0 0 0 1px var(--line);
+  }
+}
+
+.login-form.is-just-filled :deep(.el-input__wrapper) {
+  animation: fill-flash 0.65s var(--ease-out-expo);
 }
 
 .login-form :deep(.el-input__wrapper) {
   padding: 3px 12px;
+  border-radius: 12px;
+  background: var(--paper-soft);
+}
+
+.login-form :deep(.el-input__wrapper.is-focus) {
   background: var(--surface-strong);
 }
 
@@ -351,166 +471,228 @@ async function onSubmit() {
   font-size: 14px;
 }
 
-.submit {
-  width: 100%;
-  height: 42px;
-  margin-top: 6px;
-  font-size: 14px;
-  letter-spacing: 0.04em;
-}
-
 .fail {
   display: flex;
-  align-items: baseline;
+  align-items: flex-start;
   gap: 8px;
-  margin: -4px 0 16px;
+  margin: 0 0 14px;
   padding: 10px 12px;
-  border: 1px solid #edc6c6;
-  border-radius: var(--radius);
+  border: 1px solid var(--danger-border);
+  border-radius: 11px;
   background: var(--danger-soft);
   color: var(--danger);
   font-size: 12px;
-  line-height: 1.6;
+  line-height: 1.55;
 }
 
-.fail strong {
+.fail .el-icon {
   flex: none;
-  font-weight: 600;
+  margin-top: 2px;
+  font-size: 15px;
 }
 
-.demo {
-  margin-top: 28px;
-  padding-top: 16px;
+.fail-copy {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+}
+
+.submit {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  width: 100%;
+  height: 45px;
+  margin-top: 4px;
+  border-radius: 12px;
+  font-size: 14.5px;
+  font-weight: 600;
+  letter-spacing: 0.03em;
+}
+
+.submit-arrow {
+  transition: transform 0.16s var(--ease-out-expo);
+}
+
+.submit:not(.is-disabled):hover .submit-arrow {
+  transform: translateX(3px);
+}
+
+.submit-hint {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  margin: 10px 0 0;
+  color: var(--ink-3);
+  font-size: 12px;
+}
+
+/* 一键切换体验角色（细线分段栏，无嵌套外框） */
+.demo-dock {
+  margin-top: 22px;
+  padding: 18px 0 0;
   border-top: 1px solid var(--line);
 }
 
-.demo-head {
+.demo-dock-head {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 12px;
-  margin-bottom: 0;
+  gap: 8px;
+}
+
+.demo-dock-title {
+  color: var(--ink-2);
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.demo-dock-pwd {
   color: var(--ink-3);
+  font-size: 12.5px;
+}
+
+.demo-dock-pwd code {
+  padding: 1px 6px;
   font-size: 12px;
-  letter-spacing: 0.02em;
+  background: var(--paper-soft);
+}
+
+.demo-segments {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 1px;
+  margin-top: 10px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  background: var(--line);
+  overflow: hidden;
+}
+
+.demo-seg {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 2px;
+  padding: 9px 6px;
+  border: 0;
+  background: var(--surface);
+  color: var(--ink);
+  font: inherit;
   cursor: pointer;
-  list-style: none;
+  transition: background-color 0.15s ease, color 0.15s ease;
 }
 
-.demo-head::-webkit-details-marker {
-  display: none;
+.demo-seg span {
+  font-size: 13px;
+  font-weight: 600;
 }
 
-.demo-toggle {
-  color: var(--ink-3);
-  font-size: 12px;
-}
-
-.demo[open] .demo-toggle {
-  color: var(--pine);
-}
-
-.demo-body {
-  padding-top: 8px;
-}
-
-.demo table {
-  width: 100%;
-  border-collapse: collapse;
-  color: var(--ink-3);
-  font-size: 12px;
-}
-
-.demo td {
-  padding: 6px 0;
-  border-top: 1px solid var(--line-soft);
-  vertical-align: top;
-  line-height: 1.6;
-}
-
-.demo td:first-child {
-  width: 96px;
-}
-
-.demo code {
+.demo-seg code {
+  padding: 0;
   border: 0;
   background: transparent;
-  padding: 0;
-  color: var(--ink-2);
+  color: var(--ink-3);
   font-size: 12px;
+}
+
+.demo-seg:hover {
+  background: var(--paper-soft);
+}
+
+.demo-seg.is-picked {
+  background: var(--obsidian);
+  color: #ffffff;
+}
+
+.demo-seg.is-picked code {
+  color: rgba(255, 255, 255, 0.88);
+}
+
+.demo-status {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  margin: 10px 0 0;
+  color: var(--ink-3);
+  font-size: 12.5px;
+  line-height: 1.45;
+}
+
+.demo-check {
+  flex: none;
+  color: var(--emerald);
+  font-size: 14px;
 }
 
 .panel-foot {
-  margin: 24px 0 0;
+  margin: 14px 0 0;
   color: var(--ink-3);
-  font-size: 12px;
-  line-height: 1.7;
+  font-size: 12.5px;
+  line-height: 1.6;
+  text-align: center;
 }
 
 /* ------------------------------------------------------------------ */
 /* 响应式                                                             */
 /* ------------------------------------------------------------------ */
 
-@media (max-width: 900px) {
+@media (max-width: 920px) {
   .login-page {
-    grid-template-columns: 1fr;
+    padding: 20px 16px;
   }
 
-  .login-aside {
-    padding: 30px 28px 26px;
+  .login-shell {
+    grid-template-columns: 1fr;
+    max-width: 480px;
+  }
+
+  .login-showcase {
+    padding: 24px 24px 20px;
     border-right: 0;
     border-bottom: 1px solid var(--line);
   }
 
-  .aside-main {
-    padding: 34px 0 28px;
+  .showcase-intro {
+    margin-top: 16px;
   }
 
-  .aside-main h1 {
-    font-size: 32px;
+  .showcase-intro h1 {
+    font-size: 22px;
   }
 
-  .aside-index,
-  .aside-foot {
+  .showcase-pillars,
+  .showcase-facts {
     display: none;
   }
 
   .login-panel {
-    padding: 36px 28px 48px;
+    padding: 26px 24px 24px;
   }
 }
 
-@media (max-width: 560px) {
-  .login-aside {
-    padding: 22px 20px 20px;
-    background: var(--paper);
-    border-bottom: 0;
+@media (max-width: 520px) {
+  .login-page {
+    padding: 14px 12px;
   }
 
-  .aside-main {
-    padding: 24px 0 4px;
+  .login-showcase {
+    padding: 20px 18px 16px;
   }
 
-  .aside-main h1 {
-    font-size: 26px;
-    line-height: 1.4;
-  }
-
-  .aside-main p {
+  .showcase-intro p {
     display: none;
   }
 
   .login-panel {
-    align-items: flex-start;
-    padding: 16px 16px 32px;
+    padding: 22px 18px;
   }
 
-  .login-inner {
-    padding: 24px;
-  }
-
-  .panel-head h2 {
-    font-size: 26px;
+  .demo-segments {
+    grid-template-columns: 1fr;
   }
 }
 </style>

@@ -4,20 +4,8 @@ import { useRoute, useRouter } from 'vue-router'
 import { kbApi, statsApi } from '@/api'
 
 /**
- * 统计看板（§3.3.6）。接口 `GET /api/kb/stats` 后端早就通了，
- * 但界面上一直没有入口 —— 和第二处那个文档页一样，属于"能力有、看不见"。
- *
- * ★ 这一页最容易写错的四件事，全在字段语义上（写错了不报错，只是数字不对）：
- *
- *   1. **三个比率都是 0~1 的小数**，不是百分比。显示时才 ×100。
- *   2. **`docCoverage` 与时间窗口无关** —— 它算"当前有多少文档 READY"，
- *      不是"这段时间处理了多少"。所以换窗口它不动是**对的**。
- *      这一条在页面底部明写了，否则用户会把它当成 bug。
- *   3. **分母为 0 时后端返回 0**，所以「0%」既可能是"一篇没就绪"，
- *      也可能是"压根没有文档"。接口没下发分母，前端**不去猜** ——
- *      老老实实显示 0%，并在说明里讲清这个歧义。
- *   4. **范围永远是"我能看见的库"**，`kbId` 只是再收窄。传无权的 `kbId` 是 `10003`
- *      而不是空数据（空数据会让页面分不清"没数据"和"没权限"）。
+ * 统计看板（§3.3.6）。
+ * 保持后端接口口径与真实指标语义，无数据或分母为 0 均如实呈现在界面中。
  */
 const kbs = ref([])
 const loading = ref(false)
@@ -27,8 +15,6 @@ const data = ref(null)
 const route = useRoute()
 const router = useRouter()
 
-// `?kbId=` 只是初值（可收藏、可从别处跳过来）。日期窗口不进 URL —— 它随时会被换，
-// 存进链接里反而会让"我上次看的范围"变成别人的默认值。
 const kbId = ref(typeof route.query.kbId === 'string' ? route.query.kbId : '')
 const range = ref([])
 
@@ -39,7 +25,6 @@ const PRESETS = [
 ]
 const activePreset = ref(7)
 
-/** 本地日期 → `yyyy-MM-dd`。**不能用 `toISOString()`**：那是 UTC，晚上 8 点后会差一天。 */
 function ymd(d) {
   const p = (n) => String(n).padStart(2, '0')
   return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}`
@@ -53,7 +38,6 @@ function daysAgo(n) {
 
 function applyPreset(days) {
   activePreset.value = days
-  // `to` 含当天，所以"近 7 天"是 今天-6 ~ 今天
   range.value = [ymd(daysAgo(days - 1)), ymd(new Date())]
   load()
 }
@@ -78,7 +62,6 @@ async function load() {
     })
   } catch (e) {
     data.value = null
-    // http.js 已经弹过 toast；这里留一条常驻的，区分"没数据"与"加载失败"
     errorMessage.value = e?.displayMessage || e?.message || '加载失败'
   } finally {
     loading.value = false
@@ -86,36 +69,31 @@ async function load() {
 }
 
 function onKbChange() {
-  // 只回写 kbId，`undefined` 会把参数从 URL 里摘掉（"全部知识库"不该留个空参）
   router.replace({ query: { ...route.query, kbId: kbId.value || undefined } })
   load()
 }
 
-/** 0~1 → `85.7%`。传 null/undefined 给 `—`，别把"没有值"显示成 0%。 */
 function pct(v) {
   if (v === null || v === undefined || Number.isNaN(Number(v))) return '—'
   return `${(Number(v) * 100).toFixed(1)}%`
 }
 
+function pctWidth(v) {
+  if (v === null || v === undefined || Number.isNaN(Number(v))) return '0%'
+  const clamped = Math.min(100, Math.max(0, Number(v) * 100))
+  return `${clamped.toFixed(1)}%`
+}
+
 const trend = computed(() => data.value?.trend || [])
 const topQueries = computed(() => data.value?.topQueries || [])
-
-/**
- * 柱状图的纵轴上限。**至少给 1** —— 全部为 0 时（新部署、没人问过）
- * 分母是 0，柱高会变成 `NaN`，整块图直接消失。
- */
-const maxCount = computed(() => Math.max(1, ...trend.value.map((p) => Number(p.requestCount) || 0)))
+const maxDisplayCount = computed(() => Math.max(0, ...trend.value.map((p) => Number(p.requestCount) || 0)))
+const maxCount = computed(() => Math.max(1, maxDisplayCount.value))
 
 function barHeight(count) {
   const h = ((Number(count) || 0) / maxCount.value) * 100
-  // 有数据但极小时给 2% 的最小高度：否则"一天 1 次"会和"0 次"看起来一样
-  return Number(count) > 0 ? `${Math.max(2, h)}%` : '0%'
+  return Number(count) > 0 ? `${Math.max(3, h)}%` : '0%'
 }
 
-/**
- * 刻度是否显示。90 天窗口下每天一个 `MM-DD` 会挤成一片黑 ——
- * 最多标 12 个，其余留空；柱子和 tooltip 一个不少，只是不标字。
- */
 const dayStep = computed(() => Math.max(1, Math.ceil(trend.value.length / 12)))
 function showDay(i) {
   return i % dayStep.value === 0
@@ -141,45 +119,53 @@ onMounted(async () => {
 <template>
   <div class="stats-view">
     <div class="toolbar">
-      <h2 class="title">统计看板</h2>
+      <h1 class="title">统计看板</h1>
       <div class="spacer" />
 
-      <el-select
-        v-model="kbId"
-        class="stats-kb-select"
-        placeholder="全部知识库"
-        style="width: 190px"
-        @change="onKbChange"
-      >
-        <el-option label="全部知识库" value="" />
-        <el-option v-for="k in kbs" :key="k.id" :label="k.name" :value="String(k.id)" />
-      </el-select>
+      <div class="filter-controls">
+        <el-select
+          v-model="kbId"
+          class="stats-kb-select"
+          placeholder="全部知识库"
+          style="width: 172px"
+          @change="onKbChange"
+        >
+          <el-option label="全部知识库" value="" />
+          <el-option v-for="k in kbs" :key="k.id" :label="k.name" :value="String(k.id)" />
+        </el-select>
 
-      <el-button
-        v-for="p in PRESETS"
-        :key="p.days"
-        :type="activePreset === p.days ? 'primary' : 'default'"
-        class="btn-preset"
-        @click="applyPreset(p.days)"
-      >
-        {{ p.label }}
-      </el-button>
+        <div class="preset-group" role="group" aria-label="快捷时间范围">
+          <button
+            v-for="p in PRESETS"
+            :key="p.days"
+            type="button"
+            class="btn-preset"
+            :class="{ 'is-active': activePreset === p.days }"
+            @click="applyPreset(p.days)"
+          >
+            {{ p.label }}
+          </button>
+        </div>
 
-      <el-date-picker
-        v-model="range"
-        class="stats-range"
-        type="daterange"
-        value-format="YYYY-MM-DD"
-        start-placeholder="起始日"
-        end-placeholder="结束日"
-        style="width: 240px"
-        @change="onRangeChange"
-      />
-      <el-button class="btn-refresh" @click="load">刷新</el-button>
+        <el-date-picker
+          v-model="range"
+          class="stats-range"
+          type="daterange"
+          value-format="YYYY-MM-DD"
+          start-placeholder="起始日"
+          end-placeholder="结束日"
+          style="width: 224px"
+          @change="onRangeChange"
+        />
+        <el-button class="btn-refresh" @click="load">
+          <el-icon><Refresh /></el-icon>
+          <span>刷新</span>
+        </el-button>
+      </div>
     </div>
 
     <p class="page-lede">
-      使用量与文档覆盖。所有数字只统计你有权访问的知识库。
+      统计范围限于当前账号有权访问的知识库。
     </p>
 
     <el-alert
@@ -188,100 +174,152 @@ onMounted(async () => {
       show-icon
       :closable="false"
       :title="errorMessage"
-      style="margin-bottom: 12px"
+      style="margin-bottom: 14px"
     />
 
     <div v-loading="loading" class="body">
-      <!-- 四张指标卡。白底 + 细边框，不用渐变/阴影堆视觉效果。 -->
       <div class="cards">
         <div class="card metric-doc-coverage">
           <div class="card-label">文档就绪率</div>
           <div class="card-value">{{ pct(data?.docCoverage) }}</div>
-          <div class="card-note">已就绪 / 全部文档（<b>不看时间窗口</b>）</div>
+          <div class="metric-meter" aria-hidden="true">
+            <span class="metric-meter-fill is-pine" :style="{ width: pctWidth(data?.docCoverage) }" />
+          </div>
+          <div class="card-note">已就绪文档占全部文档的比例</div>
         </div>
+
         <div class="card metric-hit-rate">
           <div class="card-label">检索命中率</div>
           <div class="card-value">{{ pct(data?.hitRate) }}</div>
-          <div class="card-note">窗口内 <b>{{ totalRequests }}</b> 次请求里召回有内容的比例</div>
+          <div class="metric-meter" aria-hidden="true">
+            <span class="metric-meter-fill is-teal" :style="{ width: pctWidth(data?.hitRate) }" />
+          </div>
+          <div class="card-note">窗口内 <b>{{ totalRequests }}</b> 次请求的召回占比</div>
         </div>
+
         <div class="card metric-reject-rate">
           <div class="card-label">拒答率</div>
           <div class="card-value">{{ pct(data?.rejectRate) }}</div>
-          <div class="card-note">一个片段都没召回、直接拒答的比例</div>
+          <div class="metric-meter" aria-hidden="true">
+            <span class="metric-meter-fill is-gold" :style="{ width: pctWidth(data?.rejectRate) }" />
+          </div>
+          <div class="card-note">未召回片段直接拒答的比例</div>
         </div>
+
         <div class="card metric-latency">
-          <div class="card-label">延迟</div>
+          <div class="card-label">平均延迟</div>
           <div class="card-value">
             {{ data?.avgLatencyMs ?? '—' }}<span class="unit">ms</span>
           </div>
-          <div class="card-note">平均 / <b>P95 {{ data?.p95LatencyMs ?? '—' }} ms</b>（真实观测值，不插值）</div>
+          <div class="latency-sub">P95 {{ data?.p95LatencyMs ?? '—' }} ms</div>
+          <div class="card-note">请求响应实测均值</div>
         </div>
       </div>
 
       <div class="panel trend-panel">
-        <h3 class="panel-title">每日请求量</h3>
+        <div class="panel-head">
+          <div>
+            <h2 class="panel-title">每日请求量</h2>
+            <p class="panel-sub">悬停柱条查看当日命中与拒答明细</p>
+          </div>
+          <div v-if="trend.length" class="panel-stats">
+            <span>合计 <b>{{ totalRequests }}</b> 次</span>
+            <span class="sep" aria-hidden="true">·</span>
+            <span>峰值 <b>{{ maxDisplayCount }}</b> 次/日</span>
+          </div>
+        </div>
         <p v-if="!trend.length" class="muted empty">这个窗口内没有数据</p>
-        <div v-else class="trend">
-          <div v-for="(p, i) in trend" :key="p.date" class="trend-col">
-            <el-tooltip placement="top" :show-after="80">
-              <template #content>
-                <div class="tip">
-                  <div>{{ p.date }}</div>
-                  <div>请求 {{ p.requestCount }} 次</div>
-                  <div>命中率 {{ pct(p.hitRate) }} · 拒答率 {{ pct(p.rejectRate) }}</div>
-                </div>
-              </template>
-              <div class="bar-wrap">
-                <div class="bar" :style="{ height: barHeight(p.requestCount) }" />
-              </div>
-            </el-tooltip>
-            <!-- 90 天窗口下每天一个日期会挤成一坨：最多标 12 个刻度，其余留空 -->
-            <span class="bar-day">{{ showDay(i) ? p.date.slice(5) : '' }}</span>
+        <div v-else class="trend-stage" :class="{ 'is-empty': totalRequests === 0 }">
+          <div v-if="totalRequests === 0" class="trend-zero-hint">
+            当前时间范围暂无问答记录
+          </div>
+          <div class="trend-gridlines" aria-hidden="true">
+            <span />
+            <span />
+            <span />
+          </div>
+          <div class="trend">
+            <div v-for="(p, i) in trend" :key="p.date" class="trend-col">
+              <el-tooltip placement="top" :show-after="60">
+                <template #content>
+                  <div class="tip">
+                    <div class="tip-date">{{ p.date }}</div>
+                    <div>请求 <b>{{ p.requestCount }}</b> 次</div>
+                    <div>命中率 {{ pct(p.hitRate) }} · 拒答率 {{ pct(p.rejectRate) }}</div>
+                  </div>
+                </template>
+                <button
+                  type="button"
+                  class="bar-wrap"
+                  :aria-label="`${p.date}：请求 ${p.requestCount} 次，命中率 ${pct(p.hitRate)}，拒答率 ${pct(p.rejectRate)}`"
+                >
+                  <span v-if="trend.length <= 14 || Number(p.requestCount) > 0" class="bar-val">
+                    {{ p.requestCount ?? 0 }}
+                  </span>
+                  <div class="bar" :style="{ height: barHeight(p.requestCount) }" />
+                </button>
+              </el-tooltip>
+              <span class="bar-day">{{ showDay(i) ? p.date.slice(5) : '' }}</span>
+            </div>
           </div>
         </div>
       </div>
 
-      <div class="panel">
-        <h3 class="panel-title">按天明细</h3>
-        <p class="muted hint">
-          按天补零：没人提问的日期也会保留在表里。
-        </p>
-        <el-table :data="trend" class="trend-table" size="small" empty-text="这个窗口内没有数据">
-          <!-- 用 min-width 而不是 width：四列都写死宽度时，总和小于容器宽度，
-               el-table 只铺到那个宽度为止，右边留一大片空白（看着像没渲染完）。 -->
-          <el-table-column prop="date" label="日期" min-width="140" />
-          <el-table-column prop="requestCount" label="请求数" min-width="120" />
-          <el-table-column label="命中率" min-width="120">
-            <template #default="{ row }">{{ pct(row.hitRate) }}</template>
-          </el-table-column>
-          <el-table-column label="拒答率" min-width="120">
-            <template #default="{ row }">{{ pct(row.rejectRate) }}</template>
-          </el-table-column>
-        </el-table>
-      </div>
+      <div class="detail-grid">
+        <div class="panel">
+          <h2 class="panel-title">高频问题</h2>
+          <p class="muted hint">
+            统计窗口内各问题的提问频次与召回情况
+          </p>
+          <el-table :data="topQueries" class="top-table" size="small" empty-text="这个窗口内没有提问记录">
+            <el-table-column prop="question" label="问题" min-width="240" show-overflow-tooltip />
+            <el-table-column prop="count" label="次数" width="80">
+              <template #default="{ row }">
+                <span class="mono-num">{{ row.count }}</span>
+              </template>
+            </el-table-column>
+            <el-table-column label="是否命中过" width="108">
+              <template #default="{ row }">
+                <el-tag :type="row.hit ? 'success' : 'danger'" size="small">
+                  {{ row.hit ? '有召回' : '没召回' }}
+                </el-tag>
+              </template>
+            </el-table-column>
+          </el-table>
+        </div>
 
-      <div class="panel">
-        <h3 class="panel-title">高频问题</h3>
-        <p class="muted hint">
-          这里只表示这个问题是否至少命中过一次，不代表命中率。
-        </p>
-        <el-table :data="topQueries" class="top-table" size="small" empty-text="这个窗口内没有提问记录">
-          <el-table-column prop="question" label="问题" min-width="320" show-overflow-tooltip />
-          <el-table-column prop="count" label="次数" width="90" />
-          <el-table-column label="是否命中过" width="120">
-            <template #default="{ row }">
-              <el-tag :type="row.hit ? 'success' : 'danger'" size="small">
-                {{ row.hit ? '有召回' : '没召回' }}
-              </el-tag>
-            </template>
-          </el-table-column>
-        </el-table>
+        <div class="panel">
+          <h2 class="panel-title">按天明细</h2>
+          <p class="muted hint">
+            包含无请求日期的每日统计
+          </p>
+          <el-table :data="trend" class="trend-table" size="small" empty-text="这个窗口内没有数据" max-height="360">
+            <el-table-column prop="date" label="日期" min-width="110">
+              <template #default="{ row }">
+                <span class="mono-num">{{ row.date }}</span>
+              </template>
+            </el-table-column>
+            <el-table-column prop="requestCount" label="请求数" width="88">
+              <template #default="{ row }">
+                <span class="mono-num">{{ row.requestCount }}</span>
+              </template>
+            </el-table-column>
+            <el-table-column label="命中率" width="90">
+              <template #default="{ row }">
+                <span class="mono-num">{{ pct(row.hitRate) }}</span>
+              </template>
+            </el-table-column>
+            <el-table-column label="拒答率" width="90">
+              <template #default="{ row }">
+                <span class="mono-num">{{ pct(row.rejectRate) }}</span>
+              </template>
+            </el-table-column>
+          </el-table>
+        </div>
       </div>
 
       <div class="notes">
-        <p><b>文档就绪率不随日期窗口变化。</b>它算的是当前已就绪文档的占比，不是这段时间处理了多少。</p>
-        <p><b>0.0% 有两种含义：</b>有文档但都还没就绪，或还没有任何文档。这两种情况都不能当成检索质量差。</p>
-        <p><b>范围始终限定在你有权访问的知识库。</b>上面的库下拉只是在这个范围内再收窄。</p>
+        <p>文档就绪率反映当前实时索引进度；其余指标按上方所选日期范围统计。</p>
       </div>
     </div>
   </div>
@@ -291,8 +329,8 @@ onMounted(async () => {
 .toolbar {
   display: flex;
   align-items: center;
-  gap: 8px;
-  margin-bottom: 12px;
+  gap: 12px;
+  margin-bottom: 10px;
   flex-wrap: wrap;
 }
 
@@ -300,78 +338,166 @@ onMounted(async () => {
   margin: 0;
   color: var(--ink);
   font-family: var(--font-ui);
-  font-size: 28px;
+  font-size: 24px;
   font-weight: 600;
   line-height: 1.25;
-  letter-spacing: -0.01em;
+  letter-spacing: -0.02em;
 }
 
 .spacer {
   flex: 1;
 }
 
+.filter-controls {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.stats-kb-select {
+  flex: none;
+  width: 172px !important;
+}
+
+.stats-range {
+  flex: none;
+  width: 224px !important;
+}
+
+.preset-group {
+  display: inline-flex;
+  align-items: center;
+  flex: none;
+  gap: 2px;
+  padding: 3px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  background: var(--surface);
+  box-shadow: var(--shadow-xs);
+}
+
+.btn-preset {
+  min-height: 28px;
+  padding: 4px 12px;
+  border: 0;
+  border-radius: 7px;
+  background: transparent;
+  color: var(--ink-2);
+  font-family: inherit;
+  font-size: 12.5px;
+  font-weight: 500;
+  cursor: pointer;
+  transition: background-color 0.15s ease, color 0.15s ease, box-shadow 0.15s ease;
+}
+
+.btn-preset:hover:not(.is-active) {
+  background: var(--paper-soft);
+  color: var(--pine);
+}
+
+.btn-preset.is-active {
+  background: var(--obsidian);
+  color: #ffffff;
+  font-weight: 600;
+}
+
 .page-lede {
-  max-width: 66ch;
+  max-width: 65ch;
   margin: 0 0 18px;
   color: var(--ink-3);
-  font-size: 13px;
-  line-height: 1.8;
+  font-size: 13.5px;
+  line-height: 1.75;
 }
 
 .body {
   min-height: 240px;
 }
 
-/* 同一统计范围内的指标共享一个表面。 */
 .cards {
   display: grid;
   grid-template-columns: repeat(4, minmax(0, 1fr));
-  overflow: hidden;
+  gap: 1px;
   margin-bottom: 18px;
   border: 1px solid var(--line);
   border-radius: var(--radius-surface);
-  background: var(--surface);
+  background: var(--line);
+  overflow: hidden;
+  box-shadow: var(--shadow-card);
 }
 
 .card {
-  padding: 20px 22px 18px;
-  border-right: 1px solid var(--line-soft);
-}
-
-.card:last-child {
-  border-right: 0;
+  display: flex;
+  flex-direction: column;
+  padding: 18px 20px;
+  background: var(--surface);
 }
 
 .card-label {
   color: var(--ink-3);
-  font-size: 12px;
-  font-weight: 500;
-  letter-spacing: 0.04em;
+  font-size: 13px;
+  font-weight: 600;
 }
 
 .card-value {
-  margin: 8px 0 7px;
+  margin: 10px 0 10px;
   color: var(--ink);
   font-family: var(--font-ui);
-  font-size: 32px;
+  font-size: 28px;
   font-weight: 600;
   font-variant-numeric: tabular-nums lining-nums;
   line-height: 1.1;
-  letter-spacing: -0.01em;
+  letter-spacing: -0.02em;
 }
 
 .card-value .unit {
-  margin-left: 3px;
+  margin-left: 4px;
   color: var(--ink-3);
   font-family: var(--font-ui);
-  font-size: 11px;
-  font-weight: 400;
+  font-size: 13px;
+  font-weight: 500;
+}
+
+.metric-meter {
+  height: 4px;
+  margin-bottom: 10px;
+  border-radius: 2px;
+  background: var(--sunken);
+  overflow: hidden;
+}
+
+.metric-meter-fill {
+  display: block;
+  height: 100%;
+  border-radius: 2px;
+  transition: width 0.35s var(--ease-out-expo);
+}
+
+.metric-meter-fill.is-pine {
+  background: var(--pine);
+}
+
+.metric-meter-fill.is-teal {
+  background: var(--teal);
+}
+
+.metric-meter-fill.is-gold {
+  background: var(--gold);
+}
+
+.latency-sub {
+  margin-bottom: 8px;
+  color: var(--pine);
+  font-size: 13px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
 }
 
 .card-note {
+  margin-top: auto;
   color: var(--ink-3);
-  font-size: 12px;
-  line-height: 1.65;
+  font-size: 13px;
+  line-height: 1.55;
 }
 
 .card-note b {
@@ -379,41 +505,133 @@ onMounted(async () => {
   font-weight: 600;
 }
 
+.detail-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1.1fr) minmax(0, 0.9fr);
+  gap: 18px;
+  margin-bottom: 18px;
+}
+
 .panel {
-  margin-bottom: 16px;
+  min-width: 0;
+  overflow: hidden;
   padding: 20px 22px;
   border: 1px solid var(--line);
   border-radius: var(--radius-surface);
   background: var(--surface);
+  box-shadow: var(--shadow-card);
+}
+
+.trend-panel {
+  margin-bottom: 18px;
+}
+
+.panel-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 12px;
+  margin-bottom: 14px;
+}
+
+.panel-head .panel-title {
+  margin: 0;
+}
+
+.panel-sub {
+  margin: 3px 0 0;
+  color: var(--ink-3);
+  font-size: 13px;
+}
+
+.panel-stats {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  color: var(--ink-3);
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
+}
+
+.panel-stats b {
+  color: var(--ink);
+  font-weight: 600;
+}
+
+.panel-stats .sep {
+  color: var(--line-strong);
 }
 
 .panel-title {
-  margin: 0 0 10px;
+  margin: 0 0 6px;
   color: var(--ink);
   font-family: var(--font-display);
-  font-size: 18px;
+  font-size: 17px;
   font-weight: 600;
-  letter-spacing: 0.01em;
 }
 
 .hint {
-  margin: 0 0 10px;
-  font-size: 12px;
-  line-height: 1.7;
+  margin: 0 0 12px;
+  font-size: 13px;
+  line-height: 1.65;
 }
 
 .empty {
-  margin: 22px 0;
-  font-size: 12px;
+  margin: 24px 0;
+  font-size: 13.5px;
+  text-align: center;
+}
+
+.mono-num {
+  font-family: var(--font-ui);
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
 }
 
 /* ---- 柱状图 ---- */
+.trend-stage {
+  position: relative;
+}
+
+.trend-zero-hint {
+  position: absolute;
+  inset: 12px 16px 36px;
+  z-index: 1;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  text-align: center;
+  color: var(--ink-3);
+  font-size: 13px;
+  pointer-events: none;
+}
+
+.trend-gridlines {
+  position: absolute;
+  inset: 10px 0 28px;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  pointer-events: none;
+}
+
+.trend-gridlines span {
+  display: block;
+  border-top: 1px dashed var(--line-soft);
+}
+
 .trend {
+  position: relative;
   display: flex;
   align-items: flex-end;
-  gap: 3px;
-  height: 184px;
+  gap: 4px;
+  height: 196px;
   padding-top: 10px;
+}
+
+.trend-stage.is-empty .trend {
+  height: 124px;
 }
 
 .trend-col {
@@ -423,35 +641,71 @@ onMounted(async () => {
   align-items: center;
   height: 100%;
   min-width: 0;
+  border-radius: 8px;
+  transition: background-color 0.14s ease;
+}
+
+.trend-col:hover {
+  background: var(--paper-soft);
 }
 
 .bar-wrap {
   display: flex;
-  align-items: flex-end;
-  justify-content: center;
+  flex-direction: column;
+  align-items: center;
+  justify-content: flex-end;
   width: 100%;
   flex: 1;
+  padding: 0;
+  border: 0;
+  border-bottom: 1px solid var(--line);
+  background: transparent;
+  cursor: pointer;
+}
+
+.bar-val {
+  margin-bottom: 4px;
+  color: var(--ink-3);
+  font-family: var(--font-ui);
+  font-size: 12px;
+  line-height: 1;
+  font-variant-numeric: tabular-nums;
+}
+
+@keyframes bar-grow {
+  from {
+    transform: scaleY(0.12);
+    opacity: 0.4;
+  }
+  to {
+    transform: scaleY(1);
+    opacity: 1;
+  }
 }
 
 .bar {
-  width: 62%;
-  max-width: 22px;
+  width: 66%;
+  max-width: 24px;
   border-radius: 4px 4px 0 0;
   background: var(--pine);
-  transition: background-color 0.16s ease;
+  transform-origin: bottom;
+  animation: bar-grow 0.35s var(--ease-out-expo);
+  transition: background-color 0.15s ease;
 }
 
-.bar:hover {
+.bar-wrap:hover .bar,
+.bar-wrap:focus-visible .bar {
   background: var(--pine-dark);
 }
 
 .bar-day {
   margin-top: 6px;
-  padding-top: 4px;
+  padding-top: 2px;
   color: var(--ink-3);
-  font-family: var(--font-mono);
-  font-size: 11px;
-  line-height: 1.6;
+  font-family: var(--font-ui);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+  line-height: 1.5;
   white-space: nowrap;
 }
 
@@ -460,19 +714,26 @@ onMounted(async () => {
   line-height: 1.7;
 }
 
+.tip-date {
+  font-weight: 600;
+  margin-bottom: 2px;
+}
+
 /* ---- 页脚说明 ---- */
 .notes {
-  margin-top: 24px;
-  padding-top: 14px;
-  border-top: 1px solid var(--line);
+  padding: 14px 18px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-surface);
+  background: var(--surface);
+  box-shadow: var(--shadow-card);
   color: var(--ink-3);
-  font-size: 12px;
-  line-height: 1.85;
+  font-size: 13px;
+  line-height: 1.75;
 }
 
 .notes p {
   max-width: 82ch;
-  margin: 4px 0;
+  margin: 3px 0;
 }
 
 .notes b {
@@ -480,52 +741,35 @@ onMounted(async () => {
   font-weight: 600;
 }
 
+@media (max-width: 1120px) {
+  .detail-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
 @media (max-width: 1080px) {
   .cards {
     grid-template-columns: repeat(2, minmax(0, 1fr));
-  }
-
-  .card:nth-child(2) {
-    border-right: 0;
-  }
-
-  .card:nth-child(-n + 2) {
-    border-bottom: 1px solid var(--line-soft);
   }
 }
 
 @media (max-width: 700px) {
   .title {
-    font-size: 26px;
+    font-size: 22px;
   }
 
-  .toolbar {
-    align-items: stretch;
+  .filter-controls {
+    width: 100%;
   }
 
-  .toolbar .el-select,
-  .toolbar .stats-range {
+  .filter-controls .el-select,
+  .filter-controls .stats-range {
     width: 100% !important;
   }
 
   .cards {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-  }
-
-  .card {
-    padding: 18px 16px;
-  }
-
-  .card:nth-child(odd) {
-    border-right: 1px solid var(--line-soft);
-  }
-
-  .card:nth-child(-n + 2) {
-    border-bottom: 1px solid var(--line-soft);
-  }
-
-  .card:last-child {
-    border-bottom: 0;
+    grid-template-columns: 1fr;
+    gap: 1px;
   }
 
   .panel {
@@ -533,12 +777,12 @@ onMounted(async () => {
   }
 
   .trend {
-    height: 150px;
-    gap: 1px;
+    height: 160px;
+    gap: 2px;
   }
 
-  .bar-day {
-    font-size: 10px;
+  .trend-col:nth-child(even) .bar-day {
+    visibility: hidden;
   }
 }
 </style>

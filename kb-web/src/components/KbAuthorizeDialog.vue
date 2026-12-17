@@ -3,6 +3,7 @@ import { computed, reactive, ref, watch } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { deptApi, grantApi, userApi } from '@/api'
 import { useUserStore } from '@/stores/user'
+import { formatTime } from '@/utils/format'
 
 /**
  * 知识库授权（文档 §3.4）：名单 + 批量授权 + 取消。
@@ -242,7 +243,7 @@ watch(
     <div class="section">
       <div class="section-head">
         <strong>新增授权</strong>
-        <span class="muted">一批里可以混着填部门和用户；同一主体重复授权会返回 20003 被跳过</span>
+        <span class="muted">可混合添加部门和用户；同一主体重复授权会自动跳过</span>
       </div>
 
       <div v-for="(r, i) in formRows" :key="i" class="grant-row">
@@ -311,6 +312,9 @@ watch(
         <el-checkbox v-model="replace" data-test="grant-replace">
           <span class="danger-text">覆盖模式：先清空该库现有全部授权</span>
         </el-checkbox>
+        <p v-if="replace" class="replace-warn" role="status">
+          注意：提交后将移除该知识库当前全部已有授权，仅保留上方列表。
+        </p>
       </div>
 
       <div class="actions">
@@ -403,7 +407,9 @@ watch(
         <el-table-column label="授权人" width="110">
           <template #default="{ row }">{{ row.grantedByName || '—' }}</template>
         </el-table-column>
-        <el-table-column prop="grantedAt" label="授权时间" min-width="180" />
+        <el-table-column label="授权时间" min-width="160">
+          <template #default="{ row }">{{ formatTime(row.grantedAt) }}</template>
+        </el-table-column>
         <el-table-column label="操作" width="90" fixed="right">
           <template #default="{ row }">
             <el-button link type="danger" class="btn-revoke" @click="onRevoke(row)">取消</el-button>
@@ -422,10 +428,13 @@ watch(
       />
 
       <p class="muted foot">
-        名单只要该库的「只读」权限就能看。所以「全员可读」的库，它的授权名单对全体登录用户可见 ——
-        这是接口文档 §3.4.2 的规定，不是 bug。取消授权需要「管理」权限。
+        具备该库只读及以上权限的成员均可查看授权名单（全员可读库对全体登录用户可见）；取消授权需要管理权限。
       </p>
     </div>
+
+    <template #footer>
+      <el-button @click="emit('update:modelValue', false)">关闭</el-button>
+    </template>
   </el-dialog>
 </template>
 
@@ -478,6 +487,13 @@ watch(
 
 .danger-text {
   color: var(--danger);
+}
+
+.replace-warn {
+  margin: 4px 0 0 24px;
+  color: var(--danger);
+  font-size: 12px;
+  line-height: 1.6;
 }
 
 .actions {
